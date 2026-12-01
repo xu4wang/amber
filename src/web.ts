@@ -218,7 +218,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
 
   // Front-end libraries are served from this repo, never from an outside CDN.
   const vendor = new Map<string, Buffer>();
-  for (const f of ['marked.min.js', 'purify.min.js', 'vega.min.js', 'vega-lite.min.js', 'vega-embed.min.js', 'highlight.min.js']) {
+  for (const f of ['marked.min.js', 'purify.min.js', 'vega.min.js', 'vega-lite.min.js', 'vega-embed.min.js', 'highlight.min.js', 'echarts.min.js']) {
     vendor.set(`/vendor/${f}`, readFileSync(join(import.meta.dirname, '..', 'web', 'vendor', f)));
   }
 
@@ -264,7 +264,8 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         // The page origin: page files (behind a signed, expiring link), the page SDK and the shared libraries. Nothing else.
         if (req.method !== 'GET') return pageFile(res, 405, 'text/plain; charset=utf-8', '');
         if (url.pathname === '/sdk/amber-page.js') return pageFile(res, 200, 'text/javascript; charset=utf-8', sdk);
-        if (vendor.has(url.pathname)) return pageFile(res, 200, 'text/javascript; charset=utf-8', vendor.get(url.pathname)!);
+        // Libraries change only with a deploy: cached for a day (ECharts alone is 1 MB, and every embed loads it).
+        if (vendor.has(url.pathname)) { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'max-age=86400' }); return res.end(vendor.get(url.pathname)); }
         const cm = /^\/c\/([A-Za-z0-9._-]{1,300})\/(.*)$/.exec(url.pathname);
         const f = cm && deps.pages ? await deps.pages.file(cm[1], decodeURIComponent(cm[2])) : undefined;
         if (!f) return pageFile(res, 404, 'text/plain; charset=utf-8', '链接无效或已过期，请回到页面刷新');

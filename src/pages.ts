@@ -234,7 +234,7 @@ export class PageService {
       if (folder !== undefined && !this.inCenter(existing.id)) this.fileInChat(existing.chatId, existing.id, folder);
       this.prune({ ...existing, version });
       this.store.audit(null, 'page.update', { id: existing.id, name, version, files: files.length, bytes, requestedBy: ctx.requestedBy, machine: ctx.machine, claimedUser: ctx.user.email });
-      return { status: 'updated', pageId: existing.id, url: this.url(existing), version, message: `页面已更新（第 ${version} 版），刷新页面就能看到：${this.url(existing)}` };
+      return { status: 'updated', pageId: existing.id, url: this.url(existing), version, ...libNote(files), message: `页面已更新（第 ${version} 版），刷新页面就能看到：${this.url(existing)}${libNote(files).warning ?? ''}` };
     }
     // Agents are not trusted: cap how many confirmation cards they can make Amber post into one chat.
     const recent = (this.asked.get(ctx.chatId) ?? []).filter(t => Date.now() - t < 10 * 60_000);
@@ -260,7 +260,7 @@ export class PageService {
     }
     this.store.updatePage(id, { pending: { ...pending, messageId: messageId ?? null } });
     this.store.audit(null, 'page.publish_request', { id, name, version, apps, files: files.length, bytes, chatId: ctx.chatId, requestedBy: ctx.requestedBy, machine: ctx.machine, target: ctx.user.unionId });
-    return { status: 'awaiting', pageId: id, message: `已在飞书发出确认卡片，等 ${ctx.user.email} 点「确认发布」。${apps.length ? `页面会调用：${apps.join('、')}。` : ''}${embedNames.length ? `页面嵌入：${embedNames.join('、')}。` : ''}` };
+    return { status: 'awaiting', pageId: id, ...libNote(files), message: `已在飞书发出确认卡片，等 ${ctx.user.email} 点「确认发布」。${apps.length ? `页面会调用：${apps.join('、')}。` : ''}${embedNames.length ? `页面嵌入：${embedNames.join('、')}。` : ''}${libNote(files).warning ?? ''}` };
   }
 
   /** A screenshot of an upload waiting for confirmation, for its card. Best effort: no browser, no picture. */
@@ -517,4 +517,15 @@ function publishCard(o: { id: string; version: number; imageKey?: string; name: 
       ] },
     ] },
   };
+}
+
+// Charts and tables come from the SDK's standard components (Amber.chart / Amber.table / Amber.kpis), so every page looks
+// alike. A page that brings its own chart library is published anyway; the agent is told to switch.
+const OWN_CHART_LIB = /<script[^>]+src\s*=\s*["'][^"']*(echarts|chart\.js|chart\.umd|chartjs|highcharts|apexcharts|\bd3(\.v\d+)?(\.min)?\.js|vega|plotly|antv|g2plot)[^"']*["']|\bnew\s+Chart\s*\(|\bvegaEmbed\s*\(|\bPlotly\.newPlot\s*\(/i;
+export function ownChartLibs(files: { path: string; bytes: Buffer }[]): string[] {
+  return files.filter(f => /\.(html?|js|mjs)$/i.test(f.path) && OWN_CHART_LIB.test(f.bytes.toString('utf8'))).map(f => f.path);
+}
+function libNote(files: { path: string; bytes: Buffer }[]): { warning?: string } {
+  const own = ownChartLibs(files);
+  return own.length ? { warning: `\n注意：${own.join('、')} 自己引入了图表库或自己画图。Amber 的页面要用统一的组件画图表和表格（Amber.chart / Amber.table / Amber.kpis / Amber.filters，见 amber-dashboard skill），请改用它们后重新发布。` } : {};
 }
