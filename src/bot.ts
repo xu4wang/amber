@@ -474,6 +474,32 @@ export class AmberBot {
   async isMember(chatId: string, unionId: string): Promise<boolean | undefined> {
     const hit = this.memberCache.get(chatId);
     if (hit && Date.now() - hit.at < 10 * 60_000) return hit.ids.has(unionId);
+    // A roster up to an hour old answers at once while a fresh one is fetched (the website lists ~30 groups per load).
+    if (hit && Date.now() - hit.at < 60 * 60_000) { void this.roster(chatId); return hit.ids.has(unionId); }
+    const ids = await this.roster(chatId);
+    return ids ? ids.has(unionId) : undefined;
+  }
+
+  /** One fetch per group at a time, shared by everyone asking meanwhile. */
+  private rosterInflight = new Map<string, Promise<Set<string> | undefined>>();
+  private roster(chatId: string): Promise<Set<string> | undefined> {
+    const running = this.rosterInflight.get(chatId);
+    if (running) return running;
+    const p = this.limited(() => this.fetchRoster(chatId)).finally(() => this.rosterInflight.delete(chatId));
+    this.rosterInflight.set(chatId, p);
+    return p;
+  }
+
+  // At most 8 roster fetches at a time, within Feishu's rate limit for this call.
+  private rosterSlots = 8;
+  private rosterQueue: (() => void)[] = [];
+  private async limited<T>(f: () => Promise<T>): Promise<T> {
+    if (this.rosterSlots > 0) this.rosterSlots--;
+    else await new Promise<void>(r => this.rosterQueue.push(r));
+    try { return await f(); } finally { const next = this.rosterQueue.shift(); if (next) next(); else this.rosterSlots++; }
+  }
+
+  private async fetchRoster(chatId: string): Promise<Set<string> | undefined> {
     const ids = new Set<string>();
     let pageToken: string | undefined;
     try {
@@ -488,7 +514,7 @@ export class AmberBot {
       return undefined;
     }
     this.memberCache.set(chatId, { ids, at: Date.now() });
-    return ids.has(unionId);
+    return ids;
   }
 
   private mentionCache = new Map<string, { members: Map<string, string>; at: number }>();
