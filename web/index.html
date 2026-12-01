@@ -1895,6 +1895,10 @@ async function pageMenuDo(key, op) {
   select(key);
 }
 addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+// Clicking anywhere outside the menu closes it: elsewhere on the website, or inside a page open on the right (its
+// frame takes the click and the website only loses focus).
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#pg-menu, [data-more]')) closeMenu(); }, true);
+addEventListener('blur', () => setTimeout(() => { if (document.activeElement?.tagName === 'IFRAME') closeMenu(); }));
 document.addEventListener('scroll', closeMenu, true);
 addEventListener('resize', closeMenu);
 
