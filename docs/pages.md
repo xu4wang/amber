@@ -81,6 +81,10 @@ agent 会：
 |---|---|
 | `await Amber.run('应用名', { 参数: '值' })` | 调用应用，返回 `{ markdown, blocks, json, runId, elapsedMs }` |
 | `await Amber.render(元素, 结果)` | 把结果画成和飞书卡片一样：文字、表格、图表 |
+| `Amber.filters(元素, 字段, onChange)` | 标准筛选栏：下拉框、输入框、日期，点「查询」或改下拉框时回调 |
+| `Amber.kpis(元素, 指标)` | 标准指标卡组：数值千分位、较上期涨绿跌红、可带小走势线 |
+| `Amber.chart(元素, 配置)` | 标准图表（ECharts，Amber 统一主题）：折线、面积、柱状、堆叠柱、排行条形、环形、柱线组合、漏斗、热力、仪表盘、散点。带标题时自带卡片和工具图标，`link: true` 参与点击联动 |
+| `Amber.table(元素, 配置)` | 标准表格：排序、数字列条形、超过 10 行自动分页和「跳至」，可点击联动 |
 | `await Amber.open(链接)` | 在新标签页打开白名单里的地址（默认是飞书） |
 | `await Amber.me()` | `{ name, page }`：打开页面的人的名字和页面名 |
 | `Amber.quiet = true` | 不显示 Amber 的「正在执行」提示，由页面自己显示 |

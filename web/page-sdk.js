@@ -23,6 +23,11 @@
 //   const m = Amber.module(element, { title, export: () => data, link: true, onLink(on) })   or <div data-amber-module="标题">
 //   m.link / m.filter() / m.emit({ region })   click filtering for the module, honouring its 点击联动 switch
 // Anywhere: Amber.exportExcel('文件名', { columns: [{ name, label }], rows }) downloads an .xlsx file.
+// Standard report components (ECharts with the Amber theme; use these instead of other chart libraries):
+//   Amber.filters(el, [{ name, label, options | type, value }], onChange)   the filter bar
+//   Amber.kpis(el, [{ label, value, format, delta, trend, icon }])           KPI cards
+//   Amber.chart(el, { type, title, data, x, y, labels, format, link, option })  line/area/bar/stack/hbar/pie/combo/funnel/heatmap/gauge/scatter
+//   Amber.table(el, { title, columns: [{ name, label, format, bar }], rows, pageSize, link })  sorting, pages, 跳至
 // Calls go through Amber (the window around the page); the page itself cannot reach the network.
 (function () {
   const AMBER = __AMBER_ORIGIN__;
@@ -512,6 +517,294 @@
       window.parent.postMessage({ amberEmbed: 1, type: 'tap' }, ME);
     });
   }
+
+  // ---------- Standard report components (ECharts, one Amber theme): every page's charts, tables and KPI cards look alike.
+  const PALETTE = ['#3370ff', '#14c0ff', '#f2a23a', '#00b42a', '#7b61ff', '#f53f3f', '#ff7d00', '#0fc6c2', '#8a8f99'];
+  const MUTED = '#646a73', LINE = '#e5e6eb';
+  const uiCss = () => {
+    if (document.getElementById('amber-ui-css')) return;
+    const st = document.createElement('style');
+    st.id = 'amber-ui-css';
+    st.textContent = `
+.amber-card{background:#fff;border:1px solid ${LINE};border-radius:6px;padding:12px 14px;min-width:0;box-sizing:border-box}
+.amber-card-h{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:14px;font-weight:600;color:#1f2329}
+.amber-card-h svg{width:16px;height:16px;flex:none;color:#3370ff}
+.amber-chart{width:100%;height:300px}
+.amber-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.amber-kpi .k{display:flex;align-items:center;gap:6px;color:${MUTED};font-size:13px}
+.amber-kpi .k svg{width:16px;height:16px;flex:none;color:#3370ff}
+.amber-kpi .v{font-size:24px;font-weight:600;color:#1f2329;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.amber-kpi .d{font-size:12px;color:${MUTED}}.amber-kpi .up{color:#00b42a}.amber-kpi .down{color:#f53f3f}
+.amber-kpi .s{height:34px;margin-top:6px}
+.amber-filters{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;background:#fff;border:1px solid ${LINE};border-radius:6px;padding:10px 14px;font-size:13px}
+.amber-filters label{display:flex;align-items:center;gap:8px;color:${MUTED}}
+.amber-filters select,.amber-filters input{border:1px solid ${LINE};border-radius:4px;padding:4px 8px;font:inherit;color:#1f2329;background:#fff}
+.amber-filters .go{margin-left:auto;border:0;border-radius:4px;padding:5px 16px;background:#3370ff;color:#fff;cursor:pointer;font:inherit}
+.amber-table{overflow-x:auto}
+.amber-table table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.amber-table th,.amber-table td{padding:8px 10px;border-bottom:1px solid ${LINE};text-align:left;white-space:nowrap}
+.amber-table th{background:#f5f6f8;color:${MUTED};font-weight:500;cursor:pointer;user-select:none}
+.amber-table .num{text-align:right}
+.amber-table tbody tr:hover{background:#f5f6f8}
+.amber-table tr.sel{background:#eaf0ff}.amber-table.has-sel tbody tr:not(.sel){opacity:.35}
+.amber-table .bar{display:inline-flex;align-items:center;gap:8px;justify-content:flex-end}
+.amber-table .bar i{display:block;height:6px;border-radius:3px;background:#3370ff;opacity:.7}
+.amber-pager{display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-top:10px;color:${MUTED};font-size:13px}
+.amber-pager button{min-width:28px;height:28px;border:1px solid ${LINE};background:#fff;border-radius:4px;cursor:pointer;color:#1f2329}
+.amber-pager button.on{background:#3370ff;border-color:#3370ff;color:#fff}.amber-pager button:disabled{opacity:.4;cursor:default}
+.amber-pager input{width:44px;height:28px;border:1px solid ${LINE};border-radius:4px;text-align:center}
+@media (max-width:900px){.amber-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.amber-filters .go{margin-left:0}}`;
+    document.head.appendChild(st);
+  };
+  // Title icons for report modules (16px line icons).
+  const UI_ICON = {
+    line: '<path d="M3 17l5-5 4 3 8-8"/><path d="M3 21h18"/>', area: '<path d="M3 18l5-6 4 3 8-8v13H3z"/>',
+    bar: '<path d="M5 20V10M10 20V4M15 20v-8M20 20v-5"/>', stack: '<rect x="4" y="12" width="5" height="8"/><rect x="4" y="6" width="5" height="6"/><rect x="14" y="9" width="5" height="11"/><rect x="14" y="4" width="5" height="5"/>',
+    hbar: '<path d="M4 6h14M4 12h10M4 18h6"/>', pie: '<circle cx="12" cy="12" r="8"/><path d="M12 4v8l6 5"/>',
+    combo: '<path d="M5 20v-6M10 20V10M15 20v-4M20 20V8"/><path d="M4 9l6-3 5 4 5-5"/>', funnel: '<path d="M3 4h18l-7 8v7l-4 2v-9z"/>',
+    heatmap: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
+    gauge: '<path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/>', scatter: '<circle cx="6" cy="16" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15" cy="13" r="1.5"/><circle cx="18" cy="6" r="1.5"/>',
+    table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/>', money: '<circle cx="12" cy="12" r="9"/><path d="M15 9h-4a2 2 0 0 0 0 4h2a2 2 0 0 1 0 4H9M12 6v2M12 16v2"/>',
+    count: '<path d="M4 7h16M4 12h16M4 17h10"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>', out: '<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>',
+    in: '<path d="M12 20V8M7 13l5-5 5 5M5 4h14"/>', rate: '<path d="M5 19 19 5"/><circle cx="7" cy="7" r="2"/><circle cx="17" cy="17" r="2"/>', time: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  };
+  const uiIcon = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${UI_ICON[n] || UI_ICON.bar}</svg>`;
+  const numFmt = (v, f) => {
+    if (v == null || v === '' || isNaN(v)) return v == null ? '' : String(v);
+    const n = Number(v);
+    if (f === 'pct') return (n * 100).toFixed(1) + '%';
+    if (f === 'short') { const a = Math.abs(n); return a >= 1e8 ? (n / 1e8).toFixed(2) + '亿' : a >= 1e4 ? (n / 1e4).toFixed(a >= 1e6 ? 0 : 1) + '万' : n.toLocaleString(); }
+    if (f === 'money') return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  };
+  let themed = false;
+  const echartsReady = async () => {
+    await lib('/vendor/echarts.min.js');
+    if (themed) return window.echarts;
+    themed = true;
+    window.echarts.registerTheme('amber', {
+      color: PALETTE, backgroundColor: 'transparent', textStyle: { fontFamily: getComputedStyle(document.body).fontFamily, color: '#1f2329' },
+      grid: { left: 8, right: 16, top: 32, bottom: 8, containLabel: true },
+      legend: { top: 0, icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: { color: MUTED } },
+      tooltip: { backgroundColor: '#fff', borderColor: LINE, textStyle: { color: '#1f2329', fontSize: 12 }, axisPointer: { lineStyle: { color: LINE } } },
+      categoryAxis: { axisLine: { lineStyle: { color: LINE } }, axisTick: { show: false }, axisLabel: { color: MUTED }, splitLine: { show: false } },
+      valueAxis: { axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: MUTED }, splitLine: { lineStyle: { color: LINE, type: 'dashed' } } },
+      line: { smooth: true, symbol: 'circle', symbolSize: 5, showSymbol: false, lineStyle: { width: 2 } },
+      bar: { barMaxWidth: 28 }, pie: { itemStyle: { borderColor: '#fff', borderWidth: 2 } },
+    });
+    return window.echarts;
+  };
+  const merge = (a, b) => {
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return b === undefined ? a : b;
+    const o = Object.assign({}, a && typeof a === 'object' && !Array.isArray(a) ? a : {});
+    for (const k of Object.keys(b)) o[k] = merge(o[k], b[k]);
+    return o;
+  };
+  const asList = v => v == null ? [] : Array.isArray(v) ? v : [v];
+  const fieldsOf = s => asList(s.y).map(f => typeof f === 'string' ? { name: f } : f);
+  const label = (s, f) => (s.labels && s.labels[f]) || f;
+  /** A card with a title and icon around the body; a module (tools, export, click filter) when it has a title. */
+  const uiCard = (el, s, kind, exportData) => {
+    uiCss();
+    el = typeof el === 'string' ? document.querySelector(el) : el;
+    if (!el) throw new Error(`Amber.${kind}：找不到这个元素`);
+    let body = el;
+    if (s.title) {
+      el.classList.add('amber-card');
+      el.innerHTML = `<div class="amber-card-h">${uiIcon(s.icon || s.type || kind)}<span>${esc(s.title)}</span></div><div></div>`;
+      body = el.lastChild;
+    }
+    const m = s.title || s.link ? Amber.module(el, { title: s.title, key: s.key, link: !!s.link, onLink: () => el.__amberRedraw && el.__amberRedraw(), export: exportData }) : null;
+    return { el, body, m };
+  };
+  const selected = (m, field) => { const f = m ? m.filter() : {}; return field && f[field] != null ? String(f[field]) : null; };
+
+  /**
+   * A chart in the Amber style. Amber.chart(element, {
+   *   type: 'line'|'area'|'bar'|'stack'|'hbar'|'pie'|'combo'|'funnel'|'heatmap'|'gauge'|'scatter',
+   *   title, icon, data: [{…}], x: '日期字段', y: '数值字段' | ['字段1', '字段2'], labels: { 字段: '显示名' },
+   *   format: 'int'|'money'|'pct'|'short', right: '右轴字段'(combo), value / name(heatmap, scatter), max(gauge),
+   *   link: true (clicking a bar/slice filters the linked modules by x), onClick(row), height, option: {…ECharts 原生配置，覆盖默认} })
+   * Returns { update(newSpec), chart (the ECharts instance), module }.
+   */
+  Amber.chart = (el, spec) => {
+    let s = Object.assign({}, spec);
+    const rowsOut = () => {
+      const cols = [s.x, s.name, ...fieldsOf(s).map(f => f.name), s.right, s.value].filter((c, i, a) => c && a.indexOf(c) === i);
+      return { name: s.title, columns: cols.map(c => ({ name: c, label: label(s, c) })), rows: asList(s.data) };
+    };
+    const { el: box, body, m } = uiCard(el, s, 'chart', () => rowsOut());
+    const div = document.createElement('div');
+    div.className = 'amber-chart';
+    if (s.height) div.style.height = typeof s.height === 'number' ? s.height + 'px' : s.height;
+    body.appendChild(div);
+    let chart = null;
+    const fmt = v => numFmt(v, s.format);
+    const axisFmt = v => numFmt(v, s.format === 'pct' ? 'pct' : 'short');
+    const build = () => {
+      const data = asList(s.data), t = s.type || 'bar', ys = fieldsOf(s), sel = s.link ? selected(m, s.x) : null;
+      const dim = (v, i) => sel == null || String(v) === sel ? i : Object.assign({}, typeof i === 'object' ? i : { value: i }, { itemStyle: { opacity: .35 } });
+      const cats = data.map(r => r[s.x]);
+      const tip = { trigger: 'axis', valueFormatter: fmt };
+      const legend = ys.length > 1 || t === 'combo' ? {} : { show: false };
+      const series = (type, extra = {}) => ys.map((f, k) => merge({ name: f.label || label(s, f.name), type, data: data.map(r => dim(r[s.x], r[f.name])) }, typeof extra === 'function' ? extra(k) : extra));
+      // Long lines are thinned (LTTB) instead of drawing every point.
+      const big = data.length > 2000 ? { sampling: 'lttb' } : {};
+      let o;
+      if (t === 'line' || t === 'area') o = { tooltip: tip, legend, xAxis: { type: 'category', data: cats, boundaryGap: false }, yAxis: { type: 'value', axisLabel: { formatter: axisFmt } }, series: series('line', Object.assign({}, big, t === 'area' ? { areaStyle: { opacity: .15 } } : {})) };
+      else if (t === 'bar' || t === 'stack') o = { tooltip: Object.assign({ axisPointer: { type: 'shadow' } }, tip), legend, xAxis: { type: 'category', data: cats }, yAxis: { type: 'value', axisLabel: { formatter: axisFmt } },
+        series: series('bar', k => Object.assign(t === 'stack' ? { stack: 'all' } : {}, { itemStyle: { borderRadius: t === 'stack' && k < ys.length - 1 ? 0 : [3, 3, 0, 0] } })) };
+      else if (t === 'hbar') { const rows = data.slice().reverse(); o = { tooltip: Object.assign({ axisPointer: { type: 'shadow' } }, tip), legend, grid: { left: 8, right: 24, top: ys.length > 1 ? 32 : 8, bottom: 8, containLabel: true },
+        xAxis: { type: 'value', axisLabel: { formatter: axisFmt } }, yAxis: { type: 'category', data: rows.map(r => r[s.x]) },
+        series: ys.map(f => ({ name: f.label || label(s, f.name), type: 'bar', barMaxWidth: 16, itemStyle: { borderRadius: [0, 3, 3, 0] }, data: rows.map(r => dim(r[s.x], r[f.name])) })) }; }
+      else if (t === 'combo') o = { tooltip: tip, legend: {}, xAxis: { type: 'category', data: cats }, yAxis: [{ type: 'value', axisLabel: { formatter: axisFmt } }, { type: 'value', axisLabel: { formatter: axisFmt }, splitLine: { show: false } }],
+        series: [...series('bar', { itemStyle: { borderRadius: [3, 3, 0, 0] } }), { name: label(s, s.right), type: 'line', yAxisIndex: 1, showSymbol: true, data: data.map(r => r[s.right]) }] };
+      else if (t === 'pie') { const v = ys[0] ? ys[0].name : s.value; o = { tooltip: { trigger: 'item', formatter: p => `${esc(p.name)}<br>${fmt(p.value)}（${p.percent}%）` }, legend: { orient: 'vertical', top: 'middle', right: 0, type: 'scroll' },
+        series: [{ type: 'pie', radius: ['48%', '72%'], center: ['40%', '52%'], label: { formatter: '{d}%', color: MUTED }, data: data.map(r => ({ name: String(r[s.x]), value: r[v], itemStyle: sel != null && String(r[s.x]) !== sel ? { opacity: .35 } : undefined })) }] }; }
+      else if (t === 'funnel') { const v = ys[0] ? ys[0].name : s.value; o = { tooltip: { trigger: 'item', formatter: p => `${esc(p.name)}：${fmt(p.value)}` },
+        series: [{ type: 'funnel', left: '10%', width: '80%', top: 8, bottom: 8, sort: 'descending', gap: 3, minSize: '24%', label: { position: 'inside', color: '#fff', formatter: p => `${p.name}  ${fmt(p.value)}` }, data: data.map(r => ({ name: String(r[s.x]), value: r[v] })) }] }; }
+      else if (t === 'heatmap') { const xs = [...new Set(data.map(r => r[s.x]))], yv = [...new Set(data.map(r => r[s.y]))], vals = data.map(r => Number(r[s.value]) || 0);
+        o = { tooltip: { trigger: 'item', formatter: p => `${esc(yv[p.value[1]])} ${esc(xs[p.value[0]])}：${fmt(p.value[2])}` }, grid: { left: 8, right: 8, top: 8, bottom: 40, containLabel: true },
+          xAxis: { type: 'category', data: xs }, yAxis: { type: 'category', data: yv },
+          visualMap: { min: Math.min(...vals, 0), max: Math.max(...vals, 1), orient: 'horizontal', left: 'center', bottom: 0, itemHeight: 120, itemWidth: 10, textStyle: { color: MUTED }, inRange: { color: ['#eaf0ff', '#3370ff'] } },
+          series: [{ type: 'heatmap', data: data.map(r => [xs.indexOf(r[s.x]), yv.indexOf(r[s.y]), r[s.value]]) }] }; }
+      else if (t === 'gauge') { const v = Number(s.value) || 0, max = Number(s.max) || 1;
+        o = { series: [{ type: 'gauge', startAngle: 210, endAngle: -30, min: 0, max: 100, radius: '90%', center: ['50%', '58%'], progress: { show: true, width: 14, roundCap: true }, axisLine: { lineStyle: { width: 14 } },
+          axisTick: { show: false }, splitLine: { show: false }, axisLabel: { show: false }, pointer: { show: false }, anchor: { show: false },
+          title: { offsetCenter: [0, '30%'], color: MUTED, fontSize: 13 }, detail: { offsetCenter: [0, '-5%'], fontSize: 30, fontWeight: 600, formatter: '{value}%' },
+          data: [{ value: Math.round(v / max * 1000) / 10, name: s.name || '' }] }] }; }
+      else if (t === 'scatter') { const yf = ys[0] ? ys[0].name : s.y; o = { tooltip: { trigger: 'item', formatter: p => `${esc(p.data[2] || '')}<br>${esc(label(s, s.x))}：${fmt(p.data[0])}<br>${esc(label(s, yf))}：${fmt(p.data[1])}` },
+        grid: { left: 8, right: 16, top: 32, bottom: 28, containLabel: true }, xAxis: { type: 'value', name: label(s, s.x), nameLocation: 'middle', nameGap: 26, axisLabel: { formatter: axisFmt } }, yAxis: { type: 'value', name: label(s, yf), axisLabel: { formatter: axisFmt } },
+        series: [{ type: 'scatter', symbolSize: 10, data: data.map(r => [r[s.x], r[yf], s.name ? r[s.name] : '']) }] }; }
+      else throw new Error('Amber.chart：不支持的图表类型 ' + t);
+      return merge(o, s.option);
+    };
+    const draw = async () => {
+      const ec = await echartsReady();
+      if (!chart) {
+        chart = ec.init(div, 'amber', { renderer: 'svg' });
+        if (window.ResizeObserver) new ResizeObserver(() => chart && chart.resize()).observe(div);
+        chart.on('click', p => {
+          const row = p.dataIndex != null ? asList(s.data)[s.type === 'hbar' ? asList(s.data).length - 1 - p.dataIndex : p.dataIndex] : null;
+          if (!row || !(s.link || s.onClick)) return;
+          if (p.event && p.event.event) p.event.event.preventDefault();   // a data click, not a blank one (no tool icons)
+          if (s.onClick) try { s.onClick(row); } catch (e) { console.error(e); }
+          if (s.link && m) { const cur = selected(m, s.x), v = row[s.x]; m.emit({ [s.x]: cur === String(v) ? null : v }); }
+        });
+      }
+      chart.setOption(build(), true);
+    };
+    box.__amberRedraw = () => draw();
+    if (s.link) Amber.onFilter(() => draw());
+    // Drawn when it scrolls into view: a page full of charts opens fast.
+    let shown = false;
+    const start = () => { if (!shown) { shown = true; draw().catch(e => { div.textContent = '（图表无法显示：' + e.message + '）'; }); } };
+    if (window.IntersectionObserver) new IntersectionObserver((es, ob) => { if (es.some(e => e.isIntersecting)) { ob.disconnect(); start(); } }, { rootMargin: '200px' }).observe(div); else start();
+    return {
+      update: ns => { s = Object.assign({}, s, ns); if (shown) return draw(); },
+      get chart() { return chart; }, module: m, element: box,
+    };
+  };
+
+  /**
+   * A table in the Amber style: sorting, a bar in numeric cells (bar: true), pages of 10 with 「跳至 [ ] 页」.
+   * Amber.table(element, { title, icon, columns: [{ name, label, format: 'int'|'money'|'pct'|'short', bar }], rows, pageSize: 10, sort: '字段', desc: true,
+   *   link: '字段' (clicking a row filters the linked modules by it), onClick(row) })
+   */
+  Amber.table = (el, spec) => {
+    let s = Object.assign({ pageSize: 10 }, spec);
+    const { el: box, body, m } = uiCard(el, s, 'table', () => ({ name: s.title, columns: s.columns.map(c => ({ name: c.name, label: c.label || c.name })), rows: asList(s.rows) }));
+    let page = 1, sortBy = s.sort, desc = s.desc !== false;
+    const wrap = document.createElement('div'); wrap.className = 'amber-table';
+    const pager = document.createElement('div'); pager.className = 'amber-pager';
+    body.appendChild(wrap); body.appendChild(pager);
+    const isNum = c => c.format || c.bar || c.type === 'number';
+    const draw = () => {
+      const rows = asList(s.rows).slice(), cols = s.columns || [];
+      if (sortBy) rows.sort((a, b) => { const x = a[sortBy], y = b[sortBy]; return (x == null ? -1 : y == null ? 1 : x > y ? 1 : x < y ? -1 : 0) * (desc ? -1 : 1); });
+      const per = s.pageSize, pages = Math.max(1, Math.ceil(rows.length / per)); page = Math.min(Math.max(1, page), pages);
+      const max = {}; for (const c of cols) if (c.bar) max[c.name] = Math.max(1, ...rows.map(r => Math.abs(Number(r[c.name]) || 0)));
+      const sel = s.link ? selected(m, s.link) : null;
+      wrap.classList.toggle('has-sel', sel != null);
+      wrap.innerHTML = `<table><thead><tr>${cols.map(c => `<th class="${isNum(c) ? 'num' : ''}" data-amber-action data-sort="${esc(c.name)}">${esc(c.label || c.name)}${sortBy === c.name ? (desc ? ' ↓' : ' ↑') : ''}</th>`).join('')}</tr></thead><tbody>`
+        + rows.slice((page - 1) * per, page * per).map((r, i) => `<tr data-i="${(page - 1) * per + i}"${s.link || s.onClick ? ' class="click' + (sel != null && String(r[s.link]) === sel ? ' sel' : '') + '"' : ''}>${cols.map(c => {
+          const v = isNum(c) ? numFmt(r[c.name], c.format) : esc(r[c.name] == null ? '' : r[c.name]);
+          return c.bar ? `<td class="num"><span class="bar"><i style="width:${Math.round(Math.abs(Number(r[c.name]) || 0) / max[c.name] * 80)}px"></i>${v}</span></td>` : `<td class="${isNum(c) ? 'num' : ''}">${v}</td>`;
+        }).join('')}</tr>`).join('') + '</tbody></table>';
+      wrap.__rows = rows;
+      pager.innerHTML = pages < 2 ? '' : `共 ${rows.length} 条 <button data-p="${page - 1}"${page === 1 ? ' disabled' : ''}>‹</button>`
+        + pageList(page, pages).map(p => p === '…' ? '<span>…</span>' : `<button data-p="${p}" class="${p === page ? 'on' : ''}">${p}</button>`).join('')
+        + `<button data-p="${page + 1}"${page === pages ? ' disabled' : ''}>›</button> 跳至 <input data-jump> 页`;
+    };
+    const pageList = (p, n) => { const out = []; for (let i = 1; i <= n; i++) if (i === 1 || i === n || Math.abs(i - p) <= 2) out.push(i); else if (out[out.length - 1] !== '…') out.push('…'); return out; };
+    wrap.addEventListener('click', ev => {
+      const th = ev.target.closest('th[data-sort]');
+      if (th) { const k = th.getAttribute('data-sort'); desc = sortBy === k ? !desc : true; sortBy = k; return draw(); }
+      const tr = ev.target.closest('tr[data-i]');
+      if (!tr || !(s.link || s.onClick)) return;
+      const row = wrap.__rows[Number(tr.getAttribute('data-i'))];
+      if (s.onClick) try { s.onClick(row); } catch (e) { console.error(e); }
+      if (s.link && m) { const cur = selected(m, s.link); m.emit({ [s.link]: cur === String(row[s.link]) ? null : row[s.link] }); }
+    });
+    pager.addEventListener('click', ev => { const b = ev.target.closest('button[data-p]'); if (b && !b.disabled) { page = Number(b.getAttribute('data-p')); draw(); } });
+    pager.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.matches('[data-jump]')) { page = Number(ev.target.value) || 1; draw(); } });
+    box.__amberRedraw = draw;
+    if (s.link) Amber.onFilter(() => draw());
+    draw();
+    return { update: ns => { s = Object.assign({}, s, ns); page = 1; draw(); }, module: m, element: box };
+  };
+
+  /**
+   * KPI cards: Amber.kpis(element, [{ label: '上账金额（THB）', value: 986804, format, delta: 0.11 (较上期, 比例), trend: [数字…], icon }])
+   * 涨绿跌红; a trend draws a small line under the number. The group is one module (tools, export).
+   */
+  Amber.kpis = (el, items, opts) => {
+    opts = opts || {};
+    let list = asList(items);
+    uiCss();
+    el = typeof el === 'string' ? document.querySelector(el) : el;
+    if (!el) throw new Error('Amber.kpis：找不到这个元素');
+    el.classList.add('amber-kpis');
+    const m = Amber.module(el, { title: opts.title || '指标', export: () => ({ name: opts.title || '指标', columns: [{ name: 'label', label: '指标' }, { name: 'value', label: '数值' }, { name: 'delta', label: '较上期' }], rows: list.map(k => ({ label: k.label, value: k.value, delta: k.delta })) }) });
+    const draw = async () => {
+      el.innerHTML = list.map((k, i) => {
+        const d = k.delta == null ? '' : `<div class="d">较上期 <b class="${k.delta >= 0 ? 'up' : 'down'}">${k.delta >= 0 ? '▲' : '▼'} ${Math.abs(k.delta * 100).toFixed(1)}%</b></div>`;
+        return `<div class="amber-card amber-kpi"><div class="k">${uiIcon(k.icon || 'count')}${esc(k.label)}</div><div class="v">${esc(numFmt(k.value, k.format))}</div>${d}${k.trend ? `<div class="s" data-k="${i}"></div>` : ''}</div>`;
+      }).join('');
+      if (!list.some(k => k.trend)) return;
+      const ec = await echartsReady();
+      el.querySelectorAll('.s').forEach(div => {
+        const k = list[Number(div.getAttribute('data-k'))], c = k.delta != null && k.delta < 0 ? '#f53f3f' : '#3370ff';
+        ec.init(div, 'amber', { renderer: 'svg' }).setOption({ grid: { left: 0, right: 0, top: 2, bottom: 2 }, xAxis: { type: 'category', show: false, boundaryGap: false, data: k.trend.map((_, i) => i) }, yAxis: { type: 'value', show: false, scale: true },
+          series: [{ type: 'line', data: k.trend, showSymbol: false, smooth: true, lineStyle: { width: 1.5, color: c }, areaStyle: { opacity: .08, color: c } }] });
+      });
+    };
+    draw();
+    return { update: ns => { list = asList(ns); return draw(); }, module: m, element: el };
+  };
+
+  /**
+   * The filter bar (no module tools): Amber.filters(element, [{ name, label, type: 'select'|'text'|'date'|'month', options: ['近 7 天', …] | [{ value, label }], value }], onChange)
+   * onChange(values) on 查询 (and when a select changes). Returns { values() , set(values) }.
+   */
+  Amber.filters = (el, fields, onChange) => {
+    uiCss();
+    el = typeof el === 'string' ? document.querySelector(el) : el;
+    if (!el) throw new Error('Amber.filters：找不到这个元素');
+    el.classList.add('amber-filters');
+    const opt = o => typeof o === 'object' ? o : { value: o, label: o };
+    el.innerHTML = asList(fields).map(f => `<label>${esc(f.label || f.name)} ${f.type === 'select' || f.options
+      ? `<select data-f="${esc(f.name)}">${asList(f.options).map(o => `<option value="${esc(opt(o).value)}"${String(opt(o).value) === String(f.value) ? ' selected' : ''}>${esc(opt(o).label)}</option>`).join('')}</select>`
+      : `<input data-f="${esc(f.name)}" type="${f.type === 'date' ? 'date' : f.type === 'month' ? 'month' : 'text'}" value="${esc(f.value == null ? '' : f.value)}" placeholder="${esc(f.placeholder || '')}">`}</label>`).join('')
+      + '<button class="go" type="button">查询</button>';
+    const values = () => { const v = {}; el.querySelectorAll('[data-f]').forEach(i => { v[i.getAttribute('data-f')] = i.value; }); return v; };
+    const fire = () => { if (onChange) try { onChange(values()); } catch (e) { console.error(e); } };
+    el.querySelector('.go').onclick = fire;
+    el.addEventListener('change', ev => { if (ev.target.tagName === 'SELECT') fire(); });
+    el.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') fire(); });
+    return { values, set: v => { for (const [k, x] of Object.entries(v || {})) { const i = el.querySelector(`[data-f="${CSS.escape(k)}"]`); if (i) i.value = x; } } };
+  };
+  Amber.theme = { palette: PALETTE.slice(), echarts: echartsReady };
 
   window.Amber = Amber;
 })();
