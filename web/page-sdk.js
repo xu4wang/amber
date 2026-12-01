@@ -27,12 +27,17 @@
 (function () {
   const AMBER = __AMBER_ORIGIN__;
   // Amber's window is always the top one; an embedded page sits in a frame inside its host page.
-  const EMBEDDED = window.parent !== window.top;
+  // Amber's shell is the first frame above the pages (all on the page origin): the page's own parent, or for an
+  // embedded page the host page's parent. The shell may itself sit inside the Amber website, so not the top window.
+  let host = window;
+  try { while (host.parent !== host && host.parent.location.origin === location.origin) host = host.parent; } catch (e) { /* the shell: another origin */ }
+  const SHELL = host.parent;
+  const EMBEDDED = host !== window;
   const PAGE_ID = (/^\/c\/([0-9a-f]{8})\./.exec(location.pathname) || [])[1] || '';
   let seq = 0;
   const waiting = new Map();
   window.addEventListener('message', ev => {
-    if (ev.source !== window.top || ev.origin !== AMBER) return;
+    if (ev.source !== SHELL || ev.origin !== AMBER) return;
     const m = ev.data || {};
     if (m.amber !== 1 || !waiting.has(m.id)) return;
     const { ok, fail } = waiting.get(m.id);
@@ -42,7 +47,7 @@
   const ask = msg => new Promise((ok, fail) => {
     const id = ++seq;
     waiting.set(id, { ok, fail });
-    window.top.postMessage(Object.assign({ amber: 1, id, page: PAGE_ID }, msg), AMBER);
+    SHELL.postMessage(Object.assign({ amber: 1, id, page: PAGE_ID }, msg), AMBER);
   });
 
   // A small status line Amber shows while an app runs, and when it fails (the page may hide it: Amber.quiet = true).

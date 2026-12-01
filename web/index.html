@@ -69,6 +69,12 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 #app.split { display: grid; grid-template-columns: 300px 1fr; }
 #tree { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 10px 8px 24px; }
 #pane { overflow: auto; padding: 24px 32px 48px; }
+#pane.viewing { padding: 0 !important; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+.pg-view-head { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.pg-view-head .back { margin: 0; }
+.pg-view-head a { margin-left: auto; color: var(--muted); text-decoration: none; font-size: 15px; padding: 2px 6px; }
+.pg-view-head a:hover { color: var(--accent-ink); }
+iframe.pg-view { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--bg); }
 .search { width: 100%; font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); margin-bottom: 8px; }
 .banner { background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; font-size: 13px; margin: 0 4px 8px; }
 details.node { margin: 2px 0; }
@@ -670,6 +676,7 @@ function select(key, push = true) {
   markSelected();
   if (push) history.replaceState(null, '', '#' + encodeURIComponent(key));
   app.classList.add('detail');
+  if (it.kind !== 'page') document.getElementById('pane').classList.remove('viewing');
   if (it.kind === 'cmd') cmdPane(key, it);
   else if (it.kind === 'sch') schPane(it);
   else if (it.kind === 'exe') exePane(it);
@@ -691,6 +698,7 @@ const backBtn = '<button class="back btn small" data-back="1">← 返回列表</
 
 function welcome() {
   SEL = null;
+  document.getElementById('pane').classList.remove('viewing');
   markSelected();
   app.classList.remove('detail');
   const n = DATA.p2p.commands.length + DATA.global.length + DATA.groups.reduce((a, g) => a + g.commands.length, 0);
@@ -1015,8 +1023,15 @@ async function auditPane(more = false) {
 
 // A page app, one part at a time as picked from its ⋮ menu (opening it is a click on its row):
 // 'info' what it calls and how much it is used, 'access' who may open it, 'folder' where it is filed.
-let PGSEC = 'info';
+let PGSEC = 'view';
 function pagePane({ pg, scope }, part = 'info') {
+  const pane = document.getElementById('pane');
+  pane.classList.toggle('viewing', part === 'view');
+  // Clicking a page opens it here, on the right (the page's own shell, framed by the website).
+  if (part === 'view') {
+    pane.innerHTML = `<div class="pg-view-head">${backBtn}<b>${esc(pg.name)}</b><a href="${esc(pg.url)}" target="_blank" rel="noopener" title="在新标签页打开" aria-label="在新标签页打开">↗</a></div><iframe class="pg-view" src="${esc(pg.url)}" title="${esc(pg.name)}"></iframe>`;
+    return;
+  }
   const ACC = { owner: '仅我', group: '群里所有人', members: '指定的群成员', people: '指定的人' };
   const ACC_DESC = { owner: '只有你自己能打开', group: '这个群里的人都能打开', people: '公司里你选的人能打开，不用在这个群里' };
   const appLine = a => a.missing ? `<li><span class="name">${esc(a.name)}</span> <span class="chip warn">${esc(a.missing)}</span></li>`
@@ -1553,7 +1568,7 @@ document.addEventListener('click', async ev => {
     return reload(SEL);
   }
   const leaf = ev.target.closest('#tree .leaf');
-  if (leaf && leaf.dataset.open) { window.open(leaf.dataset.open, '_blank', 'noopener'); return; }
+  if (leaf && leaf.dataset.open) { PGSEC = 'view'; return select(leaf.dataset.key); }
   if (leaf) return select(leaf.dataset.key);
   if (ev.target.closest('[data-back]')) { history.replaceState(null, '', '#'); return welcome(); }
   const ex = ev.target.closest('[data-ex]');

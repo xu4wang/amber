@@ -295,7 +295,8 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
       const raw = cookieOf(req);
       const who = raw ? store.webSession(hashToken(raw)) : undefined;
 
-      // The shell for a page app: a full-window frame around the page, relaying its calls (web/page-shell.html).
+      // The shell for a page app: a frame around the page, relaying its calls (web/page-shell.html). Opened in a tab of
+      // its own or in the website's right-hand pane.
       const pm = req.method === 'GET' ? /^\/p\/([0-9a-f]{8})(\/?)$/.exec(url.pathname) : null;
       if (pm && deps.pages && pagesOrigin) {
         if (!pm[2]) return send(res, 301, 'text/plain', '', { location: `/p/${pm[1]}/` });
@@ -312,7 +313,9 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         const back = from && from.id !== p.id && (await deps.pages.canView(from, who.unionId)) ? { url: `/p/${from.id}/`, name: from.name } : null;
         const data = JSON.stringify({ id: p.id, name: p.name, src: `${pagesOrigin}/c/${deps.pages.token(p, who.unionId)}/`, pagesOrigin, me: (await deps.nameOf(who.unionId)) ?? '', allowHosts: getGlobalAllowHosts(store), embeds, back }).replace(/</g, '\\u003c');
         return send(res, 200, 'text/html; charset=utf-8', shellTpl.replace('__TITLE__', escHtml(p.name)).replace('__PAGE_DATA__', data), {
-          'content-security-policy': `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-src ${pagesOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+          'content-security-policy': `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-src ${pagesOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
+          // Framed only by Amber's own website (clicking a page there opens it in the right-hand pane).
+          'x-frame-options': 'SAMEORIGIN',
         });
       }
 

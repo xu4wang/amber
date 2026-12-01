@@ -120,6 +120,7 @@ test('pages: publish with confirmation, access, calls as the viewer, signed file
     const own = await shell(bobC);
     assert.match(own.text, new RegExp(`${pages}/c/`), 'the owner gets the frame');
     assert.match(own.csp ?? '', new RegExp(`frame-src ${pages}`));
+    assert.match(own.csp ?? '', /frame-ancestors 'self'/, 'the website opens it in its right-hand pane; nobody else frames it');
     assert.match((await shell(carolC)).text, /打不开这个页面/);
     assert.match((await (await fetch(`${web}/p/${id}/`)).text()), /请先登录/);
     assert.equal((await post(carolC, `/web/api/pages/${id}/access`, { access: 'group' })).status, 403, 'only the owner sets access');
