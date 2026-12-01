@@ -445,7 +445,24 @@ export class AmberBot {
 
   /** Groups Amber is in (#4: where someone may install an app). Kept for a minute. */
   async botGroups(): Promise<{ chatId: string; name: string }[]> {
-    if (this.groupsCache && Date.now() - this.groupsCache.at < 60_000) return this.groupsCache.list;
+    const c = this.groupsCache;
+    if (c && Date.now() - c.at < 10 * 60_000) return c.list;
+    // Up to an hour old: answer now, refresh behind.
+    if (c && Date.now() - c.at < 60 * 60_000) { if (!this.groupsInflight) this.groupsInflight = this.fetchBotGroups().catch(() => c.list).finally(() => { this.groupsInflight = undefined; }); return c.list; }
+    if (!this.groupsInflight) this.groupsInflight = this.fetchBotGroups().finally(() => { this.groupsInflight = undefined; });
+    return this.groupsInflight;
+  }
+  private groupsInflight?: Promise<{ chatId: string; name: string }[]>;
+
+  /** The website asks Feishu about every group Amber is in (who is in it): fetched ahead, so nobody waits on a cold cache. */
+  async warmRosters(): Promise<void> {
+    try {
+      const groups = await this.botGroups();
+      await Promise.all(groups.map(g => this.roster(g.chatId)));
+    } catch (e: any) { log('roster warm-up failed', e?.message); }
+  }
+
+  private async fetchBotGroups(): Promise<{ chatId: string; name: string }[]> {
     const list: { chatId: string; name: string }[] = [];
     let pageToken: string | undefined;
     for (let i = 0; i < 20; i++) {

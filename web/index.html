@@ -1430,13 +1430,14 @@ async function refreshRuns() {
 }
 
 async function reload(keepKey) {
-  const o = await fetch('/web/api/overview').then(r => r.json());
+  // All at once: the slowest decides how long the page waits, not their sum.
+  const get = u => fetch(u).then(r => r.json()).catch(() => null);
+  const [o, store, settings, trig] = await Promise.all([fetch('/web/api/overview').then(r => r.json()), get('/web/api/store'), get('/web/api/settings'), get('/web/api/triggers'), refreshRuns()]);
   if (!o.ok) return loginView();
   DATA = o;
-  STORE = await fetch('/web/api/store').then(r => r.json()).catch(() => null);
-  SETTINGS = o.isAdmin ? await fetch('/web/api/settings').then(r => r.json()).catch(() => null) : null;
-  TRIG = await fetch('/web/api/triggers').then(r => r.json()).catch(() => null);
-  await refreshRuns();
+  STORE = store;
+  SETTINGS = o.isAdmin && settings && settings.ok ? settings : null;
+  TRIG = trig;
   renderTree();
   if (keepKey && ITEMS.has(keepKey)) select(keepKey, false);
 }

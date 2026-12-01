@@ -325,6 +325,9 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         return json(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` });
       }
       if (url.pathname.startsWith('/web/api/')) {
+        // A slow answer is on record (how long the website made someone wait, and for what).
+        const t0 = Date.now();
+        res.on('finish', () => { const ms = Date.now() - t0; if (ms > 1000) console.log(`${new Date().toISOString()} web slow ${req.method} ${url.pathname} ${ms}ms`); });
         if (!who) return json(res, 401, { ok: false, error: 'login_required' });
         if (req.method === 'GET' && url.pathname === '/web/api/me') {
           return json(res, 200, { ok: true, name: (await deps.nameOf(who.unionId)) ?? '', unionId: who.unionId });
@@ -436,7 +439,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           if (!deps.apps) return json(res, 404, { ok: false, error: 'not_found' });
           const apps = store.listApps().filter(a => a.status === 'listed' || a.maintainerUnionId === who.unionId || deps.isAdmin(who.unionId));
           const targets: { target: string; name: string }[] = [{ target: 'p2p', name: '我和 Amber 的私聊' }];
-          for (const g of (await deps.botGroups?.().catch(() => [])) ?? []) if (await deps.isMember(g.chatId, who.unionId) === true) targets.push({ target: `group:${g.chatId}`, name: g.name || g.chatId });
+          for (const g of await groupsOf(deps, who.unionId)) targets.push({ target: `group:${g.chatId}`, name: g.name });
           return json(res, 200, { ok: true, apps: await Promise.all(apps.map(a => deps.apps!.view(a, who.unionId))), targets });
         }
         const upMatch = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/upgrade$/.exec(url.pathname);
@@ -456,9 +459,9 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           // Your triggers, and what a new one can be about: the events you may hear of, your apps, your groups with Amber.
           const mine = store.listAll().filter(c => c.ownerUnionId === who.unionId && (c.status === 'active' || c.status === 'pending'));
           const apps = new Map<string, { name: string; chatId: string; chat: string }>();
-          for (const c of mine) apps.set(`${c.chatId}\u0000${c.line}`, { name: c.line, chatId: c.chatId, chat: c.scopeType === 'p2p' ? '我的私聊' : ((await deps.chatName(c.chatId)) ?? c.chatId) });
-          const groups: { chatId: string; name: string }[] = [];
-          for (const g of (await deps.botGroups?.().catch(() => [])) ?? []) if (await deps.isMember(g.chatId, who.unionId) === true) groups.push({ chatId: g.chatId, name: g.name || g.chatId });
+          const chats = await Promise.all(mine.map(async c => c.scopeType === 'p2p' ? '我的私聊' : ((await deps.chatName(c.chatId)) ?? c.chatId)));
+          mine.forEach((c, i) => apps.set(`${c.chatId}\u0000${c.line}`, { name: c.line, chatId: c.chatId, chat: chats[i] }));
+          const groups = await groupsOf(deps, who.unionId);
           const admin = deps.isAdmin(who.unionId);
           return json(res, 200, { ok: true, triggers: await deps.triggers.list(who.unionId), ...(admin ? { others: (await deps.triggers.list(who.unionId, true)).filter(t => t.owner !== who.unionId) } : {}),
             events: deps.triggers.eventsFor(who.unionId), apps: [...apps.values()], groups });
@@ -898,6 +901,13 @@ function schView(store: Store, s: ScheduleRow, viewer?: string, isAdmin?: (u: st
 
 /** What this person can see: their own commands (in their private chat and in groups they are in) and global
  *  commands (#4). An admin also sees everyone's commands, in every group, to look at and take offline. */
+/** The groups with Amber that this person is in (where to install an app, a trigger's group): all checked at once. */
+async function groupsOf(deps: WebDeps, unionId: string): Promise<{ chatId: string; name: string }[]> {
+  const all = (await deps.botGroups?.().catch(() => [])) ?? [];
+  const inIt = await Promise.all(all.map(g => deps.isMember(g.chatId, unionId)));
+  return all.filter((_, i) => inIt[i] === true).map(g => ({ chatId: g.chatId, name: g.name || g.chatId }));
+}
+
 async function overview(store: Store, deps: WebDeps, unionId: string) {
   const groups: { chatId: string; name: string; commands: unknown[]; schedules: unknown[]; pages: unknown[]; dirs: string[] }[] = [];
   const admin = deps.isAdmin(unionId);
