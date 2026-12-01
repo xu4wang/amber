@@ -5,10 +5,13 @@
 //   - Publishing: the agent uploads the files with the owner's email. A new page, or a change to the apps it
 //     calls, waits for the owner to confirm on a Feishu card (the API cannot tell who is behind an agent); a
 //     content-only update takes effect at once.
-//   - Who may open it: the owner sets it on the website — only the owner (default), everyone in the group, or
-//     chosen members. Checked on every open and every call, with fresh group membership. Admins may open any page
+//   - Who may open it: the owner sets it on the website — only the owner (default), everyone in the group, chosen
+//     members of the group, or chosen people anywhere in the company (also for a private-chat page). Checked on every
+//     open and every call, with fresh group membership for the group options. Admins may open any page
 //     (as themselves: its apps run as the admin, and apps using the owner's secrets stay the owner's); each such
 //     open is audited as page.admin_open.
+//   - 报表中心: the owner (or an admin) may also list the page under one of the 报表中心 folders admins keep, for
+//     people outside the group to find; it changes nothing about who may open it.
 //   - Embeds: a page may show other pages inside it (amber.json "embeds"), each in a frame of its own. The embedded
 //     page opts in ("embeddable"), the owner confirms the list like apps, and every open checks the viewer may open
 //     each embedded page: one they may not shows a notice instead. An embedded page calls only its own apps, as the
@@ -24,7 +27,7 @@ import type { Store, PageRow, PageApp, PageAccess, CommandRow, ScopeType } from 
 import { AmberError, findVisible, runCommand, type Caller, type CallerFacts, type RunOutcome } from './engine.ts';
 import { sanitizeMarkdown, person, closedCard } from './cards.ts';
 import { emitEvent } from './events.ts';
-import { normFolder, pageFolderKey } from './folder.ts';
+import { normFolder, pageFolderKey, CENTER } from './folder.ts';
 
 export const MAX_PAGE_FILES = 200;
 export const MAX_PAGE_BYTES = 10 * 1024 * 1024;
@@ -374,6 +377,7 @@ export class PageService {
   async sharedWith(p: PageRow, viewer: string): Promise<boolean> {
     if (p.status !== 'active') return false;
     if (viewer === p.ownerUnionId) return true;
+    if (p.access === 'people') return p.members.includes(viewer);
     if (p.chatType !== 'group' || p.access === 'owner') return false;
     if (p.access === 'members' && !p.members.includes(viewer)) return false;
     return (await this.deps.isMember(p.chatId, viewer)) === true;
@@ -406,12 +410,13 @@ export class PageService {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
     if (actor !== p.ownerUnionId) throw new AmberError('forbidden', '只有页面的创建人可以设置谁能访问');
-    if (access !== 'owner' && access !== 'group' && access !== 'members') throw new AmberError('bad_request', '访问范围只能是 owner / group / members');
-    if (p.chatType === 'p2p' && access !== 'owner') throw new AmberError('bad_request', '私聊里的页面只有创建人自己能访问');
-    const list = Array.isArray(members) ? [...new Set(members.map(String).filter(u => /^on_[A-Za-z0-9]+$/.test(u)))].slice(0, 500) : [];
-    if (access === 'members' && !list.length) throw new AmberError('bad_request', '请至少选一个人');
-    this.store.updatePage(id, { access: access as PageAccess, members: access === 'members' ? list : [] });
-    this.store.audit(actor, 'page.access', { id, name: p.name, access, members: access === 'members' ? list : [] });
+    if (access !== 'owner' && access !== 'group' && access !== 'members' && access !== 'people') throw new AmberError('bad_request', '访问范围只能是 owner / group / members / people');
+    if (p.chatType === 'p2p' && access !== 'owner' && access !== 'people') throw new AmberError('bad_request', '私聊里的页面只能给指定的人访问');
+    const chosen = access === 'members' || access === 'people';
+    const list = Array.isArray(members) ? [...new Set(members.map(String).filter(u => /^on_[A-Za-z0-9]+$/.test(u) && u !== p.ownerUnionId))].slice(0, 500) : [];
+    if (chosen && !list.length) throw new AmberError('bad_request', '请至少选一个人');
+    this.store.updatePage(id, { access: access as PageAccess, members: chosen ? list : [] });
+    this.store.audit(actor, 'page.access', { id, name: p.name, access, members: chosen ? list : [] });
     return this.store.getPage(id)!;
   }
 
@@ -426,12 +431,25 @@ export class PageService {
     return folder;
   }
 
+  /** Lists the page under a 报表中心 folder ('' takes it out). Only folders admins made there. */
+  setCenter(id: string, actor: string, isAdmin: boolean, raw: unknown): string {
+    const p = this.store.getPage(id);
+    if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
+    if (actor !== p.ownerUnionId && !isAdmin) throw new AmberError('forbidden', '只有页面的创建人或管理员可以放进报表中心');
+    const folder = normFolder(raw);
+    if (folder && !this.store.dirsOf(CENTER).includes(folder)) throw new AmberError('bad_folder', `报表中心没有「${folder}」这个目录，请管理员先建`);
+    this.store.setFolder(CENTER, pageFolderKey(id), folder);
+    this.store.audit(actor, 'page.center', { id, name: p.name, folder });
+    return folder;
+  }
+
   remove(id: string, actor: string, isAdmin: boolean): void {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
     if (actor !== p.ownerUnionId && !isAdmin) throw new AmberError('forbidden', '只有页面的创建人或管理员可以删除');
     this.store.updatePage(id, { status: 'deleted', pending: null });
     this.store.setFolder(p.chatId, pageFolderKey(id), '');
+    this.store.setFolder(CENTER, pageFolderKey(id), '');
     rmSync(join(this.root, id), { recursive: true, force: true });
     this.store.audit(actor, 'page.delete', { id, name: p.name });
   }

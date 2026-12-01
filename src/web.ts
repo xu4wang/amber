@@ -24,7 +24,7 @@ import { showFingerprint } from './exec-proto.ts';
 import { describeRule, formatAt, defaultTz, timezones } from './schedule-rule.ts';
 import { CARD_FOOTER_KEY, CARD_FOOTER_MAX, DEFAULT_CARD_FOOTER, cleanFooter } from './cards.ts';
 import { getLimits, saveLimits, timeoutLabel, DEFAULT_LIMITS, TIMEOUT_BOUNDS, CONCURRENCY_BOUNDS, getLocalAllowHosts, getGlobalAllowHosts, saveAllowHosts, checkAllowHosts, FEISHU_HOSTS, SLOTS } from './limits.ts';
-import { normFolder, movedPath, appFolderKey, pageFolderKey } from './folder.ts';
+import { normFolder, movedPath, appFolderKey, pageFolderKey, CENTER } from './folder.ts';
 
 export const LOGIN_TTL_MS = 5 * 60_000;
 const SESSION_TTL_MS = 7 * 24 * 3600_000;
@@ -54,6 +54,8 @@ export interface WebDeps {
   /** #4 orphans: is the command's creator gone from its group; who is in a group; offer a command to a member. */
   isOrphan(c: CommandRow): Promise<boolean | undefined>;
   groupMembers(chatId: string): Promise<{ unionId: string; name: string }[]>;
+  /** A company email to the person (Amber's app, contact:user.id:readonly): for sharing a page with anyone. */
+  resolveUser?(email: string): Promise<{ unionId: string; openId?: string } | undefined>;
   requestReassign(cmdId: string, toUnionId: string, admin: { unionId: string; openId?: string }): Promise<{ requestId: string }>;
   requestClone?(cmdId: string, toUnionId: string, from: { unionId: string; openId?: string }): Promise<{ requestId: string }>;
   /** Amber Store (#4), and the groups Amber is in (where apps can be installed). */
@@ -523,11 +525,12 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           deps.triggers.change(m[1], who.unionId, m[2] as 'pause' | 'resume' | 'delete');
           return json(res, 200, { ok: true });
         }
-        if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|delete|folder)$/.exec(url.pathname))) {
+        if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|delete|folder|center)$/.exec(url.pathname))) {
           const id = m[1];
           if (m[2] === 'access') { const p = deps.pages.setAccess(id, who.unionId, body.access, body.members); return json(res, 200, { ok: true, access: p.access, members: p.members }); }
           if (m[2] === 'delete') { deps.pages.remove(id, who.unionId, deps.isAdmin(who.unionId)); return json(res, 200, { ok: true }); }
           if (m[2] === 'folder') return json(res, 200, { ok: true, folder: deps.pages.setFolder(id, who.unionId, deps.isAdmin(who.unionId), body.folder) });
+          if (m[2] === 'center') return json(res, 200, { ok: true, folder: deps.pages.setCenter(id, who.unionId, deps.isAdmin(who.unionId), body.folder) });
           rateLimit(who.unionId);
           const args: Record<string, string> = {};
           for (const [k, v] of Object.entries(body.args ?? {})) if (v !== null && v !== undefined) args[k] = String(v).slice(0, 2000);
@@ -554,11 +557,26 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
             args, rule: parseRule(String(body.at ?? ''), String(body.tz || defaultTz())), requestedBy: 'web', via: { via: 'web' } });
           return json(res, 200, { ok: true, scheduleId: sch.id, rule: describeRule(sch.rule), next: formatAt(sch.nextRunAt, sch.rule.tz) });
         }
+        // People to share a page with: names for union_ids, or a company email to the person.
+        if (url.pathname === '/web/api/users') {
+          const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(String).filter((u: string) => /^on_[A-Za-z0-9]+$/.test(u)))].slice(0, 500) as string[] : [];
+          const out: { unionId: string; name: string; email?: string }[] = [];
+          for (const u of ids) out.push({ unionId: u, name: (await deps.nameOf(u).catch(() => undefined)) ?? u });
+          const email = String(body.email ?? '').trim().toLowerCase();
+          if (email) {
+            if (!/^[^@\s]{1,64}@[^@\s]{1,128}$/.test(email)) throw new AmberError('bad_request', '邮箱格式不对');
+            rateLimit(who.unionId);
+            const r = await deps.resolveUser?.(email).catch(() => undefined);
+            if (!r) throw new AmberError('not_found', `公司通讯录里没有找到 ${email}`);
+            out.push({ unionId: r.unionId, name: (await deps.nameOf(r.unionId).catch(() => undefined)) ?? email, email });
+          }
+          return json(res, 200, { ok: true, users: out });
+        }
         // 目录管理 (admins): make, rename or remove a folder in a group. Removing one moves what is in it up a level.
         if (url.pathname === '/web/api/folders') {
           if (!deps.isAdmin(who.unionId)) throw new AmberError('forbidden', '只有管理员可以管理目录');
           const chatId = String(body.chatId ?? ''), op = String(body.op ?? '');
-          if (!/^oc_[A-Za-z0-9]{1,64}$/.test(chatId)) throw new AmberError('bad_request', '要选一个群');
+          if (chatId !== CENTER && !/^oc_[A-Za-z0-9]{1,64}$/.test(chatId)) throw new AmberError('bad_request', '要选一个群');
           const path = normFolder(body.path);
           if (op === 'add') {
             if (!path) throw new AmberError('bad_folder', '要填目录名');
@@ -577,6 +595,8 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
             return json(res, 200, { ok: true, path: to, moved });
           }
           if (op === 'delete') {
+            // A page is in 报表中心 only while filed under a folder there: a top-level folder must be emptied first.
+            if (chatId === CENTER && !parent && [...store.filedIn(CENTER).values()].some(f => f === path || f.startsWith(path + '/'))) throw new AmberError('bad_folder', '目录里还有报表，先把它们移到别的目录');
             const moved = store.moveFolders(chatId, f => movedPath(f, path, parent));
             store.audit(who.unionId, 'folder.delete', { chatId, path, moved });
             return json(res, 200, { ok: true, path: parent, moved });
@@ -846,7 +866,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
   let membershipUnknown = false;
   const allPages = deps.pages ? store.listPages().filter(p => p.status === 'active') : [];
   // A page is listed for its owner, for the people it is shared with, and for admins (to manage; opening still needs access).
-  const pagesIn = (chatId: string) => allPages.filter(p => p.chatId === chatId && (admin || p.ownerUnionId === unionId || p.access === 'group' || (p.access === 'members' && p.members.includes(unionId))))
+  const pagesIn = (chatId: string) => allPages.filter(p => p.chatId === chatId && (admin || p.ownerUnionId === unionId || p.access === 'group' || ((p.access === 'members' || p.access === 'people') && p.members.includes(unionId))))
     .map(p => pageView(store, deps, p, unionId));
   for (const chatId of [...new Set([...store.groupChatsWithContent(), ...allPages.filter(p => p.chatType === 'group').map(p => p.chatId)])]) {
     if (!admin) {
@@ -870,7 +890,15 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
       dirs,
     });
   }
+  // 报表中心: the pages filed there that this person may open (admins see all of them, to manage).
+  const centerFiled = store.filedIn(CENTER);
+  const centerPages = [];
+  for (const p of allPages) {
+    const f = centerFiled.get(pageFolderKey(p.id));
+    if (f && (admin || (deps.pages && await deps.pages.sharedWith(p, unionId)))) centerPages.push({ ...pageView(store, deps, p, unionId), folder: f });
+  }
   return {
+    center: { pages: centerPages, dirs: store.dirsOf(CENTER) },
     p2p: {
       commands: store.listActiveP2pByOwner(unionId).map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps)),
       schedules: store.schedulesByCreator(unionId).filter(s => s.chatType === 'p2p').map(s => schView(store, s, unionId)),
@@ -904,7 +932,8 @@ function pageView(store: Store, deps: WebDeps, p: PageRow, viewer: string) {
   return {
     id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt, mine, canDelete: mine || admin, url: `/p/${p.id}/`,
     folder: store.folderOf(p.chatId, pageFolderKey(p.id)),
-    ...(mine || admin ? { access: p.access, members: p.members, usage: usageOf(store).get(p.id) ?? null } : {}),
+    center: store.folderOf(CENTER, pageFolderKey(p.id)), group: p.chatType === 'group',
+    ...(mine || admin ? { access: p.access, members: p.members, chatId: p.chatType === 'group' ? p.chatId : null, usage: usageOf(store).get(p.id) ?? null } : {}),
     apps: p.apps.map(a => {
       try {
         const c = deps.pages!.resolveApp(p, a.name);

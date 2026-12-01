@@ -27,6 +27,10 @@ export function movedPath(f: string, from: string, to: string): string {
   return (to ? to + '/' : '') + f.slice(from.length + 1);
 }
 
+/** 报表中心: a tree of folders outside any group, kept by admins. A page is in it while it is filed under one of its
+ *  folders (as chat CENTER); being there only lists it, who may open it is still the page's own setting. */
+export const CENTER = 'center';
+
 /** The folder key of a page or an app in its chat. An app's versions share its line, so they share the folder. */
 export const pageFolderKey = (id: string) => `page:${id}`;
 export const appFolderKey = (c: { line?: string | null; name: string }) => `line:${c.line || c.name}`;

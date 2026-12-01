@@ -99,7 +99,8 @@ export interface ExecutorEnv {
 }
 /** An app a page may call, fixed when the owner confirms: a global app by name, or the owner's own by chat + line. */
 export interface PageApp { name: string; commandId: string; chatId: string; line: string; global: boolean }
-export type PageAccess = 'owner' | 'group' | 'members';
+/** members = chosen people in the page's group (must still be in it); people = chosen people anywhere in the company. */
+export type PageAccess = 'owner' | 'group' | 'members' | 'people';
 export interface PageRow {
   id: string; name: string; chatId: string; chatType: ScopeType; ownerUnionId: string; ownerOpenId: string | null;
   access: PageAccess; members: string[]; apps: PageApp[]; version: number; status: 'pending' | 'active' | 'deleted';
@@ -1069,6 +1070,8 @@ export class Store {
     if (folder) this.db.prepare('INSERT INTO folders (chat_id, key, folder) VALUES (?, ?, ?) ON CONFLICT(chat_id, key) DO UPDATE SET folder = excluded.folder').run(chatId, key, folder);
     else this.db.prepare('DELETE FROM folders WHERE chat_id = ? AND key = ?').run(chatId, key);
   }
+  /** Everything filed in a chat: key → folder. */
+  filedIn(chatId: string): Map<string, string> { return new Map((this.db.prepare('SELECT key, folder FROM folders WHERE chat_id = ?').all(chatId) as { key: string; folder: string }[]).map(r => [r.key, r.folder])); }
   /** The folders made on the website in a chat (filed ones come from what is in them). */
   dirsOf(chatId: string): string[] { return (this.db.prepare('SELECT path FROM folder_dirs WHERE chat_id = ? ORDER BY path').all(chatId) as { path: string }[]).map(r => r.path); }
   addDir(chatId: string, path: string): void { this.db.prepare('INSERT OR IGNORE INTO folder_dirs (chat_id, path) VALUES (?, ?)').run(chatId, path); }
