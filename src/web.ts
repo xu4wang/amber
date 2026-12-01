@@ -907,35 +907,39 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
   const inCenter = store.filedIn(CENTER);
   const pagesIn = (chatId: string) => allPages.filter(p => p.chatId === chatId && !inCenter.has(pageFolderKey(p.id)) && (admin || p.ownerUnionId === unionId || p.access === 'group' || ((p.access === 'members' || p.access === 'people') && p.members.includes(unionId))))
     .map(p => pageView(store, deps, p, unionId));
-  for (const chatId of [...new Set([...store.groupChatsWithContent(), ...allPages.filter(p => p.chatType === 'group').map(p => p.chatId)])]) {
+  // Every group at once: each may need a call to Feishu (its members, its name), one after another took seconds.
+  const chats = [...new Set([...store.groupChatsWithContent(), ...allPages.filter(p => p.chatType === 'group').map(p => p.chatId)])];
+  const found = await Promise.all(chats.map(async chatId => {
     if (!admin) {
       const m = await deps.isMember(chatId, unionId);
-      if (m === undefined) { membershipUnknown = true; continue; }
-      if (!m) continue;
+      if (m === undefined) { membershipUnknown = true; return null; }
+      if (!m) return null;
     }
     const commands = store.listActiveByChat(chatId).filter(c => c.scopeType === 'group' && (admin || c.ownerUnionId === unionId));
-    // For admins: which of them lost their creator (#4), so they can be offered to someone else.
-    const orphans = new Set<string>();
-    if (admin) for (const c of commands) if (await deps.isOrphan(c) === true) orphans.add(c.id);
     const schedules = store.schedulesInChat(chatId).filter(s => admin || s.creatorUnionId === unionId);
     const pages = pagesIn(chatId);
     const dirs = store.dirsOf(chatId);
-    if (!commands.length && !schedules.length && !pages.length && !(admin && dirs.length)) continue;
-    groups.push({
+    if (!commands.length && !schedules.length && !pages.length && !(admin && dirs.length)) return null;
+    // For admins: which of them lost their creator (#4), so they can be offered to someone else.
+    const orphans = new Set<string>();
+    if (admin) await Promise.all(commands.map(async c => { if (await deps.isOrphan(c) === true) orphans.add(c.id); }));
+    return {
       chatId, name: (await deps.chatName(chatId)) ?? chatId,
       commands: commands.map(c => ({ ...cmdView(c, unionId, deps.isAdmin, store, deps.apps), orphan: orphans.has(c.id) })),
       schedules: schedules.map(s => schView(store, s, unionId, deps.isAdmin)),
       pages,
       dirs,
-    });
-  }
+    };
+  }));
+  for (const g of found) if (g) groups.push(g);
   // 报表中心: the pages moved there that this person may open (admins see all of them, to manage).
   const centerFiled = inCenter;
   const centerPages = [];
-  for (const p of allPages) {
+  const shown = await Promise.all(allPages.map(async p => {
     const f = centerFiled.get(pageFolderKey(p.id));
-    if (f && (admin || (deps.pages && await deps.pages.sharedWith(p, unionId)))) centerPages.push({ ...pageView(store, deps, p, unionId), folder: f });
-  }
+    return f && (admin || (deps.pages && await deps.pages.sharedWith(p, unionId))) ? { ...pageView(store, deps, p, unionId), folder: f } : null;
+  }));
+  for (const v of shown) if (v) centerPages.push(v);
   return {
     center: { pages: centerPages, dirs: store.dirsOf(CENTER) },
     p2p: {
