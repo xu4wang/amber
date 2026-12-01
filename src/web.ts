@@ -966,7 +966,8 @@ function usageOf(store: Store): Map<string, PageUsage> {
 function pageView(store: Store, deps: WebDeps, p: PageRow, viewer: string) {
   const mine = p.ownerUnionId === viewer, admin = deps.isAdmin(viewer);
   return {
-    id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt, mine, canDelete: mine || admin, url: `/p/${p.id}/`,
+    id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt, mine, url: `/p/${p.id}/`,
+    canDelete: deps.pages!.canManage(p, viewer, admin), canGrant: deps.pages!.canGrant(p, viewer, admin), inCenter: deps.pages!.inCenter(p.id),
     folder: store.folderOf(p.chatId, pageFolderKey(p.id)),
     center: store.folderOf(CENTER, pageFolderKey(p.id)), group: p.chatType === 'group',
     ...(mine || admin ? { access: p.access, members: p.members, chatId: p.chatType === 'group' ? p.chatId : null, usage: usageOf(store).get(p.id) ?? null } : {}),

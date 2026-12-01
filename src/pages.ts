@@ -10,9 +10,9 @@
 //     open and every call, with fresh group membership for the group options. Admins may open any page
 //     (as themselves: its apps run as the admin, and apps using the owner's secrets stay the owner's); each such
 //     open is audited as page.admin_open.
-//   - 报表中心: the owner (or an admin) may move the page into one of the 报表中心 folders admins keep, for people
-//     outside the group to find. It is then listed there instead of in its chat (moving it to a folder of its chat
-//     brings it back); it changes nothing about who may open it.
+//   - 报表中心: admins may move a page into one of the 报表中心 folders they keep, for people outside the group to
+//     find. It is then listed there instead of in its chat (moving it to a folder of its chat brings it back). While
+//     it is there only admins set who may open it, move it or delete it; its owner still updates its content.
 //   - Embeds: a page may show other pages inside it (amber.json "embeds"), each in a frame of its own. The embedded
 //     page opts in ("embeddable"), the owner confirms the list like apps, and every open checks the viewer may open
 //     each embedded page: one they may not shows a notice instead. An embedded page calls only its own apps, as the
@@ -231,7 +231,7 @@ export class PageService {
       const version = existing.version + 1;
       this.writeVersion(existing.id, version, files);
       this.store.updatePage(existing.id, { version });
-      if (folder !== undefined) this.fileInChat(existing.chatId, existing.id, folder);
+      if (folder !== undefined && !this.inCenter(existing.id)) this.fileInChat(existing.chatId, existing.id, folder);
       this.prune({ ...existing, version });
       this.store.audit(null, 'page.update', { id: existing.id, name, version, files: files.length, bytes, requestedBy: ctx.requestedBy, machine: ctx.machine, claimedUser: ctx.user.email });
       return { status: 'updated', pageId: existing.id, url: this.url(existing), version, message: `页面已更新（第 ${version} 版），刷新页面就能看到：${this.url(existing)}` };
@@ -410,7 +410,7 @@ export class PageService {
   setAccess(id: string, actor: string, access: unknown, members: unknown): PageRow {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
-    if (actor !== p.ownerUnionId) throw new AmberError('forbidden', '只有页面的创建人可以设置谁能访问');
+    if (this.inCenter(id) ? !this.deps.isAdmin?.(actor) : actor !== p.ownerUnionId) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以授权' : '只有页面的创建人可以设置谁能访问');
     if (access !== 'owner' && access !== 'group' && access !== 'members' && access !== 'people') throw new AmberError('bad_request', '访问范围只能是 owner / group / members / people');
     if (p.chatType === 'p2p' && access !== 'owner' && access !== 'people') throw new AmberError('bad_request', '私聊里的页面只能给指定的人访问');
     const chosen = access === 'members' || access === 'people';
@@ -425,12 +425,18 @@ export class PageService {
   setFolder(id: string, actor: string, isAdmin: boolean, raw: unknown): string {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
-    if (actor !== p.ownerUnionId && !isAdmin) throw new AmberError('forbidden', '只有页面的创建人或管理员可以修改目录');
+    if (!this.canManage(p, actor, isAdmin)) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以移动' : '只有页面的创建人或管理员可以修改目录');
     const folder = normFolder(raw);
     this.fileInChat(p.chatId, id, folder);
     this.store.audit(actor, 'page.folder', { id, name: p.name, folder });
     return folder;
   }
+
+  inCenter(id: string): boolean { return !!this.store.folderOf(CENTER, pageFolderKey(id)); }
+  /** Who may move or delete it: its owner or an admin; only admins while it is in 报表中心. */
+  canManage(p: PageRow, actor: string, isAdmin: boolean): boolean { return isAdmin || (actor === p.ownerUnionId && !this.inCenter(p.id)); }
+  /** Who may set who opens it: its owner; only admins while it is in 报表中心. */
+  canGrant(p: PageRow, actor: string, isAdmin: boolean): boolean { return this.inCenter(p.id) ? isAdmin : actor === p.ownerUnionId; }
 
   /** A page is filed either in its chat or in 报表中心, not both. */
   private fileInChat(chatId: string, id: string, folder: string): void {
@@ -443,7 +449,7 @@ export class PageService {
   setCenter(id: string, actor: string, isAdmin: boolean, raw: unknown): string {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
-    if (actor !== p.ownerUnionId && !isAdmin) throw new AmberError('forbidden', '只有页面的创建人或管理员可以放进报表中心');
+    if (!isAdmin) throw new AmberError('forbidden', '只有管理员可以把页面移进报表中心');
     const folder = normFolder(raw);
     if (folder && !this.store.dirsOf(CENTER).includes(folder)) throw new AmberError('bad_folder', `报表中心没有「${folder}」这个目录，请管理员先建`);
     this.store.setFolder(CENTER, pageFolderKey(id), folder);
@@ -455,7 +461,7 @@ export class PageService {
   remove(id: string, actor: string, isAdmin: boolean): void {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
-    if (actor !== p.ownerUnionId && !isAdmin) throw new AmberError('forbidden', '只有页面的创建人或管理员可以删除');
+    if (!this.canManage(p, actor, isAdmin)) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以删除' : '只有页面的创建人或管理员可以删除');
     this.store.updatePage(id, { status: 'deleted', pending: null });
     this.store.setFolder(p.chatId, pageFolderKey(id), '');
     this.store.setFolder(CENTER, pageFolderKey(id), '');

@@ -210,6 +210,7 @@ details.node > .empty-leaf { padding: 6px 8px 6px 20px; }
 .menu button:hover { background: var(--hover); }
 .menu button svg { width: 15px; height: 15px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .75; }
 .menu button.danger { color: var(--warn); }
+.menu button.off, .menu button.off:hover { color: var(--muted, #999); background: none; cursor: not-allowed; opacity: .45; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 /* 目录管理: one row per folder, its actions at the right end on hover. */
 .dirs { margin-top: 8px; }
@@ -1029,7 +1030,7 @@ function pagePane({ pg, scope }, part = 'info') {
     ${part === 'info' ? `<div class="box"><h3>页面会调用的应用</h3>${pg.apps.length ? `<ul class="pg-apps">${pg.apps.map(appLine).join('')}</ul>` : '<p class="note">这个页面不调用任何应用。</p>'}<p class="note">页面里查数、写飞书都通过这些应用，以打开页面的人自己的身份执行。</p></div>
     ${pg.usage !== undefined ? `<div class="box"><h3>使用情况</h3>${pageUsageLine(pg.usage)}<div id="pg-usage"><p class="note">加载调用记录……</p></div></div>` : ''}` : ''}
     ${part === 'access' && pg.access !== undefined ? `<div class="box"><h3>谁能访问</h3>
-      ${pg.mine ? `<div class="pg-opts">
+      ${pg.canGrant ? `<div class="pg-opts">
         ${(group ? ['owner', 'group', 'people'] : ['owner', 'people']).map(k => `<label class="pg-opt"><input type="radio" name="pg-access" value="${k}"${pg.access === k || (k === 'people' && chosen) ? ' checked' : ''}><div><b>${ACC[k]}</b><span>${ACC_DESC[k]}</span></div></label>`).join('')}
       </div>
       <div id="pg-members" class="pg-people" style="${chosen ? '' : 'display:none'}">
@@ -1043,7 +1044,7 @@ function pagePane({ pg, scope }, part = 'info') {
       : `<p>${ACC[pg.access]}${chosen ? `（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
     ${part === 'folder' ? (pg.canDelete ? moveBox(pg) : folderBox('page', pg.folder, false, scope)) : ''}`;
   if (part === 'info' && pg.usage !== undefined) loadPageUsage(pg);
-  if (part === 'access' && pg.mine) {
+  if (part === 'access' && pg.canGrant) {
     let loaded = false;
     const show = async () => {
       if (loaded) return;
@@ -1095,10 +1096,10 @@ function moveBox(pg) {
   const opt = (v, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
   return `<div class="box"><h3>移动到</h3><div class="field"><span class="examples"><select id="pg-move" style="max-width:300px">
     <optgroup label="${esc(scopeName(chatScope))}">${opt('chat|', '（最外层）')}${[...all].sort().map(d => opt('chat|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>
-    ${dirs.length ? `<optgroup label="报表中心">${dirs.map(d => opt('center|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>` : ''}
+    ${dirs.length && DATA.isAdmin ? `<optgroup label="报表中心">${dirs.map(d => opt('center|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>` : ''}
     </select></span></div>
     <div class="field"><span class="examples"><input id="pg-move-new" placeholder="或在${esc(scopeName(chatScope))}里新建目录，比如 财务/上账" style="max-width:300px"> <button type="button" class="btn small" data-pg-move="1">移动</button></span></div>
-    <p class="note">移到报表中心后，页面只出现在「报表中心」，群里不再显示；谁能打开还是按「授权」的设置。${dirs.length ? '' : '报表中心的目录由管理员在「系统管理 › 目录管理」里建。'}</p></div>`;
+    <p class="note">${DATA.isAdmin ? `移到报表中心后，页面只出现在「报表中心」，群里不再显示，之后只有管理员能授权、移动和删除。${dirs.length ? '' : '报表中心的目录在「系统管理 › 目录管理」里建。'}` : '要放进报表中心请找管理员。'}</p></div>`;
 }
 
 // 目录管理 (admins): the folders of one group, made, renamed and removed here. What is in a folder is everyone's pages
@@ -1838,8 +1839,11 @@ function pageMenu(btn) {
   const item = (op, label, cls = '') => `<button type="button" data-menu="${op}" class="${cls}"><svg viewBox="0 0 16 16">${ICON[op]}</svg>${label}</button>`;
   const m = document.createElement('div');
   m.id = 'pg-menu'; m.className = 'menu'; m.dataset.key = key;
-  m.innerHTML = item('info', '页面信息') + (pg.access !== undefined ? item('access', '授权') : '') + (pg.canDelete ? item('folder', '移动') : '')
-    + item('link', '复制链接') + (pg.canDelete ? '<hr>' + item('delete', '删除', 'danger') : '');
+  // In 报表中心 only admins grant, move and delete: others see those greyed out.
+  const OFF = '报表中心的页面只有管理员可以操作';
+  const may = (on, op, label, cls = '') => on ? item(op, label, cls) : pg.inCenter ? item(op, label, cls + ' off').replace('<button ', `<button disabled title="${OFF}" `) : '';
+  m.innerHTML = item('info', '页面信息') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
+    + item('link', '复制链接') + (pg.canDelete || pg.inCenter ? '<hr>' + may(pg.canDelete, 'delete', '删除', 'danger') : '');
   document.body.appendChild(m);
   btn.classList.add('on');
   const r = btn.getBoundingClientRect(), h = m.offsetHeight, w = m.offsetWidth;

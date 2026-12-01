@@ -26,13 +26,14 @@ test('报表中心: admins keep its folders, creators file pages there, chosen p
     const aliceC = await login(alice), bobC = await login(bob), carolC = await login(carol);
     assert.deepEqual(await center(carolC), { pages: [], dirs: [] });
 
-    // Only folders an admin made; only the creator (or an admin) files the page there.
-    assert.equal((await post(bobC, `/web/api/pages/${id}/center`, { folder: '财务报表' })).body.error, 'bad_folder');
+    // Only folders an admin made; only admins move pages there.
+    assert.equal((await post(aliceC, `/web/api/pages/${id}/center`, { folder: '财务报表' })).body.error, 'bad_folder');
     assert.equal((await post(bobC, '/web/api/folders', { chatId: 'center', op: 'add', path: '财务报表' })).status, 403, 'only admins make its folders');
     assert.equal((await post(aliceC, '/web/api/folders', { chatId: 'center', op: 'add', path: '财务报表' })).body.ok, true);
     assert.equal((await post(carolC, `/web/api/pages/${id}/center`, { folder: '财务报表' })).status, 403);
+    assert.equal((await post(bobC, `/web/api/pages/${id}/center`, { folder: '财务报表' })).status, 403, 'only admins move pages into 报表中心');
     await post(bobC, `/web/api/pages/${id}/folder`, { folder: '财务/上账' });
-    assert.equal((await post(bobC, `/web/api/pages/${id}/center`, { folder: '财务报表' })).body.folder, '财务报表');
+    assert.equal((await post(aliceC, `/web/api/pages/${id}/center`, { folder: '财务报表' })).body.folder, '财务报表');
     assert.equal((await center(bobC)).pages[0].folder, '财务报表');
     const inGroup = async (cookie: string) => (await (await fetch(`${web}/web/api/overview`, { headers: { cookie } })).json()).groups.find((g: any) => g.chatId === GROUP)?.pages.some((p: any) => p.id === id) === true;
     assert.equal(await inGroup(bobC), false, 'moved: no longer listed in the group');
@@ -44,15 +45,21 @@ test('报表中心: admins keep its folders, creators file pages there, chosen p
     const found = await post(bobC, '/web/api/users', { email: carol.email });
     assert.deepEqual(found.body.users, [{ unionId: carol.unionId, name: 'carol', email: carol.email }]);
     assert.equal((await post(bobC, '/web/api/users', { email: 'nobody@example.com' })).body.error, 'not_found');
-    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'people', members: [] })).body.ok, false, 'needs someone');
-    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'people', members: [carol.unionId] })).body.ok, true);
+    // In 报表中心 only admins set who may open it, move it or delete it; the owner sees those greyed out.
+    const mineView = (await center(bobC)).pages[0];
+    assert.deepEqual([mineView.canGrant, mineView.canDelete, mineView.inCenter], [false, false, true]);
+    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'people', members: [carol.unionId] })).status, 403);
+    assert.equal((await post(bobC, `/web/api/pages/${id}/folder`, { folder: '运营' })).status, 403);
+    assert.equal((await post(bobC, `/web/api/pages/${id}/delete`, {})).status, 403);
+    assert.equal((await post(aliceC, `/web/api/pages/${id}/access`, { access: 'people', members: [] })).body.ok, false, 'needs someone');
+    assert.equal((await post(aliceC, `/web/api/pages/${id}/access`, { access: 'people', members: [carol.unionId] })).body.ok, true);
     assert.equal((await center(carolC)).pages[0].id, id);
     assert.equal((await center(carolC)).pages[0].access, undefined, 'who else may open it: the owner\'s to see');
     assert.equal(await opens(carolC, id), true);
     // The group option still needs the group; chosen members of the group still need to be in it.
-    await post(bobC, `/web/api/pages/${id}/access`, { access: 'members', members: [carol.unionId] });
+    await post(aliceC, `/web/api/pages/${id}/access`, { access: 'members', members: [carol.unionId] });
     assert.equal(await opens(carolC, id), false);
-    await post(bobC, `/web/api/pages/${id}/access`, { access: 'people', members: [carol.unionId] });
+    await post(aliceC, `/web/api/pages/${id}/access`, { access: 'people', members: [carol.unionId] });
 
     // A top-level folder with reports in it cannot be removed (they would drop out of 报表中心).
     assert.equal((await post(aliceC, '/web/api/folders', { chatId: 'center', op: 'delete', path: '财务报表' })).body.error, 'bad_folder');
@@ -60,7 +67,8 @@ test('报表中心: admins keep its folders, creators file pages there, chosen p
     assert.equal((await post(aliceC, '/web/api/folders', { chatId: 'center', op: 'rename', path: '财务报表', name: '财务' })).body.ok, true);
     assert.equal((await center(carolC)).pages[0].folder, '财务', 'renaming moves the reports along');
     assert.deepEqual((await center(aliceC)).dirs, ['财务', '财务/月报']);
-    assert.equal((await post(bobC, `/web/api/pages/${id}/folder`, { folder: '运营' })).body.folder, '运营');
+    assert.equal((await post(aliceC, `/web/api/pages/${id}/folder`, { folder: '运营' })).body.folder, '运营');
+    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'people', members: [carol.unionId] })).body.ok, true, 'back in the group: the owner grants again');
     assert.deepEqual((await center(carolC)).pages, [], 'moved back to a folder of its group');
     assert.equal(await inGroup(bobC), true);
     assert.equal(await opens(carolC, id), true, 'taking it out of 报表中心 changes nothing about who may open it');
@@ -75,8 +83,10 @@ test('报表中心: admins keep its folders, creators file pages there, chosen p
     assert.deepEqual((await center(aliceC)).dirs, ['月报', '财务', '财务/上账', '财务/空目录']);
     assert.equal(await inGroup(bobC), false, 'moved out of the group');
     assert.deepEqual(env.amber.store.dirsOf(GROUP), [], 'its made folders went along');
-    // An agent publishing an update with a folder moves it back into the group.
-    await env.api('POST', '/v1/pages', { chatId: GROUP, chatType: 'group', user: bob.email, label: 'TestBot', name: 'settle', files: [file('index.html', '<h1>y</h1>'), file('amber.json', '{}')], folder: '财务' });
+    // The owner's agent still updates its content, but a folder it passes does not take it out of 报表中心.
+    assert.equal((await env.api('POST', '/v1/pages', { chatId: GROUP, chatType: 'group', user: bob.email, label: 'TestBot', name: 'settle', files: [file('index.html', '<h1>y</h1>'), file('amber.json', '{}')], folder: '财务' })).body.status, 'updated');
+    assert.equal(await inGroup(bobC), false);
+    assert.equal((await post(aliceC, `/web/api/pages/${id}/folder`, { folder: '财务' })).body.ok, true);
     assert.equal(await inGroup(bobC), true);
     assert.deepEqual((await center(carolC)).pages, []);
     for (const d of ['财务/上账', '财务/空目录', '财务']) await post(aliceC, '/web/api/folders', { chatId: 'center', op: 'delete', path: d });
@@ -89,8 +99,8 @@ test('报表中心: admins keep its folders, creators file pages there, chosen p
 
     // Deleting a page takes it out of 报表中心.
     await post(aliceC, '/web/api/folders', { chatId: 'center', op: 'add', path: '运营' });
-    await post(bobC, `/web/api/pages/${mine}/center`, { folder: '运营' });
-    assert.equal((await post(bobC, `/web/api/pages/${mine}/delete`, {})).body.ok, true);
+    await post(aliceC, `/web/api/pages/${mine}/center`, { folder: '运营' });
+    assert.equal((await post(aliceC, `/web/api/pages/${mine}/delete`, {})).body.ok, true);
     assert.equal(env.amber.store.folderOf('center', `page:${mine}`), '');
   } finally { await env.close?.(); }
 });
