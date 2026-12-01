@@ -353,6 +353,27 @@ test('executor: its own checks — replay, spec hash, environment — before any
     const n = results.length;
     await ex.handle(cfg, me, generateKeyPairSync('ed25519').publicKey, job('j5'));
     assert.equal(results.length, n);
+    // A network blip while sending the result: sent again, the script is not run again.
+    let drops = 2;
+    const flaky: any[] = [];
+    const blip = createServer((req, res) => { if (drops-- > 0) { req.socket.destroy(); return; } let b = ''; req.on('data', c => { b += c; }); req.on('end', () => { flaky.push(JSON.parse(b)); res.end('{"ok":true}'); }); });
+    await new Promise<void>(r => blip.listen(0, '127.0.0.1', () => r()));
+    const saved = [...ex.RESULT_RETRY_MS];
+    ex.RESULT_RETRY_MS.splice(0, Infinity, 10, 10, 10);
+    try {
+      await ex.handle({ ...cfg, amber: `http://127.0.0.1:${(blip.address() as any).port}` }, me, amber.publicKey, job('j20'));
+      assert.equal(flaky.length, 1);
+      assert.equal(flaky[0].jobId, 'j20');
+      assert.equal(flaky[0].ok, true);
+      assert.match(flaky[0].content, /ran/);
+      // Never reachable: given up after the retries, without a second (failure) answer.
+      drops = Infinity;
+      await ex.handle({ ...cfg, amber: `http://127.0.0.1:${(blip.address() as any).port}` }, me, amber.publicKey, job('j21'));
+      assert.equal(flaky.length, 1);
+    } finally {
+      ex.RESULT_RETRY_MS.splice(0, Infinity, ...saved);
+      blip.close();
+    }
   } finally {
     delete process.env.AMBER_EXECUTOR_DIR;
     server.close();

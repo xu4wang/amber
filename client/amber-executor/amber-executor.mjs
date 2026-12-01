@@ -115,6 +115,21 @@ async function call(cfg, me, path, body, timeoutMs = 20_000) {
   return j;
 }
 
+/** Waits before each new try to send a job's result. Exported for tests. */
+export const RESULT_RETRY_MS = [2_000, 5_000, 15_000];
+
+/** A job's result, sent again after a network blip: the script already ran, and it is not run again.
+ *  Amber keeps the first answer; a repeat after that is ignored there. */
+async function report(cfg, me, body) {
+  for (let i = 0; ; i++) {
+    try { return await call(cfg, me, '/v1/executor/result', body); } catch (e) {
+      if (i >= RESULT_RETRY_MS.length) throw e;
+      log('result not sent, retrying', body.jobId, e.message);
+      await new Promise(r => setTimeout(r, RESULT_RETRY_MS[i]));
+    }
+  }
+}
+
 // ---------- link mode (D58): Amber connects here and carries our requests to its handlers
 
 const LINK_WAIT_MS = 25_000;
@@ -294,12 +309,14 @@ export async function handle(cfg, me, amberPub, envelope) {
     const r = await runSandboxed({ code: job.code, python: job.python, ...sandbox, input, timeoutMs: job.timeoutMs, env: { ...job.vars, WORKDIR: job.workdir }, ...(job.egress ? { egress: job.egress } : {}), ...(job.realHome ? { home: homedir() } : {}) });
     // The log never sees a secret: the error text can contain one (e.g. an exception message).
     log('job done', envelope.jobId, r.ok ? 'ok' : `failed: ${redact(r.error ?? '', secrets)}`);
-    await call(cfg, me, '/v1/executor/result', { jobId: envelope.jobId, ok: r.ok, content: redact(r.content, secrets), ...(r.error ? { error: redact(r.error, secrets) } : {}),
-      ...(payload.envProof !== undefined ? { envProven: checkEnvProof(cfg, payload) } : {}) });
+    await report(cfg, me, { jobId: envelope.jobId, ok: r.ok, content: redact(r.content, secrets), ...(r.error ? { error: redact(r.error, secrets) } : {}),
+      ...(payload.envProof !== undefined ? { envProven: checkEnvProof(cfg, payload) } : {}) })
+      // Still unreachable after the retries: sending a failure instead would not get through either.
+      .catch(e => log('result not sent', envelope.jobId, e.message));
   } catch (e) {
     log('job refused', envelope?.jobId, redact(e.message, secrets));
     // Only answer jobs that were really for us (signature checked); anything else is dropped.
-    if (payload) await call(cfg, me, '/v1/executor/result', { jobId: envelope.jobId, ok: false, error: redact(e.message, secrets) }).catch(() => {});
+    if (payload) await report(cfg, me, { jobId: envelope.jobId, ok: false, error: redact(e.message, secrets) }).catch(() => {});
   } finally {
     relays.close();
   }
