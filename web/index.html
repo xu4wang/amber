@@ -627,10 +627,9 @@ function renderTree() {
         return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.name + ' ' + pg.owner + ' ' + (pg.chatName || '')).toLowerCase())} 页面"><span class="name">${esc(pg.name)}</span><span class="sub">${esc(pg.owner)} · 调用 ${u ? u.calls : 0}</span>${moreBtn(key)}</div>`;
       }).join('') || '<div class="empty-leaf">还没有页面</div>');
     }
-    if (o.groups.length) {
-      ITEMS.set('dirs', { kind: 'dirs' });
-      admin += '<div class="leaf" data-key="dirs" data-search="目录管理 文件夹"><span class="name">目录管理</span></div>';
-    }
+    // Always there: 报表中心's folders are kept here even when the admin is in no group.
+    ITEMS.set('dirs', { kind: 'dirs' });
+    admin += '<div class="leaf" data-key="dirs" data-search="目录管理 文件夹"><span class="name">目录管理</span></div>';
     ITEMS.set('audit', { kind: 'audit' });
     admin += '<div class="leaf" data-key="audit" data-search="审计日志 audit"><span class="name">审计日志</span></div>';
     if (TRIG && TRIG.others) { ITEMS.set('tg:all', { kind: 'tg-all' }); admin += `<div class="leaf" data-key="tg:all" data-search="所有触发器"><span class="name">所有人的触发器</span><span class="sub">${TRIG.others.length}</span></div>`; }
@@ -1157,7 +1156,7 @@ function dirsPane() {
   document.getElementById('pane').innerHTML = `${backBtn}
     <div class="pane-head"><h1>目录管理</h1></div>
     <div class="field" style="margin:16px 0 8px"><select id="dir-chat" style="max-width:320px">${all.map(x => `<option value="${esc(x.chatId)}"${x.chatId === g.chatId ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
-    ${g === center ? '<p class="note">报表中心不属于任何群。页面的创建人可以把报表放进这里的目录，授权给的人在网站左侧「报表中心」里找到它。</p>' : ''}
+    ${g === center ? '<p class="note">报表中心不属于任何群。管理员把报表移进这里的目录，授权给的人在网站左侧「报表中心」里找到它。</p>' : ''}
     <div class="dirs">${rows || `<p class="note">${g === center ? '报表中心' : '这个群'}还没有目录。</p>`}</div>
     <div class="dir-new">${DIREDIT && DIREDIT.op === 'add' && DIREDIT.path === '' ? editor('', 'add-save', '') : '<button class="btn small" data-dir="add" data-path="">新建目录</button>'}</div>`;
   document.getElementById('dir-chat').addEventListener('change', e => { DIRCHAT = e.target.value; DIREDIT = null; dirsPane(); });
