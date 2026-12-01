@@ -1075,6 +1075,7 @@ export class Store {
   /** The folders made on the website in a chat (filed ones come from what is in them). */
   dirsOf(chatId: string): string[] { return (this.db.prepare('SELECT path FROM folder_dirs WHERE chat_id = ? ORDER BY path').all(chatId) as { path: string }[]).map(r => r.path); }
   addDir(chatId: string, path: string): void { this.db.prepare('INSERT OR IGNORE INTO folder_dirs (chat_id, path) VALUES (?, ?)').run(chatId, path); }
+  removeDir(chatId: string, path: string): void { this.db.prepare('DELETE FROM folder_dirs WHERE chat_id = ? AND path = ?').run(chatId, path); }
   /** Rewrites every folder path in a chat with `move` (folder.ts movedPath), filed entries and made folders alike, in one go.
    *  Returns how many pages and apps moved. */
   moveFolders(chatId: string, move: (f: string) => string): number {

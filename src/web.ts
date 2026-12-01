@@ -596,8 +596,8 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           }
           if (op === 'move') {
             // The whole folder, with its sub-folders and what is in them, under another folder ('' = the top level).
-            // Within its own tree it moves; from a group to 报表中心 the pages in it are listed there too, keeping the
-            // same structure (a group's apps cannot go there, and the group keeps its folders).
+            // Within its own tree it moves; from a group to 报表中心 its pages and made folders move there, keeping the
+            // same structure (apps cannot go there: they stay in the group, in the same folders).
             const toChat = String(body.toChat ?? chatId), toParent = normFolder(body.to);
             if (toChat !== chatId && !(toChat === CENTER && chatId !== CENTER)) throw new AmberError('bad_request', '只能在同一个群里移动，或者从群移到报表中心');
             const name = path.split('/').pop()!, to = toParent ? toParent + '/' + name : name;
@@ -612,7 +612,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
               return json(res, 200, { ok: true, path: to, moved });
             }
             const keep = new Set<string>();
-            for (const d of store.dirsOf(chatId)) if (under(d)) keep.add(movedPath(d, path, to));
+            for (const d of store.dirsOf(chatId)) if (under(d)) { keep.add(movedPath(d, path, to)); store.removeDir(chatId, d); }
             let moved = 0;
             for (const [key, f] of filed) {
               if (!key.startsWith('page:') || !under(f)) continue;
@@ -621,6 +621,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
               const cf = movedPath(f, path, to);
               keep.add(cf);
               store.setFolder(CENTER, key, cf);
+              store.setFolder(chatId, key, '');
               moved++;
             }
             keep.add(to);
@@ -900,7 +901,8 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
   let membershipUnknown = false;
   const allPages = deps.pages ? store.listPages().filter(p => p.status === 'active') : [];
   // A page is listed for its owner, for the people it is shared with, and for admins (to manage; opening still needs access).
-  const pagesIn = (chatId: string) => allPages.filter(p => p.chatId === chatId && (admin || p.ownerUnionId === unionId || p.access === 'group' || ((p.access === 'members' || p.access === 'people') && p.members.includes(unionId))))
+  const inCenter = store.filedIn(CENTER);
+  const pagesIn = (chatId: string) => allPages.filter(p => p.chatId === chatId && !inCenter.has(pageFolderKey(p.id)) && (admin || p.ownerUnionId === unionId || p.access === 'group' || ((p.access === 'members' || p.access === 'people') && p.members.includes(unionId))))
     .map(p => pageView(store, deps, p, unionId));
   for (const chatId of [...new Set([...store.groupChatsWithContent(), ...allPages.filter(p => p.chatType === 'group').map(p => p.chatId)])]) {
     if (!admin) {
@@ -924,8 +926,8 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
       dirs,
     });
   }
-  // 报表中心: the pages filed there that this person may open (admins see all of them, to manage).
-  const centerFiled = store.filedIn(CENTER);
+  // 报表中心: the pages moved there that this person may open (admins see all of them, to manage).
+  const centerFiled = inCenter;
   const centerPages = [];
   for (const p of allPages) {
     const f = centerFiled.get(pageFolderKey(p.id));
@@ -936,7 +938,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
     p2p: {
       commands: store.listActiveP2pByOwner(unionId).map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps)),
       schedules: store.schedulesByCreator(unionId).filter(s => s.chatType === 'p2p').map(s => schView(store, s, unionId)),
-      pages: allPages.filter(p => p.chatType === 'p2p' && p.ownerUnionId === unionId).map(p => pageView(store, deps, p, unionId)),
+      pages: allPages.filter(p => p.chatType === 'p2p' && p.ownerUnionId === unionId && !inCenter.has(pageFolderKey(p.id))).map(p => pageView(store, deps, p, unionId)),
     },
     groups,
     global: store.listActiveGlobal().map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps)),

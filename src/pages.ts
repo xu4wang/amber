@@ -10,8 +10,9 @@
 //     open and every call, with fresh group membership for the group options. Admins may open any page
 //     (as themselves: its apps run as the admin, and apps using the owner's secrets stay the owner's); each such
 //     open is audited as page.admin_open.
-//   - 报表中心: the owner (or an admin) may also list the page under one of the 报表中心 folders admins keep, for
-//     people outside the group to find; it changes nothing about who may open it.
+//   - 报表中心: the owner (or an admin) may move the page into one of the 报表中心 folders admins keep, for people
+//     outside the group to find. It is then listed there instead of in its chat (moving it to a folder of its chat
+//     brings it back); it changes nothing about who may open it.
 //   - Embeds: a page may show other pages inside it (amber.json "embeds"), each in a frame of its own. The embedded
 //     page opts in ("embeddable"), the owner confirms the list like apps, and every open checks the viewer may open
 //     each embedded page: one they may not shows a notice instead. An embedded page calls only its own apps, as the
@@ -230,7 +231,7 @@ export class PageService {
       const version = existing.version + 1;
       this.writeVersion(existing.id, version, files);
       this.store.updatePage(existing.id, { version });
-      if (folder !== undefined) this.store.setFolder(existing.chatId, pageFolderKey(existing.id), folder);
+      if (folder !== undefined) this.fileInChat(existing.chatId, existing.id, folder);
       this.prune({ ...existing, version });
       this.store.audit(null, 'page.update', { id: existing.id, name, version, files: files.length, bytes, requestedBy: ctx.requestedBy, machine: ctx.machine, claimedUser: ctx.user.email });
       return { status: 'updated', pageId: existing.id, url: this.url(existing), version, message: `页面已更新（第 ${version} 版），刷新页面就能看到：${this.url(existing)}` };
@@ -247,7 +248,7 @@ export class PageService {
     const pending = { version, apps, ...(embeds.length ? { embeds: embeds.map(e => e.key) } : {}), requestedBy: ctx.requestedBy, machine: ctx.machine, at: Date.now() };
     if (existing) this.store.updatePage(id, { pending });
     else this.store.insertPage({ id, name, chatId: ctx.chatId, chatType: ctx.chatType, ownerUnionId: ctx.user.unionId, ownerOpenId: ctx.user.openId ?? null, pending });
-    if (folder !== undefined) this.store.setFolder(ctx.chatId, pageFolderKey(id), folder);
+    if (folder !== undefined) this.fileInChat(ctx.chatId, id, folder);
     const imageKey = await this.preview(id, version);
     const embedNames = embeds.map(e => this.store.getPage(e.page)?.name ?? this.store.pageByName(ctx.chatId, e.page)?.name ?? e.page);
     const card = publishCard({ id, version, imageKey, name, apps, embeds: embedNames, requestedBy: ctx.requestedBy, ownerOpenId: ctx.user.openId, files: files.length, bytes, update: !!existing });
@@ -426,12 +427,19 @@ export class PageService {
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
     if (actor !== p.ownerUnionId && !isAdmin) throw new AmberError('forbidden', '只有页面的创建人或管理员可以修改目录');
     const folder = normFolder(raw);
-    this.store.setFolder(p.chatId, pageFolderKey(id), folder);
+    this.fileInChat(p.chatId, id, folder);
     this.store.audit(actor, 'page.folder', { id, name: p.name, folder });
     return folder;
   }
 
-  /** Lists the page under a 报表中心 folder ('' takes it out). Only folders admins made there. */
+  /** A page is filed either in its chat or in 报表中心, not both. */
+  private fileInChat(chatId: string, id: string, folder: string): void {
+    this.store.setFolder(chatId, pageFolderKey(id), folder);
+    this.store.setFolder(CENTER, pageFolderKey(id), '');
+  }
+
+  /** Moves the page into a 报表中心 folder, out of its chat's folders ('' moves it back to the top of its chat).
+   *  Only folders admins made there. */
   setCenter(id: string, actor: string, isAdmin: boolean, raw: unknown): string {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
@@ -439,6 +447,7 @@ export class PageService {
     const folder = normFolder(raw);
     if (folder && !this.store.dirsOf(CENTER).includes(folder)) throw new AmberError('bad_folder', `报表中心没有「${folder}」这个目录，请管理员先建`);
     this.store.setFolder(CENTER, pageFolderKey(id), folder);
+    this.store.setFolder(p.chatId, pageFolderKey(id), '');
     this.store.audit(actor, 'page.center', { id, name: p.name, folder });
     return folder;
   }

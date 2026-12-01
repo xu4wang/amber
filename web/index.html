@@ -974,7 +974,7 @@ const AUDIT_LABEL = {
   'config.delete': '删除配置项', 'config.drop_all': '删除全部配置项', 'secret.delete': '删除密钥', 'request.cancel': '取消确认请求',
   'review.feishu_check_failed': '飞书审批状态查询失败', 'schedule.missed': '定时任务错过（Amber 未运行）', 'web.logout_all': '退出所有网站登录',
   'trigger.request': '请求新建触发器', 'trigger.create': '新建触发器', 'trigger.cancel': '取消新建触发器', 'trigger.pause': '暂停触发器', 'trigger.resume': '恢复触发器', 'trigger.delete': '删除触发器', 'trigger.deliver_failed': '触发器通知发送失败',
-  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '放到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
+  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
   'startup.seed': '首次启动写入默认设置', 'startup.interrupted_runs': '重启时标记中断的执行', 'startup.unrunnable': '发现不能执行的应用',
 };
 let AUDIT = { rows: [], cat: '', q: '', chat: '', trigger: '', done: false, categories: [], chats: [] };
@@ -1041,8 +1041,7 @@ function pagePane({ pg, scope }, part = 'info') {
       <div class="pg-foot"><p class="note" style="margin:0">每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。</p>
         <button class="btn primary" data-pg="access">保存</button></div>`
       : `<p>${ACC[pg.access]}${chosen ? `（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
-    ${part === 'folder' ? folderBox('page', pg.folder, pg.canDelete, scope) : ''}
-    ${part === 'center' ? centerBox(pg) : ''}`;
+    ${part === 'folder' ? (pg.canDelete ? moveBox(pg) : folderBox('page', pg.folder, false, scope)) : ''}`;
   if (part === 'info' && pg.usage !== undefined) loadPageUsage(pg);
   if (part === 'access' && pg.mine) {
     let loaded = false;
@@ -1083,14 +1082,23 @@ function drawPeople() {
   }
 }
 
-// 报表中心: which of the folders admins made there the page is listed under (or none).
-function centerBox(pg) {
+// Where a page is filed: a folder of its own chat (or the top level, or a new one typed in), or a 报表中心 folder.
+// It is in one place at a time; moving it to 报表中心 takes it out of its chat's tree.
+function moveBox(pg) {
+  const chatScope = pg.chatId ? 'group:' + pg.chatId : 'p2p';
+  const g = pg.chatId ? DATA.groups.find(x => x.chatId === pg.chatId) : DATA.p2p;
+  const all = new Set();
+  for (const d of (g && g.dirs) || []) all.add(d);
+  for (const x of [...((g && g.commands) || []), ...((g && g.pages) || [])]) { const parts = (x.folder || '').split('/').filter(Boolean); for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join('/')); }
   const dirs = (DATA.center && DATA.center.dirs) || [];
-  if (!dirs.length) return '<div class="box"><h3>放到报表中心</h3><p class="note">管理员还没有在报表中心建目录。请管理员在「系统管理 › 目录管理」里选「报表中心」新建。</p></div>';
-  return `<div class="box"><h3>放到报表中心</h3><div class="field"><span class="examples"><select id="pg-center" style="max-width:280px">
-    <option value="">不放在报表中心</option>${dirs.map(d => `<option value="${esc(d)}"${pg.center === d ? ' selected' : ''}>${esc(d.replace(/\//g, ' › '))}</option>`).join('')}</select>
-    <button type="button" class="btn small" data-pg-center="1">保存</button></span></div>
-    <p class="note">放进去后，在网站左侧「报表中心」里能找到它。谁能打开还是按「授权」里的设置，没授权的人看不到。</p></div>`;
+  const cur = pg.center ? 'center|' + pg.center : 'chat|' + (pg.folder || '');
+  const opt = (v, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
+  return `<div class="box"><h3>移动到</h3><div class="field"><span class="examples"><select id="pg-move" style="max-width:300px">
+    <optgroup label="${esc(scopeName(chatScope))}">${opt('chat|', '（最外层）')}${[...all].sort().map(d => opt('chat|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>
+    ${dirs.length ? `<optgroup label="报表中心">${dirs.map(d => opt('center|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>` : ''}
+    </select></span></div>
+    <div class="field"><span class="examples"><input id="pg-move-new" placeholder="或在${esc(scopeName(chatScope))}里新建目录，比如 财务/上账" style="max-width:300px"> <button type="button" class="btn small" data-pg-move="1">移动</button></span></div>
+    <p class="note">移到报表中心后，页面只出现在「报表中心」，群里不再显示；谁能打开还是按「授权」的设置。${dirs.length ? '' : '报表中心的目录由管理员在「系统管理 › 目录管理」里建。'}</p></div>`;
 }
 
 // 目录管理 (admins): the folders of one group, made, renamed and removed here. What is in a folder is everyone's pages
@@ -1121,7 +1129,7 @@ function dirsPane() {
       const opts = (chat, list, label) => `<optgroup label="${esc(label)}"><option value="${esc(chat)}|">（最外层）</option>${list.filter(q => chat !== g.chatId || fits(q)).filter(q => chat === g.chatId || q.split('/').length + 1 + height <= 3).map(q => `<option value="${esc(chat)}|${esc(q)}">${esc(q.replace(/\//g, ' › '))}</option>`).join('')}</optgroup>`;
       const here = depth > 1 ? opts(g.chatId, sorted, g.name) : opts(g.chatId, sorted, g.name).replace(`<option value="${esc(g.chatId)}|">（最外层）</option>`, '');
       return `<div class="dir-row editing" style="padding-left:${10 + (depth - 1) * 24}px"><span class="fold">${esc(name)} 移到</span>
-        <select data-dir-move style="max-width:260px">${here}${g !== center ? opts('center', center.dirs, '报表中心（里面的报表也放到报表中心）') : ''}</select>
+        <select data-dir-move style="max-width:260px">${here}${g !== center ? opts('center', center.dirs, '报表中心（报表移过去，应用留在群里）') : ''}</select>
         <button class="lnk" data-dir="move-save" data-path="${esc(p)}">移动</button><button class="lnk" data-dir="cancel">取消</button></div>`;
     }
     const head = editing && DIREDIT.op === 'rename' ? `<span class="fold"></span>${editor(name, 'rename-save', p)}` : `<span class="fold">${esc(name)}</span><span class="count">${count.get(p) || 0}</span>`;
@@ -1153,7 +1161,7 @@ async function dirsDo(btn) {
     const v = document.querySelector('[data-dir-move]').value, bar = v.indexOf('|');
     if (bar < 0) return;
     const toChat = v.slice(0, bar), to = v.slice(bar + 1);
-    if (toChat !== DIRCHAT && !confirm(`把「${path}」里的报表放到报表中心${to ? `「${to}」下面` : '的最外层'}？群里的目录和应用不变，报表在群里和报表中心都能找到。`)) return;
+    if (toChat !== DIRCHAT && !confirm(`把「${path}」里的报表移到报表中心${to ? `「${to}」下面` : '的最外层'}？报表从群里移走，只在报表中心显示；应用不能进报表中心，留在群里原来的目录。`)) return;
     body = { op: 'move', path, to, toChat };
   } else {
     const name = document.querySelector('[data-dir-input]').value.trim();
@@ -1461,14 +1469,21 @@ document.addEventListener('click', async ev => {
     inp.value = '';
     return drawPeople();
   }
-  if (ev.target.closest('[data-pg-center]')) {
+  if (ev.target.closest('[data-pg-move]')) {
     const it = ITEMS.get(SEL);
     if (!it || it.kind !== 'page') return;
-    const r = await post(`/web/api/pages/${it.pg.id}/center`, { folder: document.getElementById('pg-center').value }).catch(e => ({ ok: false, message: e.message }));
-    if (!r.ok) return alert(r.message || '保存失败');
-    if (r.folder) { OPEN.add('center'); let at = 'center/'; for (const part of r.folder.split('/')) { at += part; OPEN.add(at); at += '/'; } }
-    toast(r.folder ? '已放到报表中心' : '已从报表中心移出');
-    await reload(SEL);
+    const typed = document.getElementById('pg-move-new').value.trim(), v = document.getElementById('pg-move').value;
+    const toCenter = !typed && v.startsWith('center|'), folder = typed || v.slice(v.indexOf('|') + 1);
+    const r = await post(`/web/api/pages/${it.pg.id}/${toCenter ? 'center' : 'folder'}`, { folder }).catch(e => ({ ok: false, message: e.message }));
+    if (!r.ok) return alert(r.message || '移动失败');
+    const scope = toCenter ? 'center' : it.pg.chatId ? 'group:' + it.pg.chatId : 'p2p';
+    if (!toCenter && it.pg.chatId) OPEN.add('groups');
+    OPEN.add(scope);
+    let at = scope + '/';
+    for (const part of (r.folder || '').split('/').filter(Boolean)) { at += part; OPEN.add(at); at += '/'; }
+    toast('已移动');
+    // The page's row now sits elsewhere in the tree (报表中心 rows have their own key).
+    await reload('pg:' + (toCenter ? 'c:' : '') + it.pg.id);
     return;
   }
   const pgBtn = ev.target.closest('[data-pg]');
@@ -1808,7 +1823,6 @@ const ICON = {
   info: '<circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4M8 4.9v.1"/>',
   access: '<circle cx="6" cy="5.5" r="2.4"/><path d="M1.8 13.5c.4-2.4 2.1-3.8 4.2-3.8s3.8 1.4 4.2 3.8M10.8 3.4a2.3 2.3 0 0 1 0 4.4M12.4 9.9c1 .6 1.6 1.9 1.8 3.6"/>',
   folder: '<path d="M1.8 4.2V12.6h12.4V5.4H7.6L6.2 3.6H1.8z"/>',
-  center: '<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/>',
   link: '<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>',
   delete: '<path d="M2.8 4.4h10.4M6.4 4.4V2.8h3.2v1.6M4.2 4.4l.6 8.8h6.4l.6-8.8"/>',
 };
@@ -1824,7 +1838,7 @@ function pageMenu(btn) {
   const item = (op, label, cls = '') => `<button type="button" data-menu="${op}" class="${cls}"><svg viewBox="0 0 16 16">${ICON[op]}</svg>${label}</button>`;
   const m = document.createElement('div');
   m.id = 'pg-menu'; m.className = 'menu'; m.dataset.key = key;
-  m.innerHTML = item('info', '页面信息') + (pg.access !== undefined ? item('access', '授权') : '') + (pg.canDelete ? item('folder', '移动到目录') + item('center', '放到报表中心') : '')
+  m.innerHTML = item('info', '页面信息') + (pg.access !== undefined ? item('access', '授权') : '') + (pg.canDelete ? item('folder', '移动') : '')
     + item('link', '复制链接') + (pg.canDelete ? '<hr>' + item('delete', '删除', 'danger') : '');
   document.body.appendChild(m);
   btn.classList.add('on');
