@@ -1153,7 +1153,7 @@ async function dirsDo(btn) {
     const v = document.querySelector('[data-dir-move]').value, bar = v.indexOf('|');
     if (bar < 0) return;
     const toChat = v.slice(0, bar), to = v.slice(bar + 1);
-    if (toChat !== DIRCHAT && !confirm(`把「${path}」里的报表放到报表中心「${to || '最外层'}」下面？群里的目录和应用不变，报表在群里和报表中心都能找到。`)) return;
+    if (toChat !== DIRCHAT && !confirm(`把「${path}」里的报表放到报表中心${to ? `「${to}」下面` : '的最外层'}？群里的目录和应用不变，报表在群里和报表中心都能找到。`)) return;
     body = { op: 'move', path, to, toChat };
   } else {
     const name = document.querySelector('[data-dir-input]').value.trim();
