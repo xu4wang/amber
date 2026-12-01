@@ -44,6 +44,9 @@ export async function startAmber(cfg: AmberConfig, opts: { apiPort: number; webP
   bot.larkUser = larkUser;
   setLarkUser(larkUser, u => bot.remindLarkAuth(u), (u, s) => bot.remindLarkScopes(u, s));
   await bot.start();
+  // Group rosters fetched ahead and kept fresh (every 30 minutes, within the hour a roster may be served stale).
+  let warm: ReturnType<typeof setInterval> | undefined;
+  if (opts.timers !== false) { void bot.warmRosters(); warm = setInterval(() => void bot.warmRosters(), 30 * 60_000); warm.unref?.(); }
   const hub = bot.hub;
   hub.llm = llm;
   if (llm) bot.assistant = new Assistant(store, llm);
@@ -86,5 +89,5 @@ export async function startAmber(cfg: AmberConfig, opts: { apiPort: number; webP
   });
   if (cfg.pagesBaseUrl && cfg.pageScreenshotChrome) bot.pages.shoot = makePageShooter(cfg.pageScreenshotChrome, cfg.pagesBaseUrl, opts.webPort);
   const closeServer = (s: Server) => new Promise<void>(r => { s.close(() => r()); s.closeAllConnections(); });
-  return { bot, store, api, web, hub, handleApi, apiLinks, close: async () => { links.close(); apiLinks.close(); hub.close(); bot.triggers.close(); await Promise.all([closeServer(api), closeServer(web)]); } };
+  return { bot, store, api, web, hub, handleApi, apiLinks, close: async () => { if (warm) clearInterval(warm); links.close(); apiLinks.close(); hub.close(); bot.triggers.close(); await Promise.all([closeServer(api), closeServer(web)]); } };
 }
