@@ -69,6 +69,12 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 #app.split { display: grid; grid-template-columns: 300px 1fr; }
 #tree { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 10px 8px 24px; }
 #pane { overflow: auto; padding: 24px 32px 48px; }
+#pane.viewing { padding: 0 !important; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+.pg-view-head { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.pg-view-head .back { margin: 0; }
+.pg-view-head a { margin-left: auto; color: var(--muted); text-decoration: none; font-size: 15px; padding: 2px 6px; }
+.pg-view-head a:hover { color: var(--accent-ink); }
+iframe.pg-view { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--bg); }
 .search { width: 100%; font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); margin-bottom: 8px; }
 .banner { background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; font-size: 13px; margin: 0 4px 8px; }
 details.node { margin: 2px 0; }
@@ -80,6 +86,9 @@ details.node > summary:hover { background: var(--hover); }
 details.node > summary .count { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: auto; }
 details.node details.node { margin-left: 14px; }
 details.node details.node > summary { font-weight: 500; color: var(--muted); }
+/* A folder people filed apps under: a small folder outline before the name. */
+summary .fold { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+summary .fold::before { content: ''; width: 14px; height: 11px; flex: none; border: 1.5px solid currentColor; border-radius: 2px; border-top-left-radius: 0; box-sizing: border-box; clip-path: polygon(0 0, 40% 0, 50% 18%, 100% 18%, 100% 100%, 0 100%); opacity: .7; }
 .leaf { display: flex; gap: 6px; align-items: center; padding: 4px 6px 4px 22px; border-radius: 6px; cursor: pointer; font-size: 14px; overflow: hidden; }
 .leaf .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .leaf .sub { color: var(--muted); font-size: 12px; margin-left: auto; white-space: nowrap; }
@@ -195,6 +204,35 @@ details.node details.node > summary { font-size: 13px; font-weight: 500; color: 
 details.node > .leaf, details.node > .empty-leaf { margin-left: 13px; border-left: 2px solid var(--line); }
 details.node > .leaf.sel { border-left-color: var(--accent); }
 details.node > .empty-leaf { padding: 6px 8px 6px 20px; }
+/* A page row: clicking it opens the page; the ⋮ at its right end holds everything else about it. */
+.leaf { position: relative; }
+.leaf .more { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); letter-spacing: 0; font-weight: 400; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); font-size: 16px; line-height: 22px; cursor: pointer; visibility: hidden; }
+.leaf:hover .more, .leaf .more.on { visibility: visible; }
+.leaf .more { background: var(--hover); }
+.leaf .more:hover, .leaf .more.on { background: var(--line); color: var(--ink); }
+@media (hover: none) { .leaf .more { visibility: visible; } }
+.menu { position: fixed; z-index: 50; min-width: 168px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.12); padding: 4px 0; font-size: 13px; }
+.menu button { letter-spacing: 0; font-weight: 400; text-transform: none; border-radius: 0; line-height: 1.4; display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; padding: 7px 14px; cursor: pointer; }
+.menu button:hover { background: var(--hover); }
+.menu button svg { width: 15px; height: 15px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .75; }
+.menu button.danger { color: var(--warn); }
+.menu button.off, .menu button.off:hover { color: var(--muted, #999); background: none; cursor: not-allowed; opacity: .45; }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+/* 目录管理: one row per folder, its actions at the right end on hover. */
+.dirs { margin-top: 8px; }
+.dir-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.dir-row .fold { display: inline-flex; align-items: center; gap: 6px; }
+.dir-row .fold::before { content: ''; width: 14px; height: 11px; flex: none; border: 1.5px solid currentColor; border-radius: 2px; border-top-left-radius: 0; box-sizing: border-box; clip-path: polygon(0 0, 40% 0, 50% 18%, 100% 18%, 100% 100%, 0 100%); opacity: .7; }
+.dir-row .count { color: var(--muted); font-size: 12px; }
+.dir-row .acts { margin-left: auto; display: flex; gap: 2px; visibility: hidden; }
+.dir-row:hover .acts, .dir-row.editing .acts { visibility: visible; }
+@media (hover: none) { .dir-row .acts { visibility: visible; } }
+.dir-row .acts button, .dir-row button.lnk, .dir-new button.lnk, .pg-quick button.lnk { border: 0; background: none; padding: 4px 8px; font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--accent-ink); cursor: pointer; border-radius: 4px; }
+.dir-row .acts button:hover { background: var(--hover); }
+.dir-row .acts button.danger { color: var(--warn); }
+.dir-row input, .dir-new input { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--ink); width: 180px; }
+.dir-new { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.toast { position: fixed; z-index: 60; left: 50%; bottom: 32px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 16px; border-radius: 6px; font-size: 13px; }
 details.node details.node { margin-left: 13px; padding-left: 0; border-left: 2px solid var(--line); }
 .pane-head h1 { font-size: 36px; font-weight: 500; letter-spacing: -0.36px; line-height: 1.2; }
 .where { font-size: 11px; font-weight: 600; letter-spacing: 1.1px; text-transform: uppercase; color: var(--muted-2); margin-top: 8px; }
@@ -278,6 +316,11 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .pg-members label { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; font-size: 13px; }
 .pg-members label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
 .pg-members input { margin: 0; accent-color: var(--accent); }
+.pg-people { margin-bottom: 14px; }
+.pg-people .pg-members { margin-bottom: 10px; }
+.pg-add { margin: 0 0 8px; }
+.pg-quick { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.pg-quick .note { margin: 0; }
 .pg-warn { border-left: 3px solid var(--warn); background: var(--bg); padding: 8px 12px; font-size: 13px; color: var(--body-ink); margin: 0 0 12px; }
 .pg-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 #app.center:has(.landing) { display: block; }
@@ -452,6 +495,7 @@ const LAST = new Map();   // command key -> last result shown this page session
 
 function scopeName(scope) {
   if (scope === 'p2p') return '我的私聊';
+  if (scope === 'center') return '报表中心';
   if (scope === 'global') return '全局应用';
   const g = DATA.groups.find(x => 'group:' + x.chatId === scope);
   return g ? `群：${g.name}` : scope;
@@ -460,7 +504,7 @@ function scopeName(scope) {
 function cmdLeaf(c, scope) {
   const key = 'c:' + scope + ':' + c.id;
   ITEMS.set(key, { kind: 'cmd', c, scope });
-  return `<div class="leaf" data-key="${esc(key)}" data-search="${esc((c.name + ' ' + (c.description || '')).toLowerCase())}">
+  return `<div class="leaf" data-key="${esc(key)}" data-search="${esc((c.name + ' ' + (c.description || '') + ' ' + (c.folder || '')).toLowerCase())}">
     <span class="name">${esc(c.name)}</span>${c.listed ? '<span class="chip accent">已上架</span>' : ''}${c.installed ? '<span class="chip">来自 Store</span>' : ''}${c.orphan ? '<span class="chip warn">创建人已离群</span>' : ''}${c.options.confirm ? '<span class="chip warn">需确认</span>' : ''}</div>`;
 }
 
@@ -478,20 +522,59 @@ function schLeaf(s, scope, orphan) {
 // is redrawn after an action.
 const OPEN = new Set();
 let searching = false;
+const moreBtn = key => `<button type="button" class="more" data-more="${esc(key)}" title="更多" aria-label="更多">⋮</button>`;
 const node = (id, summary, inner) => `<details class="node" data-node="${esc(id)}"${OPEN.has(id) ? ' open' : ''}><summary>${summary}</summary>${inner}</details>`;
 
 function pageLeaf(pg, scope) {
-  const key = 'pg:' + pg.id;
+  const key = 'pg:' + (scope === 'center' ? 'c:' : '') + pg.id;   // a page can be in its group and in 报表中心 too
   ITEMS.set(key, { kind: 'page', pg, scope });
-  return `<div class="leaf" data-key="${esc(key)}" data-search="${esc(pg.name)} 页面"><span class="name">${esc(pg.name)}</span><span class="chip">页面</span>${pg.mine ? '' : '<span class="sub">别人分享</span>'}</div>`;
+  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.name + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.name)}</span><span class="chip">页面</span>${pg.mine || DATA.isAdmin ? '' : '<span class="sub">别人分享</span>'}${moreBtn(key)}</div>`;
 }
 
-function folder(title, scope, cmds, schs, pages = []) {
+// The folders people filed apps and pages under ("财务/上账"), inside a chat's node: sub-folders first, then the rest.
+function filed(scope, entries, dirs = []) {
+  const root = { subs: new Map(), items: [], n: 0 };
+  for (const d of dirs) {   // folders an admin made, shown even while empty
+    let at = root;
+    for (const part of d.split('/').filter(Boolean)) {
+      if (!at.subs.has(part)) at.subs.set(part, { subs: new Map(), items: [], n: 0 });
+      at = at.subs.get(part);
+    }
+  }
+  for (const e of entries) {
+    let at = root;
+    root.n++;
+    for (const part of (e.folder || '').split('/').filter(Boolean)) {
+      if (!at.subs.has(part)) at.subs.set(part, { subs: new Map(), items: [], n: 0 });
+      at = at.subs.get(part);
+      at.n++;
+    }
+    at.items.push(e.html);
+  }
+  const draw = (at, path) => [...at.subs.entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh'))
+    .map(([name, sub]) => node(scope + '/' + path + name, `<span class="fold">${esc(name)}</span><span class="count">${sub.n}</span>`, draw(sub, path + name + '/'))).join('') + at.items.join('');
+  return draw(root, '');
+}
+
+function folder(title, scope, cmds, schs, pages = [], dirs = []) {
   const ids = new Set(cmds.map(c => c.id));
   const orphans = schs.filter(s => !ids.has(s.commandId));   // e.g. the command was retired; the schedule is paused
-  const inner = (cmds.length || pages.length ? cmds.map(c => cmdLeaf(c, scope) + schs.filter(s => s.commandId === c.id).map(s => schLeaf(s, scope, false)).join('')).join('') : '<div class="empty-leaf">还没有应用</div>')
-    + orphans.map(s => schLeaf(s, scope, true)).join('') + pages.map(pg => pageLeaf(pg, scope)).join('');
+  const inner = (cmds.length || pages.length || dirs.length ? filed(scope, [
+    ...cmds.map(c => ({ folder: c.folder, html: cmdLeaf(c, scope) + schs.filter(s => s.commandId === c.id).map(s => schLeaf(s, scope, false)).join('') })),
+    ...pages.map(pg => ({ folder: pg.folder, html: pageLeaf(pg, scope) })),
+  ], dirs) : '<div class="empty-leaf">还没有应用</div>') + orphans.map(s => schLeaf(s, scope, true)).join('');
   return node(scope, `${esc(title)}<span class="count">${cmds.length + pages.length}</span>`, inner);
+}
+
+// Where an app or a page is filed: shown to everyone, changed by its creator (or an admin). Display only.
+function folderBox(kind, cur, can, scope) {
+  const all = new Set();
+  const g = scope === 'p2p' ? DATA.p2p : scope === 'global' ? { commands: DATA.global, pages: [] } : DATA.groups.find(x => 'group:' + x.chatId === scope) || { commands: [], pages: [] };
+  for (const d of g.dirs || []) all.add(d);
+  for (const x of [...(g.commands || []), ...(g.pages || [])]) { const parts = (x.folder || '').split('/').filter(Boolean); for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join('/')); }
+  return `<div class="box"><h3>目录</h3>${can ? `<div class="field"><span class="examples"><input data-folder-input list="folder-list" value="${esc(cur || '')}" placeholder="比如：财务/上账（不填放在最外层）" style="max-width:280px">
+    <datalist id="folder-list">${[...all].sort().map(f => `<option value="${esc(f)}">`).join('')}</datalist> <button type="button" class="btn small" data-folder="${kind}">保存</button></span></div>
+    <p class="note">只影响在网站上放在哪里，最多 3 层，用 / 分隔。谁能使用不变。</p>` : `<p>${cur ? esc(cur) : '最外层'}</p>`}</div>`;
 }
 
 function renderTree() {
@@ -499,10 +582,15 @@ function renderTree() {
   const o = DATA;
   let html = '<input class="search" id="q" placeholder="搜索应用">';
   if (o.membershipUnknown) html += '<div class="banner">Amber 暂时无法读取群成员，群里的应用先不显示。</div>';
+  // 报表中心: folders admins keep outside any group; reports shared with you that their creators filed there.
+  if (o.center && (o.center.pages.length || o.center.dirs.length)) {
+    html += node('center', `报表中心<span class="count">${o.center.pages.length}</span>`,
+      filed('center', o.center.pages.map(pg => ({ folder: pg.folder, html: pageLeaf(pg, 'center') })), o.center.dirs) || '<div class="empty-leaf">还没有报表</div>');
+  }
   html += folder('我的私聊', 'p2p', o.p2p.commands, o.p2p.schedules, o.p2p.pages || []);
   const groupApps = o.groups.reduce((n, g) => n + g.commands.length + (g.pages || []).length, 0);
   html += node('groups', `我的群聊<span class="count">${groupApps}</span>`,
-    o.groups.map(g => folder(g.name, 'group:' + g.chatId, g.commands, g.schedules, g.pages || [])).join('') || '<div class="empty-leaf">还没有群里的应用</div>');
+    o.groups.map(g => folder(g.name, 'group:' + g.chatId, g.commands, g.schedules, g.pages || [], g.dirs || [])).join('') || '<div class="empty-leaf">还没有群里的应用</div>');
   html += folder('全局应用', 'global', o.global, []);
   if (STORE && STORE.ok) {
     html += node('store', `Amber Store<span class="count">${STORE.apps.length}</span>`, STORE.apps.map(a => {
@@ -536,9 +624,12 @@ function renderTree() {
       admin += node('all-pages', `页面应用<span class="count">${o.allPages.length}</span>`, o.allPages.map(pg => {
         const key = 'apg:' + pg.id, u = pg.usage;
         ITEMS.set(key, { kind: 'page', pg, scope: pg.where });
-        return `<div class="leaf" data-key="${esc(key)}" data-search="${esc((pg.name + ' ' + pg.owner + ' ' + (pg.chatName || '')).toLowerCase())} 页面"><span class="name">${esc(pg.name)}</span><span class="sub">${esc(pg.owner)} · 调用 ${u ? u.calls : 0}</span></div>`;
+        return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.name + ' ' + pg.owner + ' ' + (pg.chatName || '')).toLowerCase())} 页面"><span class="name">${esc(pg.name)}</span><span class="sub">${esc(pg.owner)} · 调用 ${u ? u.calls : 0}</span>${moreBtn(key)}</div>`;
       }).join('') || '<div class="empty-leaf">还没有页面</div>');
     }
+    // Always there: 报表中心's folders are kept here even when the admin is in no group.
+    ITEMS.set('dirs', { kind: 'dirs' });
+    admin += '<div class="leaf" data-key="dirs" data-search="目录管理 文件夹"><span class="name">目录管理</span></div>';
     ITEMS.set('audit', { kind: 'audit' });
     admin += '<div class="leaf" data-key="audit" data-search="审计日志 audit"><span class="name">审计日志</span></div>';
     if (TRIG && TRIG.others) { ITEMS.set('tg:all', { kind: 'tg-all' }); admin += `<div class="leaf" data-key="tg:all" data-search="所有触发器"><span class="name">所有人的触发器</span><span class="sub">${TRIG.others.length}</span></div>`; }
@@ -584,6 +675,7 @@ function select(key, push = true) {
   markSelected();
   if (push) history.replaceState(null, '', '#' + encodeURIComponent(key));
   app.classList.add('detail');
+  if (it.kind !== 'page') document.getElementById('pane').classList.remove('viewing');
   if (it.kind === 'cmd') cmdPane(key, it);
   else if (it.kind === 'sch') schPane(it);
   else if (it.kind === 'exe') exePane(it);
@@ -593,7 +685,8 @@ function select(key, push = true) {
   else if (it.kind === 'set-limits') limitsPane();
   else if (it.kind === 'set-hosts') hostsPane();
   else if (it.kind === 'audit') auditPane();
-  else if (it.kind === 'page') pagePane(it);
+  else if (it.kind === 'dirs') dirsPane();
+  else if (it.kind === 'page') pagePane(it, PGSEC);
   else if (it.kind === 'tg') trigPane(it.t);
   else if (it.kind === 'tg-new') trigNewPane();
   else if (it.kind === 'tg-all') trigAllPane();
@@ -604,6 +697,7 @@ const backBtn = '<button class="back btn small" data-back="1">← 返回列表</
 
 function welcome() {
   SEL = null;
+  document.getElementById('pane').classList.remove('viewing');
   markSelected();
   app.classList.remove('detail');
   const n = DATA.p2p.commands.length + DATA.global.length + DATA.groups.reduce((a, g) => a + g.commands.length, 0);
@@ -624,7 +718,7 @@ function cmdPane(key, { c, scope }) {
   pane.innerHTML = `${backBtn}
     <div class="pane-head"><h1>${esc(c.name)}</h1>
       ${c.global ? '<span class="chip accent">全局</span>' : ''}${c.options.confirm ? '<span class="chip warn">执行前需确认</span>' : ''}${c.options.schedulable ? '<span class="chip">可定时</span>' : ''}</div>
-    <div class="where">${esc(scopeName(scope))} · 应用 ${esc(c.id)}</div>
+    <div class="where">${esc(scopeName(scope))}${c.folder ? ' / ' + esc(c.folder) : ''} · 应用 ${esc(c.id)}</div>
     ${c.description ? `<div class="desc">${esc(c.description)}</div>` : '<div class="desc"></div>'}
     <div class="box">
       ${c.canRun ? '' : `<p class="note">这是别人的应用：管理员可以查看代码、设置和下线，不能执行。</p>`}
@@ -669,6 +763,7 @@ function cmdPane(key, { c, scope }) {
     ${c.canScope ? `<div class="manage"><h3 class="note">全局应用</h3>
       <p class="note">${c.global ? '这是<b>全局应用</b>：Amber 所在的任何群和私聊都能使用，每个人以自己的身份执行。改回后只在创建它的群（或私聊）里可用。' : '现在只在创建它的群（或私聊）里可用。设为全局后，Amber 所在的任何群和私聊都能使用，每个人以自己的身份执行。'}只有管理员可以修改。</p>
       <button class="btn" data-global="${c.global ? 'off' : 'on'}">${c.global ? '改回只在创建处可用' : '设为全局应用'}</button></div>` : ''}
+    ${folderBox('cmd', c.folder, c.canManage, scope)}
     ${c.canManage ? `<div class="manage"><h3 class="note">管理</h3>
       <p class="note">要修改这个应用，跟你的 agent 说改什么，它会提交新版本，审核通过后自动替换。不再需要时可以下线：下线后不能再执行，它的定时任务会暂停。</p>
       <button class="btn" data-retire="1">下线这个应用</button></div>` : ''}`;
@@ -887,7 +982,7 @@ const AUDIT_LABEL = {
   'config.delete': '删除配置项', 'config.drop_all': '删除全部配置项', 'secret.delete': '删除密钥', 'request.cancel': '取消确认请求',
   'review.feishu_check_failed': '飞书审批状态查询失败', 'schedule.missed': '定时任务错过（Amber 未运行）', 'web.logout_all': '退出所有网站登录',
   'trigger.request': '请求新建触发器', 'trigger.create': '新建触发器', 'trigger.cancel': '取消新建触发器', 'trigger.pause': '暂停触发器', 'trigger.resume': '恢复触发器', 'trigger.delete': '删除触发器', 'trigger.deliver_failed': '触发器通知发送失败',
-  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.call': '页面调用应用',
+  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
   'startup.seed': '首次启动写入默认设置', 'startup.interrupted_runs': '重启时标记中断的执行', 'startup.unrunnable': '发现不能执行的应用',
 };
 let AUDIT = { rows: [], cat: '', q: '', chat: '', trigger: '', done: false, categories: [], chats: [] };
@@ -925,48 +1020,182 @@ async function auditPane(more = false) {
   document.getElementById('audit-more')?.addEventListener('click', () => auditPane(true));
 }
 
-// A page app: open it (new tab), who may open it (owner), the apps it calls, delete.
-function pagePane({ pg, scope }) {
-  const ACC = { owner: '仅我', group: '群里所有人', members: '指定的群成员' };
-  const ACC_DESC = { owner: '只有你自己能打开', group: '这个群里的人都能打开', members: '只有你勾选的群成员能打开' };
+// A page app, one part at a time as picked from its ⋮ menu (opening it is a click on its row):
+// 'info' what it calls and how much it is used, 'access' who may open it, 'folder' where it is filed.
+let PGSEC = 'view';
+function pagePane({ pg, scope }, part = 'info') {
+  const pane = document.getElementById('pane');
+  pane.classList.toggle('viewing', part === 'view');
+  // Clicking a page opens it here, on the right (the page's own shell, framed by the website).
+  if (part === 'view') {
+    pane.innerHTML = `<div class="pg-view-head">${backBtn}<b>${esc(pg.name)}</b><a href="${esc(pg.url)}" target="_blank" rel="noopener" title="在新标签页打开" aria-label="在新标签页打开">↗</a></div><iframe class="pg-view" src="${esc(pg.url)}" title="${esc(pg.name)}"></iframe>`;
+    return;
+  }
+  const ACC = { owner: '仅我', group: '群里所有人', members: '指定的群成员', people: '指定的人' };
+  const ACC_DESC = { owner: '只有你自己能打开', group: '这个群里的人都能打开', people: '公司里你选的人能打开，不用在这个群里' };
   const appLine = a => a.missing ? `<li><span class="name">${esc(a.name)}</span> <span class="chip warn">${esc(a.missing)}</span></li>`
     : `<li><span class="name">${esc(a.name)}</span>${a.global ? ' <span class="chip">全局应用</span>' : ''}${a.env ? ` <span class="chip warn">在执行端环境 ${esc(a.env)} 里运行</span>` : ''}${a.secrets ? ' <span class="chip warn">用到密钥：只有你自己能通过页面调用</span>' : ''}${a.confirm ? ' <span class="chip">执行前确认</span>' : ''}</li>`;
   const envApps = pg.apps.filter(a => a.env && !a.secrets);
-  const group = scope.startsWith('group:');
+  const group = pg.group;
+  const chosen = pg.access === 'members' || pg.access === 'people';   // the older 'members' is edited as 指定的人
   document.getElementById('pane').innerHTML = `${backBtn}
     <div class="pane-head"><h1>${esc(pg.name)}</h1><span class="chip">页面</span></div>
-    <div class="where">${esc(scope === 'p2p' && !pg.mine ? `私聊（创建人 ${pg.owner || '未知'}）` : scopeName(scope))} · 第 ${esc(pg.version)} 版 · 更新于 ${fmtTime(pg.updatedAt)}${pg.mine ? '' : pg.owner ? ` · 创建人 ${esc(pg.owner)}` : ' · 别人分享给你的'}</div>
-    <p class="desc">页面由 agent 发布，在新标签页打开。页面里查数、写飞书都通过下面这些应用，每次都以打开页面的人自己的身份执行。</p>
-    <div class="actions" style="margin-bottom:24px"><a class="btn primary" href="${esc(pg.url)}" target="_blank" rel="noopener">打开页面</a></div>
-    <div class="box"><h3>页面会调用的应用</h3>${pg.apps.length ? `<ul class="pg-apps">${pg.apps.map(appLine).join('')}</ul>` : '<p class="note">这个页面不调用任何应用。</p>'}</div>
-    ${pg.access !== undefined ? `<div class="box"><h3>谁能访问</h3>
-      ${pg.mine ? `${group ? `<div class="pg-opts">
-        ${['owner', 'group', 'members'].map(k => `<label class="pg-opt"><input type="radio" name="pg-access" value="${k}"${pg.access === k ? ' checked' : ''}><div><b>${ACC[k]}</b><span>${ACC_DESC[k]}</span></div></label>`).join('')}
+    <div class="where">${esc(scope === 'p2p' && !pg.mine ? `私聊（创建人 ${pg.owner || '未知'}）` : scopeName(scope))}${pg.folder ? ' / ' + esc(pg.folder) : ''} · 第 ${esc(pg.version)} 版 · 更新于 ${fmtTime(pg.updatedAt)}${pg.mine ? '' : pg.owner ? ` · 创建人 ${esc(pg.owner)}` : ' · 别人分享给你的'}</div>
+    ${part === 'info' ? `<div class="box"><h3>页面会调用的应用</h3>${pg.apps.length ? `<ul class="pg-apps">${pg.apps.map(appLine).join('')}</ul>` : '<p class="note">这个页面不调用任何应用。</p>'}<p class="note">页面里查数、写飞书都通过这些应用，以打开页面的人自己的身份执行。</p></div>
+    ${pg.usage !== undefined ? `<div class="box"><h3>使用情况</h3>${pageUsageLine(pg.usage)}<div id="pg-usage"><p class="note">加载调用记录……</p></div></div>` : ''}` : ''}
+    ${part === 'access' && pg.access !== undefined ? `<div class="box"><h3>谁能访问</h3>
+      ${pg.canGrant ? `<div class="pg-opts">
+        ${(group ? ['owner', 'group', 'people'] : ['owner', 'people']).map(k => `<label class="pg-opt"><input type="radio" name="pg-access" value="${k}"${pg.access === k || (k === 'people' && chosen) ? ' checked' : ''}><div><b>${ACC[k]}</b><span>${ACC_DESC[k]}</span></div></label>`).join('')}
       </div>
-      <div id="pg-members" class="pg-members" style="${pg.access === 'members' ? '' : 'display:none'}"><p class="note">加载群成员……</p></div>
+      <div id="pg-members" class="pg-people" style="${chosen ? '' : 'display:none'}">
+        <div id="pg-chosen" class="pg-members"><p class="note">加载中……</p></div>
+        <div class="field pg-add"><input id="pg-email" placeholder="输入公司邮箱添加，比如 zhangsan@ksher.com" style="max-width:320px"> <button type="button" class="btn small" data-pg-add="1">添加</button></div>
+        ${group ? '<div id="pg-group" class="pg-quick"></div>' : ''}
+      </div>
       ${envApps.length ? `<p class="pg-warn">访问的人会在执行端环境里运行 ${envApps.map(a => `「${esc(a.name)}」（${esc(a.env)}）`).join('、')}，能读到那个环境里的数据。</p>` : ''}
-      <div class="pg-foot"><p class="note" style="margin:0">每次打开和调用都会检查：在名单里，并且现在还在这个群里。退群的人自动失去访问权限。</p>
-        <button class="btn primary" data-pg="access">保存</button></div>` : '<p class="note">私聊里的页面只有你自己能访问。</p>'}`
-      : `<p>${ACC[pg.access]}${pg.access === 'members' ? `（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
-    ${pg.usage !== undefined ? `<div class="box"><h3>使用情况</h3>${pageUsageLine(pg.usage)}<div id="pg-usage"><p class="note">加载调用记录……</p></div></div>` : ''}
-    ${pg.canDelete ? `<div class="manage"><h3>删除页面</h3><p class="note">删除后链接立即失效，页面文件一起删除。应用不受影响。</p><button class="btn danger" data-pg="delete">删除这个页面</button></div>` : ''}`;
-  if (pg.usage !== undefined) loadPageUsage(pg);
-  if (pg.mine && group) {
-    const chat = scope.slice(6);
-    const showMembers = async () => {
-      const box = document.getElementById('pg-members');
-      const r = await fetch(`/web/api/groups/${encodeURIComponent(chat)}/members`).then(x => x.json()).catch(() => ({ ok: false }));
-      if (!r.ok) { box.innerHTML = '<p class="note">读不到群成员</p>'; return; }
-      const sel = new Set(pg.members || []);
-      box.innerHTML = r.members.filter(u => u.unionId !== DATA.me).map(u => `<label><input type="checkbox" name="pg-member" value="${esc(u.unionId)}"${sel.has(u.unionId) ? ' checked' : ''}>${esc(u.name)}</label>`).join('') || '<p class="note">群里没有别人</p>';
+      <div class="pg-foot"><p class="note" style="margin:0">每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。</p>
+        <button class="btn primary" data-pg="access">保存</button></div>`
+      : `<p>${ACC[pg.access]}${chosen ? `（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
+    ${part === 'folder' ? (pg.canDelete ? moveBox(pg) : folderBox('page', pg.folder, false, scope)) : ''}`;
+  if (part === 'info' && pg.usage !== undefined) loadPageUsage(pg);
+  if (part === 'access' && pg.canGrant) {
+    let loaded = false;
+    const show = async () => {
+      if (loaded) return;
+      loaded = true;
+      PEOPLE = new Map();
+      const r = pg.members.length ? await post('/web/api/users', { ids: pg.members }).catch(() => ({ ok: false })) : { ok: true, users: [] };
+      for (const u of r.users || pg.members.map(u => ({ unionId: u, name: u }))) PEOPLE.set(u.unionId, u.name);
+      drawPeople();
+      if (group && pg.chatId) {
+        const g = await fetch(`/web/api/groups/${encodeURIComponent(pg.chatId)}/members`).then(x => x.json()).catch(() => ({ ok: false }));
+        const box = document.getElementById('pg-group');
+        if (box && g.ok) { GROUPMATES = g.members.filter(u => u.unionId !== DATA.me); drawPeople(); }
+      }
     };
     document.querySelectorAll('input[name=pg-access]').forEach(r => r.addEventListener('change', () => {
-      const on = document.querySelector('input[name=pg-access]:checked').value === 'members';
+      const on = document.querySelector('input[name=pg-access]:checked').value === 'people';
       document.getElementById('pg-members').style.display = on ? '' : 'none';
-      if (on) showMembers();
+      if (on) show();
     }));
-    if (pg.access === 'members') showMembers();
+    GROUPMATES = [];
+    if (chosen) show();
+    document.getElementById('pg-email')?.addEventListener('keydown', e => { if (e.key === 'Enter') document.querySelector('[data-pg-add]').click(); });
   }
+}
+
+// 指定的人: who is chosen (union_id → name), and the page's group members as quick picks.
+let PEOPLE = new Map(), GROUPMATES = [];
+function drawPeople() {
+  const box = document.getElementById('pg-chosen');
+  if (!box) return;
+  box.innerHTML = [...PEOPLE].map(([u, n]) => `<label><input type="checkbox" name="pg-member" value="${esc(u)}" checked data-pg-drop="1">${esc(n)}</label>`).join('') || '<p class="note">还没有选人。输入邮箱添加，或者从下面的群成员里点选。</p>';
+  const quick = document.getElementById('pg-group');
+  if (quick) {
+    const rest = GROUPMATES.filter(u => !PEOPLE.has(u.unionId));
+    quick.innerHTML = rest.length ? `<p class="note">群成员：</p>${rest.map(u => `<button type="button" class="lnk" data-pg-pick="${esc(u.unionId)}" data-name="${esc(u.name)}">+ ${esc(u.name)}</button>`).join('')}` : '';
+  }
+}
+
+// Where a page is filed: a folder of its own chat (or the top level, or a new one typed in), or a 报表中心 folder.
+// It is in one place at a time; moving it to 报表中心 takes it out of its chat's tree.
+function moveBox(pg) {
+  const chatScope = pg.chatId ? 'group:' + pg.chatId : 'p2p';
+  const g = pg.chatId ? DATA.groups.find(x => x.chatId === pg.chatId) : DATA.p2p;
+  const all = new Set();
+  for (const d of (g && g.dirs) || []) all.add(d);
+  for (const x of [...((g && g.commands) || []), ...((g && g.pages) || [])]) { const parts = (x.folder || '').split('/').filter(Boolean); for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join('/')); }
+  const dirs = (DATA.center && DATA.center.dirs) || [];
+  const cur = pg.center ? 'center|' + pg.center : 'chat|' + (pg.folder || '');
+  const opt = (v, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
+  return `<div class="box"><h3>移动到</h3><div class="field"><span class="examples"><select id="pg-move" style="max-width:300px">
+    <optgroup label="${esc(scopeName(chatScope))}">${opt('chat|', '（最外层）')}${[...all].sort().map(d => opt('chat|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>
+    ${dirs.length && DATA.isAdmin ? `<optgroup label="报表中心">${dirs.map(d => opt('center|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>` : ''}
+    </select></span></div>
+    <div class="field"><span class="examples"><input id="pg-move-new" placeholder="或在${esc(scopeName(chatScope))}里新建目录，比如 财务/上账" style="max-width:300px"> <button type="button" class="btn small" data-pg-move="1">移动</button></span></div>
+    <p class="note">${DATA.isAdmin ? `移到报表中心后，页面只出现在「报表中心」，群里不再显示，之后只有管理员能授权、移动和删除。${dirs.length ? '' : '报表中心的目录在「系统管理 › 目录管理」里建。'}` : '要放进报表中心请找管理员。'}</p></div>`;
+}
+
+// 目录管理 (admins): the folders of one group, made, renamed and removed here. What is in a folder is everyone's pages
+// and apps in that group; removing a folder moves them (and its sub-folders) up one level, nothing is deleted.
+let DIRCHAT = null, DIREDIT = null;   // the group shown; the row being edited: { path, op: 'rename'|'add' }
+function dirsPane() {
+  const center = { chatId: 'center', name: '报表中心', commands: [], pages: (DATA.center && DATA.center.pages) || [], dirs: (DATA.center && DATA.center.dirs) || [] };
+  const all = [center, ...DATA.groups];
+  const g = all.find(x => x.chatId === DIRCHAT) || center;
+  DIRCHAT = g.chatId;
+  const count = new Map(), paths = new Set(g.dirs || []);
+  for (const x of [...g.commands, ...(g.pages || [])]) {
+    const parts = (x.folder || '').split('/').filter(Boolean);
+    for (let i = 1; i <= parts.length; i++) { const p = parts.slice(0, i).join('/'); paths.add(p); count.set(p, (count.get(p) || 0) + 1); }
+  }
+  for (const d of g.dirs || []) { const parts = d.split('/'); for (let i = 1; i < parts.length; i++) paths.add(parts.slice(0, i).join('/')); }
+  // Depth first, siblings by name: "财务", "财务/上账", "财务/上账/明细", "运营".
+  const sorted = [...paths].sort((a, b) => { const x = a.split('/'), y = b.split('/'); for (let i = 0; i < Math.min(x.length, y.length); i++) { const c = x[i].localeCompare(y[i], 'zh'); if (c) return c; } return x.length - y.length; });
+  const editor = (val, op, path) => `<input data-dir-input value="${esc(val)}" maxlength="20" placeholder="目录名"> <button class="lnk" data-dir="${op}" data-path="${esc(path)}">保存</button><button class="lnk" data-dir="cancel">取消</button>`;
+  const rows = sorted.map(p => {
+    const depth = p.split('/').length, name = p.split('/').pop();
+    const editing = DIREDIT && DIREDIT.path === p;
+    if (editing && DIREDIT.op === 'move') {
+      // Where it can go: the top level or another folder of the same tree (not itself or below it, at most 3 levels
+      // in all); from a group also 报表中心 (its pages are listed there too).
+      const height = Math.max(0, ...sorted.filter(q => q.startsWith(p + '/')).map(q => q.split('/').length - depth));
+      const fits = q => !(q === p || q.startsWith(p + '/')) && q.split('/').length + 1 + height <= 3;
+      const opts = (chat, list, label) => `<optgroup label="${esc(label)}"><option value="${esc(chat)}|">（最外层）</option>${list.filter(q => chat !== g.chatId || fits(q)).filter(q => chat === g.chatId || q.split('/').length + 1 + height <= 3).map(q => `<option value="${esc(chat)}|${esc(q)}">${esc(q.replace(/\//g, ' › '))}</option>`).join('')}</optgroup>`;
+      const here = depth > 1 ? opts(g.chatId, sorted, g.name) : opts(g.chatId, sorted, g.name).replace(`<option value="${esc(g.chatId)}|">（最外层）</option>`, '');
+      return `<div class="dir-row editing" style="padding-left:${10 + (depth - 1) * 24}px"><span class="fold">${esc(name)} 移到</span>
+        <select data-dir-move style="max-width:260px">${here}${g !== center ? opts('center', center.dirs, '报表中心（报表移过去，应用留在群里）') : ''}</select>
+        <button class="lnk" data-dir="move-save" data-path="${esc(p)}">移动</button><button class="lnk" data-dir="cancel">取消</button></div>`;
+    }
+    const head = editing && DIREDIT.op === 'rename' ? `<span class="fold"></span>${editor(name, 'rename-save', p)}` : `<span class="fold">${esc(name)}</span><span class="count">${count.get(p) || 0}</span>`;
+    const row = `<div class="dir-row${editing ? ' editing' : ''}" style="padding-left:${10 + (depth - 1) * 24}px">${head}
+      ${editing ? '' : `<span class="acts">${depth < 3 ? `<button data-dir="add" data-path="${esc(p)}">新建子目录</button>` : ''}<button data-dir="rename" data-path="${esc(p)}">重命名</button><button data-dir="move" data-path="${esc(p)}">移动</button><button class="danger" data-dir="delete" data-path="${esc(p)}">删除</button></span>`}</div>`;
+    const sub = editing && DIREDIT.op === 'add' ? `<div class="dir-row editing" style="padding-left:${10 + depth * 24}px"><span class="fold"></span>${editor('', 'add-save', p)}</div>` : '';
+    return row + sub;
+  }).join('');
+  document.getElementById('pane').innerHTML = `${backBtn}
+    <div class="pane-head"><h1>目录管理</h1></div>
+    <div class="field" style="margin:16px 0 8px"><select id="dir-chat" style="max-width:320px">${all.map(x => `<option value="${esc(x.chatId)}"${x.chatId === g.chatId ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
+    ${g === center ? '<p class="note">报表中心不属于任何群。管理员把报表移进这里的目录，授权给的人在网站左侧「报表中心」里找到它。</p>' : ''}
+    <div class="dirs">${rows || `<p class="note">${g === center ? '报表中心' : '这个群'}还没有目录。</p>`}</div>
+    <div class="dir-new">${DIREDIT && DIREDIT.op === 'add' && DIREDIT.path === '' ? editor('', 'add-save', '') : '<button class="btn small" data-dir="add" data-path="">新建目录</button>'}</div>`;
+  document.getElementById('dir-chat').addEventListener('change', e => { DIRCHAT = e.target.value; DIREDIT = null; dirsPane(); });
+  const inp = document.querySelector('[data-dir-input]');
+  if (inp) { inp.focus(); inp.select(); inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.parentElement.querySelector('[data-dir$="-save"]').click(); if (e.key === 'Escape') { DIREDIT = null; dirsPane(); } }); }
+}
+async function dirsDo(btn) {
+  const op = btn.dataset.dir, path = btn.dataset.path || '';
+  if (op === 'cancel') { DIREDIT = null; return dirsPane(); }
+  if (op === 'add' || op === 'rename' || op === 'move') { DIREDIT = { path, op }; return dirsPane(); }
+  let body;
+  if (op === 'delete') {
+    const parent = path.split('/').slice(0, -1).join('/');
+    if (!confirm(DIRCHAT === 'center' && !parent ? `删除报表中心的目录「${path}」？目录里要先没有报表。` : `删除目录「${path}」？里面的页面、应用和子目录移到${parent ? `「${parent}」` : '最外层'}，不会删除任何东西。`)) return;
+    body = { op: 'delete', path };
+  } else if (op === 'move-save') {
+    const v = document.querySelector('[data-dir-move]').value, bar = v.indexOf('|');
+    if (bar < 0) return;
+    const toChat = v.slice(0, bar), to = v.slice(bar + 1);
+    if (toChat !== DIRCHAT && !confirm(`把「${path}」里的报表移到报表中心${to ? `「${to}」下面` : '的最外层'}？报表从群里移走，只在报表中心显示；应用不能进报表中心，留在群里原来的目录。`)) return;
+    body = { op: 'move', path, to, toChat };
+  } else {
+    const name = document.querySelector('[data-dir-input]').value.trim();
+    if (!name) return;
+    if (name.includes('/')) return alert('目录名里不能有 /');
+    body = op === 'add-save' ? { op: 'add', path: path ? path + '/' + name : name } : { op: 'rename', path, name };
+  }
+  btn.disabled = true;
+  const r = await post('/web/api/folders', { chatId: DIRCHAT, ...body }).catch(e => ({ ok: false, message: e.message }));
+  if (!r.ok) { btn.disabled = false; return alert(r.message || '操作失败'); }
+  DIREDIT = null;
+  // Keep the folders open in the tree on the way to the result.
+  if (r.toChat) DIRCHAT = r.toChat;   // moved into 报表中心: show it there
+  const scope = DIRCHAT === 'center' ? 'center' : 'group:' + DIRCHAT;
+  if (scope !== 'center') OPEN.add('groups');
+  OPEN.add(scope);
+  let at = scope + '/';
+  for (const part of (r.path || '').split('/').filter(Boolean)) { at += part; OPEN.add(at); at += '/'; }
+  await reload('dirs');
 }
 
 // Page usage (creator and admins): totals, then who called what and who opened it.
@@ -1236,18 +1465,48 @@ document.addEventListener('click', async ev => {
     if (!r.ok) return alert(r.message || '操作失败');
     await reload(op === 'delete' ? null : SEL); if (op === 'delete') welcome(); return;
   }
+  const dirBtn = ev.target.closest('[data-dir]');
+  if (dirBtn) return dirsDo(dirBtn);
+  const more = ev.target.closest('[data-more]');
+  if (more) { ev.stopPropagation(); return pageMenu(more); }
+  const mi = ev.target.closest('[data-menu]');
+  if (mi) { const key = document.getElementById('pg-menu').dataset.key; closeMenu(); return pageMenuDo(key, mi.dataset.menu); }
+  if (!ev.target.closest('#pg-menu')) closeMenu();
+  if (ev.target.closest('[data-pg-drop]')) { PEOPLE.delete(ev.target.closest('[data-pg-drop]').value); return drawPeople(); }
+  const pick = ev.target.closest('[data-pg-pick]');
+  if (pick) { PEOPLE.set(pick.dataset.pgPick, pick.dataset.name); return drawPeople(); }
+  if (ev.target.closest('[data-pg-add]')) {
+    const inp = document.getElementById('pg-email'), email = inp.value.trim();
+    if (!email) return;
+    const r = await post('/web/api/users', { email }).catch(e => ({ ok: false, message: e.message }));
+    if (!r.ok) return alert(r.message || '没有找到这个人');
+    for (const u of r.users) if (u.unionId !== DATA.me) PEOPLE.set(u.unionId, u.name);
+    inp.value = '';
+    return drawPeople();
+  }
+  if (ev.target.closest('[data-pg-move]')) {
+    const it = ITEMS.get(SEL);
+    if (!it || it.kind !== 'page') return;
+    const typed = document.getElementById('pg-move-new').value.trim(), v = document.getElementById('pg-move').value;
+    const toCenter = !typed && v.startsWith('center|'), folder = typed || v.slice(v.indexOf('|') + 1);
+    const r = await post(`/web/api/pages/${it.pg.id}/${toCenter ? 'center' : 'folder'}`, { folder }).catch(e => ({ ok: false, message: e.message }));
+    if (!r.ok) return alert(r.message || '移动失败');
+    const scope = toCenter ? 'center' : it.pg.chatId ? 'group:' + it.pg.chatId : 'p2p';
+    if (!toCenter && it.pg.chatId) OPEN.add('groups');
+    OPEN.add(scope);
+    let at = scope + '/';
+    for (const part of (r.folder || '').split('/').filter(Boolean)) { at += part; OPEN.add(at); at += '/'; }
+    toast('已移动');
+    // The page's row now sits elsewhere in the tree (报表中心 rows have their own key).
+    await reload('pg:' + (toCenter ? 'c:' : '') + it.pg.id);
+    return;
+  }
   const pgBtn = ev.target.closest('[data-pg]');
   if (pgBtn) {
     const it = ITEMS.get(SEL);
     if (!it || it.kind !== 'page') return;
-    if (pgBtn.dataset.pg === 'delete') {
-      if (!confirm(`删除页面「${it.pg.name}」？链接会立即失效。`)) return;
-      const r = await post(`/web/api/pages/${it.pg.id}/delete`, {}).catch(e => ({ ok: false, message: e.message }));
-      if (!r.ok) return alert(r.message || '删除失败');
-      SEL = null; await reload(null); return;
-    }
     const access = document.querySelector('input[name=pg-access]:checked')?.value;
-    const members = [...document.querySelectorAll('input[name=pg-member]:checked')].map(i => i.value);
+    const members = access === 'people' ? [...PEOPLE.keys()] : [];
     const r = await post(`/web/api/pages/${it.pg.id}/access`, { access, members }).catch(e => ({ ok: false, message: e.message }));
     if (!r.ok) return alert(r.message || '保存失败');
     await reload(SEL);
@@ -1308,6 +1567,7 @@ document.addEventListener('click', async ev => {
     return reload(SEL);
   }
   const leaf = ev.target.closest('#tree .leaf');
+  if (leaf && leaf.dataset.open) { PGSEC = 'view'; return select(leaf.dataset.key); }
   if (leaf) return select(leaf.dataset.key);
   if (ev.target.closest('[data-back]')) { history.replaceState(null, '', '#'); return welcome(); }
   const ex = ev.target.closest('[data-ex]');
@@ -1517,6 +1777,23 @@ document.addEventListener('click', async ev => {
     alert(r.ok ? '已私聊发出确认卡，对方接收后生效。' : (r.message || r.error));
     return;
   }
+  const fb = ev.target.closest('[data-folder]');
+  if (fb) {
+    const it = ITEMS.get(SEL);
+    if (!it) return;
+    const folder = document.querySelector('[data-folder-input]').value;
+    fb.disabled = true;
+    const r = fb.dataset.folder === 'page'
+      ? await post(`/web/api/pages/${it.pg.id}/folder`, { folder })
+      : await post(`/web/api/commands/${encodeURIComponent(it.c.id)}/folder`, { scope: it.scope, folder });
+    if (!r.ok) { alert(r.message || r.error); fb.disabled = false; return; }
+    // Open the folders on the way to it, so it stays in sight in the tree.
+    let path = it.scope + '/';
+    OPEN.add(it.scope); if (it.scope.startsWith('group:')) OPEN.add('groups');
+    for (const part of r.folder.split('/').filter(Boolean)) { path += part; OPEN.add(path); path += '/'; }
+    await reload(SEL);
+    return;
+  }
   const cfg = ev.target.closest('[data-config]');
   if (cfg) {
     const { c, scope } = ITEMS.get(SEL);
@@ -1555,6 +1832,74 @@ document.addEventListener('click', async ev => {
     if (op === 'delete') welcome();
   }
 });
+
+// The ⋮ menu of a page row. Fixed to the window so the tree's scrolling does not clip it.
+const ICON = {
+  info: '<circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4M8 4.9v.1"/>',
+  access: '<circle cx="6" cy="5.5" r="2.4"/><path d="M1.8 13.5c.4-2.4 2.1-3.8 4.2-3.8s3.8 1.4 4.2 3.8M10.8 3.4a2.3 2.3 0 0 1 0 4.4M12.4 9.9c1 .6 1.6 1.9 1.8 3.6"/>',
+  folder: '<path d="M1.8 4.2V12.6h12.4V5.4H7.6L6.2 3.6H1.8z"/>',
+  link: '<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>',
+  delete: '<path d="M2.8 4.4h10.4M6.4 4.4V2.8h3.2v1.6M4.2 4.4l.6 8.8h6.4l.6-8.8"/>',
+};
+function closeMenu() {
+  document.getElementById('pg-menu')?.remove();
+  document.querySelectorAll('#tree .more.on').forEach(b => b.classList.remove('on'));
+}
+function pageMenu(btn) {
+  const key = btn.dataset.more, was = document.getElementById('pg-menu')?.dataset.key;
+  closeMenu();
+  if (was === key) return;
+  const { pg } = ITEMS.get(key);
+  const item = (op, label, cls = '') => `<button type="button" data-menu="${op}" class="${cls}"><svg viewBox="0 0 16 16">${ICON[op]}</svg>${label}</button>`;
+  const m = document.createElement('div');
+  m.id = 'pg-menu'; m.className = 'menu'; m.dataset.key = key;
+  // In 报表中心 only admins grant, move and delete: others see those greyed out.
+  const OFF = '报表中心的页面只有管理员可以操作';
+  const may = (on, op, label, cls = '') => on ? item(op, label, cls) : pg.inCenter ? item(op, label, cls + ' off').replace('<button ', `<button disabled title="${OFF}" `) : '';
+  m.innerHTML = item('info', '页面信息') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
+    + item('link', '复制链接') + (pg.canDelete || pg.inCenter ? '<hr>' + may(pg.canDelete, 'delete', '删除', 'danger') : '');
+  document.body.appendChild(m);
+  btn.classList.add('on');
+  const r = btn.getBoundingClientRect(), h = m.offsetHeight, w = m.offsetWidth;
+  m.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+}
+function toast(text) {
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = text;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 1600);
+}
+async function pageMenuDo(key, op) {
+  const it = ITEMS.get(key);
+  if (!it) return;
+  if (op === 'link') {
+    // The site may be plain http, where navigator.clipboard does not exist.
+    const url = new URL(it.pg.url, location.href).href, ta = document.createElement('textarea');
+    ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch {}
+    ta.remove();
+    return ok ? toast('链接已复制') : prompt('复制这个链接', url);
+  }
+  if (op === 'delete') {
+    if (!confirm(`删除页面「${it.pg.name}」？链接立即失效，页面文件一起删除，应用不受影响。`)) return;
+    const r = await post(`/web/api/pages/${it.pg.id}/delete`, {}).catch(e => ({ ok: false, message: e.message }));
+    if (!r.ok) return alert(r.message || '删除失败');
+    if (SEL === key) { SEL = null; await reload(null); return welcome(); }
+    return reload(SEL);
+  }
+  PGSEC = op;
+  select(key);
+}
+addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+// Clicking anywhere outside the menu closes it: elsewhere on the website, or inside a page open on the right (its
+// frame takes the click and the website only loses focus).
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#pg-menu, [data-more]')) closeMenu(); }, true);
+addEventListener('blur', () => setTimeout(() => { if (document.activeElement?.tagName === 'IFRAME') closeMenu(); }));
+document.addEventListener('scroll', closeMenu, true);
+addEventListener('resize', closeMenu);
 
 async function main() {
   const me = await fetch('/web/api/me').then(r => r.json()).catch(() => null);

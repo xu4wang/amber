@@ -73,6 +73,7 @@ export async function startAmber(cfg: AmberConfig, opts: { apiPort: number; webP
     botGroups: () => bot.botGroups(),
     isOrphan: c => bot.isOrphan(c),
     groupMembers: c => bot.groupMembers(c),
+    resolveUser: e => bot.resolveUser(e),
     requestReassign: (id, to, admin) => bot.requestReassign(id, to, admin),
     requestClone: (id, to, from) => bot.requestClone(id, to, from),
     pages: bot.pages,
