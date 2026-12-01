@@ -96,5 +96,19 @@ test('folders: 目录管理 makes, renames and removes folders in a group (admin
     assert.equal(g.commands.find((c: any) => c.id === id).folder, '财务/明细');
     assert.deepEqual(g.dirs, ['财务/对账']);
     assert.equal(env.amber.store.getCommand(id)!.status, 'active');
+
+    // Moving a whole folder, sub-folders and contents along, under another one or to the top level.
+    assert.equal((await post(aliceC, { chatId: GROUP, op: 'add', path: '运营' })).body.ok, true);
+    const mv = await post(aliceC, { chatId: GROUP, op: 'move', path: '财务', to: '运营' });
+    assert.deepEqual([mv.body.path, mv.body.moved], ['运营/财务', 1]);
+    assert.equal((await group(aliceC)).commands.find((c: any) => c.id === id).folder, '运营/财务/明细');
+    assert.deepEqual((await group(aliceC)).dirs, ['运营', '运营/财务/对账']);
+    assert.equal((await post(aliceC, { chatId: GROUP, op: 'move', path: '运营', to: '运营/财务' })).body.error, 'bad_folder', 'not under itself');
+    assert.equal((await post(aliceC, { chatId: GROUP, op: 'add', path: '报表' })).body.ok, true);
+    assert.equal((await post(aliceC, { chatId: GROUP, op: 'move', path: '运营', to: '报表' })).body.error, 'bad_folder', 'more than 3 levels');
+    assert.equal((await post(aliceC, { chatId: GROUP, op: 'move', path: '运营/财务', to: '' })).body.path, '财务');
+    assert.equal((await group(aliceC)).commands.find((c: any) => c.id === id).folder, '财务/明细');
+    assert.equal((await post(bobC, { chatId: GROUP, op: 'move', path: '财务', to: '报表' })).status, 403);
+    assert.equal((await post(aliceC, { chatId: 'center', op: 'move', path: '财务', toChat: GROUP })).body.ok, false, 'not from 报表中心 into a group');
   } finally { await env.close?.(); }
 });

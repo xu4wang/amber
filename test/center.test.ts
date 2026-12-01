@@ -61,6 +61,17 @@ test('报表中心: admins keep its folders, creators file pages there, chosen p
     assert.equal(await opens(carolC, id), true, 'taking it out of 报表中心 changes nothing about who may open it');
     assert.equal((await post(aliceC, '/web/api/folders', { chatId: 'center', op: 'delete', path: '财务' })).body.ok, true);
 
+    // A group folder moved to 报表中心: its pages are listed there in the same structure; the group keeps its folders.
+    await post(bobC, `/web/api/pages/${id}/folder`, { folder: '财务/上账' });
+    assert.equal((await post(aliceC, '/web/api/folders', { chatId: GROUP, op: 'add', path: '财务/空目录' })).body.ok, true);
+    const mv = await post(aliceC, '/web/api/folders', { chatId: GROUP, op: 'move', path: '财务', toChat: 'center', to: '' });
+    assert.deepEqual([mv.body.toChat, mv.body.moved], ['center', 1]);
+    assert.equal((await center(carolC)).pages[0].folder, '财务/上账');
+    assert.deepEqual((await center(aliceC)).dirs, ['月报', '财务', '财务/上账', '财务/空目录']);
+    assert.equal(env.amber.store.folderOf(GROUP, `page:${id}`), '财务/上账', 'still filed in the group');
+    await post(bobC, `/web/api/pages/${id}/center`, { folder: '' });
+    for (const d of ['财务/上账', '财务/空目录', '财务']) await post(aliceC, '/web/api/folders', { chatId: 'center', op: 'delete', path: d });
+
     // A private-chat page can be shared with chosen people too (only that, not "the group").
     const mine = await publish("oc_dmbob", "p2p", "mine");
     assert.equal((await post(bobC, `/web/api/pages/${mine}/access`, { access: 'group' })).body.ok, false);

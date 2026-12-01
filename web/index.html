@@ -974,7 +974,7 @@ const AUDIT_LABEL = {
   'config.delete': '删除配置项', 'config.drop_all': '删除全部配置项', 'secret.delete': '删除密钥', 'request.cancel': '取消确认请求',
   'review.feishu_check_failed': '飞书审批状态查询失败', 'schedule.missed': '定时任务错过（Amber 未运行）', 'web.logout_all': '退出所有网站登录',
   'trigger.request': '请求新建触发器', 'trigger.create': '新建触发器', 'trigger.cancel': '取消新建触发器', 'trigger.pause': '暂停触发器', 'trigger.resume': '恢复触发器', 'trigger.delete': '删除触发器', 'trigger.deliver_failed': '触发器通知发送失败',
-  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '放到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'page.call': '页面调用应用',
+  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '放到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
   'startup.seed': '首次启动写入默认设置', 'startup.interrupted_runs': '重启时标记中断的执行', 'startup.unrunnable': '发现不能执行的应用',
 };
 let AUDIT = { rows: [], cat: '', q: '', chat: '', trigger: '', done: false, categories: [], chats: [] };
@@ -1113,9 +1113,20 @@ function dirsPane() {
   const rows = sorted.map(p => {
     const depth = p.split('/').length, name = p.split('/').pop();
     const editing = DIREDIT && DIREDIT.path === p;
+    if (editing && DIREDIT.op === 'move') {
+      // Where it can go: the top level or another folder of the same tree (not itself or below it, at most 3 levels
+      // in all); from a group also 报表中心 (its pages are listed there too).
+      const height = Math.max(0, ...sorted.filter(q => q.startsWith(p + '/')).map(q => q.split('/').length - depth));
+      const fits = q => !(q === p || q.startsWith(p + '/')) && q.split('/').length + 1 + height <= 3;
+      const opts = (chat, list, label) => `<optgroup label="${esc(label)}"><option value="${esc(chat)}|">（最外层）</option>${list.filter(q => chat !== g.chatId || fits(q)).filter(q => chat === g.chatId || q.split('/').length + 1 + height <= 3).map(q => `<option value="${esc(chat)}|${esc(q)}">${esc(q.replace(/\//g, ' › '))}</option>`).join('')}</optgroup>`;
+      const here = depth > 1 ? opts(g.chatId, sorted, g.name) : opts(g.chatId, sorted, g.name).replace(`<option value="${esc(g.chatId)}|">（最外层）</option>`, '');
+      return `<div class="dir-row editing" style="padding-left:${10 + (depth - 1) * 24}px"><span class="fold">${esc(name)} 移到</span>
+        <select data-dir-move style="max-width:260px">${here}${g !== center ? opts('center', center.dirs, '报表中心（里面的报表也放到报表中心）') : ''}</select>
+        <button class="lnk" data-dir="move-save" data-path="${esc(p)}">移动</button><button class="lnk" data-dir="cancel">取消</button></div>`;
+    }
     const head = editing && DIREDIT.op === 'rename' ? `<span class="fold"></span>${editor(name, 'rename-save', p)}` : `<span class="fold">${esc(name)}</span><span class="count">${count.get(p) || 0}</span>`;
     const row = `<div class="dir-row${editing ? ' editing' : ''}" style="padding-left:${10 + (depth - 1) * 24}px">${head}
-      ${editing ? '' : `<span class="acts">${depth < 3 ? `<button data-dir="add" data-path="${esc(p)}">新建子目录</button>` : ''}<button data-dir="rename" data-path="${esc(p)}">重命名</button><button class="danger" data-dir="delete" data-path="${esc(p)}">删除</button></span>`}</div>`;
+      ${editing ? '' : `<span class="acts">${depth < 3 ? `<button data-dir="add" data-path="${esc(p)}">新建子目录</button>` : ''}<button data-dir="rename" data-path="${esc(p)}">重命名</button><button data-dir="move" data-path="${esc(p)}">移动</button><button class="danger" data-dir="delete" data-path="${esc(p)}">删除</button></span>`}</div>`;
     const sub = editing && DIREDIT.op === 'add' ? `<div class="dir-row editing" style="padding-left:${10 + depth * 24}px"><span class="fold"></span>${editor('', 'add-save', p)}</div>` : '';
     return row + sub;
   }).join('');
@@ -1132,12 +1143,18 @@ function dirsPane() {
 async function dirsDo(btn) {
   const op = btn.dataset.dir, path = btn.dataset.path || '';
   if (op === 'cancel') { DIREDIT = null; return dirsPane(); }
-  if (op === 'add' || op === 'rename') { DIREDIT = { path, op }; return dirsPane(); }
+  if (op === 'add' || op === 'rename' || op === 'move') { DIREDIT = { path, op }; return dirsPane(); }
   let body;
   if (op === 'delete') {
     const parent = path.split('/').slice(0, -1).join('/');
     if (!confirm(DIRCHAT === 'center' && !parent ? `删除报表中心的目录「${path}」？目录里要先没有报表。` : `删除目录「${path}」？里面的页面、应用和子目录移到${parent ? `「${parent}」` : '最外层'}，不会删除任何东西。`)) return;
     body = { op: 'delete', path };
+  } else if (op === 'move-save') {
+    const v = document.querySelector('[data-dir-move]').value, bar = v.indexOf('|');
+    if (bar < 0) return;
+    const toChat = v.slice(0, bar), to = v.slice(bar + 1);
+    if (toChat !== DIRCHAT && !confirm(`把「${path}」里的报表放到报表中心「${to || '最外层'}」下面？群里的目录和应用不变，报表在群里和报表中心都能找到。`)) return;
+    body = { op: 'move', path, to, toChat };
   } else {
     const name = document.querySelector('[data-dir-input]').value.trim();
     if (!name) return;
@@ -1149,6 +1166,7 @@ async function dirsDo(btn) {
   if (!r.ok) { btn.disabled = false; return alert(r.message || '操作失败'); }
   DIREDIT = null;
   // Keep the folders open in the tree on the way to the result.
+  if (r.toChat) DIRCHAT = r.toChat;   // moved into 报表中心: show it there
   const scope = DIRCHAT === 'center' ? 'center' : 'group:' + DIRCHAT;
   if (scope !== 'center') OPEN.add('groups');
   OPEN.add(scope);

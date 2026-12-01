@@ -594,6 +594,40 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
             store.audit(who.unionId, 'folder.rename', { chatId, path, to, moved });
             return json(res, 200, { ok: true, path: to, moved });
           }
+          if (op === 'move') {
+            // The whole folder, with its sub-folders and what is in them, under another folder ('' = the top level).
+            // Within its own tree it moves; from a group to 报表中心 the pages in it are listed there too, keeping the
+            // same structure (a group's apps cannot go there, and the group keeps its folders).
+            const toChat = String(body.toChat ?? chatId), toParent = normFolder(body.to);
+            if (toChat !== chatId && !(toChat === CENTER && chatId !== CENTER)) throw new AmberError('bad_request', '只能在同一个群里移动，或者从群移到报表中心');
+            const name = path.split('/').pop()!, to = toParent ? toParent + '/' + name : name;
+            if (toChat === chatId && (toParent === path || toParent.startsWith(path + '/'))) throw new AmberError('bad_folder', '不能移到它自己下面');
+            if (toChat === chatId && to === path) return json(res, 200, { ok: true, path, moved: 0 });
+            const filed = store.filedIn(chatId), under = (f: string) => f === path || f.startsWith(path + '/');
+            const deepest = Math.max(0, ...[...filed.values(), ...store.dirsOf(chatId)].filter(under).map(f => f.split('/').length - path.split('/').length));
+            if (to.split('/').length + deepest > 3) throw new AmberError('bad_folder', '移过去会超过 3 层目录');
+            if (toChat === chatId) {
+              const moved = store.moveFolders(chatId, f => movedPath(f, path, to));
+              store.audit(who.unionId, 'folder.move', { chatId, path, to, moved });
+              return json(res, 200, { ok: true, path: to, moved });
+            }
+            const keep = new Set<string>();
+            for (const d of store.dirsOf(chatId)) if (under(d)) keep.add(movedPath(d, path, to));
+            let moved = 0;
+            for (const [key, f] of filed) {
+              if (!key.startsWith('page:') || !under(f)) continue;
+              const pg = deps.pages && store.getPage(key.slice(5));
+              if (!pg || pg.status === 'deleted') continue;
+              const cf = movedPath(f, path, to);
+              keep.add(cf);
+              store.setFolder(CENTER, key, cf);
+              moved++;
+            }
+            keep.add(to);
+            for (const d of keep) { const parts = d.split('/'); for (let i = 1; i <= parts.length; i++) store.addDir(CENTER, parts.slice(0, i).join('/')); }
+            store.audit(who.unionId, 'folder.move', { chatId, path, toChat, to, moved });
+            return json(res, 200, { ok: true, path: to, toChat, moved });
+          }
           if (op === 'delete') {
             // A page is in 报表中心 only while filed under a folder there: a top-level folder must be emptied first.
             if (chatId === CENTER && !parent && [...store.filedIn(CENTER).values()].some(f => f === path || f.startsWith(path + '/'))) throw new AmberError('bad_folder', '目录里还有报表，先把它们移到别的目录');
