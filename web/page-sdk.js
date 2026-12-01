@@ -662,7 +662,7 @@
       else if (t === 'pie') { const v = ys[0] ? ys[0].name : s.value; o = { tooltip: { trigger: 'item', formatter: p => `${esc(p.name)}<br>${fmt(p.value)}（${p.percent}%）` }, legend: { orient: 'vertical', top: 'middle', right: 0, type: 'scroll' },
         series: [{ type: 'pie', radius: ['48%', '72%'], center: ['40%', '52%'], label: { formatter: '{d}%', color: MUTED }, data: data.map(r => ({ name: String(r[s.x]), value: r[v], itemStyle: sel != null && String(r[s.x]) !== sel ? { opacity: .35 } : undefined })) }] }; }
       else if (t === 'funnel') { const v = ys[0] ? ys[0].name : s.value; o = { tooltip: { trigger: 'item', formatter: p => `${esc(p.name)}：${fmt(p.value)}` },
-        series: [{ type: 'funnel', left: '10%', width: '80%', top: 8, bottom: 8, sort: 'descending', gap: 3, label: { position: 'inside', color: '#fff', formatter: p => `${p.name}  ${fmt(p.value)}` }, data: data.map(r => ({ name: String(r[s.x]), value: r[v] })) }] }; }
+        series: [{ type: 'funnel', left: '10%', width: '80%', top: 8, bottom: 8, sort: 'descending', gap: 3, minSize: '24%', label: { position: 'inside', color: '#fff', formatter: p => `${p.name}  ${fmt(p.value)}` }, data: data.map(r => ({ name: String(r[s.x]), value: r[v] })) }] }; }
       else if (t === 'heatmap') { const xs = [...new Set(data.map(r => r[s.x]))], yv = [...new Set(data.map(r => r[s.y]))], vals = data.map(r => Number(r[s.value]) || 0);
         o = { tooltip: { trigger: 'item', formatter: p => `${esc(yv[p.value[1]])} ${esc(xs[p.value[0]])}：${fmt(p.value[2])}` }, grid: { left: 8, right: 8, top: 8, bottom: 40, containLabel: true },
           xAxis: { type: 'category', data: xs }, yAxis: { type: 'category', data: yv },
@@ -674,7 +674,7 @@
           title: { offsetCenter: [0, '30%'], color: MUTED, fontSize: 13 }, detail: { offsetCenter: [0, '-5%'], fontSize: 30, fontWeight: 600, formatter: '{value}%' },
           data: [{ value: Math.round(v / max * 1000) / 10, name: s.name || '' }] }] }; }
       else if (t === 'scatter') { const yf = ys[0] ? ys[0].name : s.y; o = { tooltip: { trigger: 'item', formatter: p => `${esc(p.data[2] || '')}<br>${esc(label(s, s.x))}：${fmt(p.data[0])}<br>${esc(label(s, yf))}：${fmt(p.data[1])}` },
-        xAxis: { type: 'value', name: label(s, s.x), nameLocation: 'middle', nameGap: 26, axisLabel: { formatter: axisFmt } }, yAxis: { type: 'value', name: label(s, yf), axisLabel: { formatter: axisFmt } },
+        grid: { left: 8, right: 16, top: 32, bottom: 28, containLabel: true }, xAxis: { type: 'value', name: label(s, s.x), nameLocation: 'middle', nameGap: 26, axisLabel: { formatter: axisFmt } }, yAxis: { type: 'value', name: label(s, yf), axisLabel: { formatter: axisFmt } },
         series: [{ type: 'scatter', symbolSize: 10, data: data.map(r => [r[s.x], r[yf], s.name ? r[s.name] : '']) }] }; }
       else throw new Error('Amber.chart：不支持的图表类型 ' + t);
       return merge(o, s.option);
