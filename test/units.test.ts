@@ -60,13 +60,13 @@ test('script output cannot inject mentions, links or tags into cards', () => {
   assert.match(json, /"tag":"chart"/);
 });
 
-test('scripts: only the sandboxed kind; services declare 1–20 calls (D41)', async () => {
+test('scripts: only the sandboxed kind; services declare 1–80 calls (D41)', async () => {
   const { validateScript, setServices } = await import('../src/runner.ts');
   setServices({ demo: { audience: 'demo', tcpPort: 9 } });
   const base = { kind: 'script', lang: 'python', code: 'print(1)' };
   assert.throws(() => validateScript({ ...base, kind: 'shell' }), /只能是 script/);
-  for (const calls of [1, 20]) assert.deepEqual(validateScript({ ...base, services: { demo: { calls } } }).services, { demo: { calls } });
-  for (const calls of [0, 21, 1.5, '2', undefined, null]) assert.throws(() => validateScript({ ...base, services: { demo: { calls } } }), /calls/, String(calls));
+  for (const calls of [1, 20, 80]) assert.deepEqual(validateScript({ ...base, services: { demo: { calls } } }).services, { demo: { calls } });
+  for (const calls of [0, 81, 1.5, '2', undefined, null]) assert.throws(() => validateScript({ ...base, services: { demo: { calls } } }), /calls/, String(calls));
   assert.throws(() => validateScript({ ...base, services: ['demo'] }), /services 要写成/);
   assert.throws(() => validateScript({ ...base, services: { nope: { calls: 1 } } }), /未知的服务/);
   // calls is part of the reviewed definition: changing it changes the spec hash.
@@ -88,7 +88,7 @@ test('run: stored definitions are re-validated before any run or token; startup 
   const bad: Record<string, unknown>[] = [
     { ...base, kind: 'shell' },
     { ...base, services: ['demo'] },
-    { ...base, services: { demo: { calls: 21 } } },
+    { ...base, services: { demo: { calls: 81 } } },
     { ...base, services: { demo: { calls: 0 } } },
     { ...base, services: { demo: { calls: 1.5 } } },
     { ...base, services: { demo: { calls: '2' } } },
@@ -114,7 +114,7 @@ test('run: stored definitions are re-validated before any run or token; startup 
     const real = new Store(dir);
     const ins = (name: string, script: any, status = 'active') => real.insertCommand({ scopeType: 'group', chatId: 'oc_x', ownerUnionId: 'on_x', name, description: '', params: [], script, options: { confirm: false, schedulable: false }, status } as any);
     ins('ok', { ...base, services: { demo: { calls: 3 } } });
-    ins('too-many', { ...base, services: { demo: { calls: 21 } } });
+    ins('too-many', { ...base, services: { demo: { calls: 81 } } });
     ins('net', { ...base, services: { demo: { calls: 1 } }, network: true }, 'draft');
     ins('old-but-retired', { ...base, kind: 'shell' }, 'retired');
     const found = real.listInvalidScripts(validateScript).map(x => [x.name, x.reason]).sort();
