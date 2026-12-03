@@ -81,7 +81,7 @@ amber global 天气 --user user@example.com          # 设为全局 / amber loca
    "services": {"data-mcp": {"tokens": ["…", "…"], "tcpPort": 8765}},
    "secrets": {"API_TOKEN": "…"}}
   ```
-  `services` 只有声明了服务时才有。草稿里写 `"services": {"data-mcp": {"calls": 2}}`（每次执行最多调用几次，1–20），运行时就拿到 2 张凭证，**每次请求用一张、不能重复用**。参数一律从这里取，不要从命令行或环境变量读。`secrets` 只有声明了密钥时才有，见下面「需要 token、密码时」。
+  `services` 只有声明了服务时才有。草稿里写 `"services": {"data-mcp": {"calls": 2}}`（每次执行最多调用几次，1–80），运行时就拿到 2 张凭证，**每次请求用一张、不能重复用**。参数一律从这里取，不要从命令行或环境变量读。`secrets` 只有声明了密钥时才有，见下面「需要 token、密码时」。
 - **调用 data-mcp 查数**：一次查询只要一张凭证（服务端在一次请求里先校验再执行），声明 `{"calls": 1}` 即可。
   `POST http://127.0.0.1:<tcpPort>/amber/query`，头 `Authorization: Amber <token>`、`Content-Type: application/json`，
   请求体只能是 `{"sql": "…", "datasource": "tchouse-c"}`（`datasource` 可省略，多带任何字段返回 422）。端口取输入里的 `tcpPort`，不要写死，也不要用 `unixSocket`（在执行端上只提供 `tcpPort`）；请求不要走代理。在执行端上运行（写了 `env`）的应用也可以这样调用，写法完全一样。

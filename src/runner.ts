@@ -42,7 +42,7 @@ export function parseEnv(env: string): { executor: string; env: string } | undef
   return EXECUTOR_NAME.test(executor) && ENV_NAME.test(name) ? { executor, env: name } : undefined;
 }
 
-export const MAX_SERVICE_CALLS = 20;
+export const MAX_SERVICE_CALLS = 80;
 /** Names of the services a script declares. */
 export function serviceNames(s: Pick<Script, 'services'>): string[] { return Object.keys(s.services ?? {}); }
 /** Human-readable "name（N 次）" list for cards and review documents. */
@@ -94,7 +94,7 @@ export function validateScript(s: unknown): Script {
     if (Buffer.byteLength(x.code) > MAX_CODE_BYTES) throw new Error('代码不能超过 64KB');
     // The hard bound (limits.ts TIMEOUT_BOUNDS). What a run really gets is capped again by the admin's maximum at run time.
     const timeoutMs = x.timeoutMs === undefined ? undefined : Math.min(Math.max(Number(x.timeoutMs) || 0, 1000), 1_800_000);
-    if (Array.isArray(x.services)) throw new Error('services 要写成 {"服务名": {"calls": 次数}}，次数是每次执行最多调用几次（1–20）');
+    if (Array.isArray(x.services)) throw new Error(`services 要写成 {"服务名": {"calls": 次数}}，次数是每次执行最多调用几次（1–${MAX_SERVICE_CALLS}）`);
     const services: Record<string, ServiceUse> = {};
     if (x.services !== undefined) {
       if (!x.services || typeof x.services !== 'object') throw new Error('services 格式不对');

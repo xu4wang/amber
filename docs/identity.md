@@ -82,7 +82,7 @@ payload {
 
 > 例子里的 data-mcp 是企业内部的数仓应用，Amber 把它作为可信服务访问，见下面「已接入的服务：data-mcp」。
 
-`tcpPort` 也可以换成 `"unixSocket": "/path/to/service.sock"`，这是 Amber 连服务用的地址，脚本拿不到。应用脚本声明 `"services": {"data-mcp": {"calls": 2}}` 后（`calls` = 每次执行最多调用几次，1–20 的整数，随代码一起审核、计入版本哈希），运行时会从标准输入收到：
+`tcpPort` 也可以换成 `"unixSocket": "/path/to/service.sock"`，这是 Amber 连服务用的地址，脚本拿不到。应用脚本声明 `"services": {"data-mcp": {"calls": 2}}` 后（`calls` = 每次执行最多调用几次，1–80 的整数，随代码一起审核、计入版本哈希），运行时会从标准输入收到：
 
 ```json
 {"services": {"data-mcp": {"tokens": ["amber-ticket-8Qm…", "amber-ticket-Zr0…"], "tcpPort": 53127}}}
