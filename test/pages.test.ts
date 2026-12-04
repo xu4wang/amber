@@ -150,6 +150,8 @@ test('pages: publish with confirmation, access, calls as the viewer, signed file
     assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'owner' })).body.ok, true);
     assert.match((await shell(carolC)).text, /打不开这个页面/);
     assert.match((await shell(aliceC)).text, /打不开这个页面/, 'an admin cannot open a page not shared with them');
+    const denied = await fetch(`${web}/p/${id}/`, { headers: { cookie: aliceC } });
+    assert.equal(denied.headers.get('x-frame-options'), 'SAMEORIGIN', 'the notice shows in the website\'s pane, not "refused to connect"');
     assert.equal((await post(aliceC, `/web/api/pages/${id}/run`, { app: '查数', args: {} })).body.ok, false, 'nor call its apps');
     assert.equal((await post(aliceC, `/web/api/pages/${id}/access`, { access: 'group' })).status, 403, 'nor change who it is shared with');
     assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'group' })).body.ok, true);
