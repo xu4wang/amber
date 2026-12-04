@@ -306,8 +306,6 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         const p = store.getPage(pm[1]);
         if (!p || !(await deps.pages.canView(p, who.unionId))) return note('打不开这个页面', '页面不存在，或者你没有访问权限。需要的话请联系页面的创建人。');
         noteOpen(p, who.unionId);
-        // An admin opening a page that is not shared with them: always on record.
-        if (!(await deps.pages.sharedWith(p, who.unionId))) store.audit(who.unionId, 'page.admin_open', { id: p.id, name: p.name, owner: p.ownerUnionId, chatId: p.chatId });
         const embeds = await deps.pages.embedsFor(p, who.unionId, pagesOrigin, u => deps.nameOf(u));
         // Opened from a page that embeds this one (打开原页面): a way back, when the viewer may open that page.
         const from = /^[0-9a-f]{8}$/.test(url.searchParams.get('from') ?? '') ? store.getPage(url.searchParams.get('from')!) : undefined;
@@ -948,7 +946,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
   const centerPages = [];
   const shown = await Promise.all(allPages.map(async p => {
     const f = centerFiled.get(pageFolderKey(p.id));
-    return f && (admin || (deps.pages && await deps.pages.sharedWith(p, unionId))) ? { ...pageView(store, deps, p, unionId), folder: f } : null;
+    return f && (admin || (deps.pages && await deps.pages.canView(p, unionId))) ? { ...pageView(store, deps, p, unionId), folder: f } : null;
   }));
   for (const v of shown) if (v) centerPages.push(v);
   return {

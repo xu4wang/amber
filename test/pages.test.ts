@@ -145,20 +145,19 @@ test('pages: publish with confirmation, access, calls as the viewer, signed file
     assert.match((await shell(viaLink)).text, /\/c\//, 'logged in, the page opens');
     assert.equal((await fetch(link, { redirect: 'manual' })).status, 400, 'the link works once');
     assert.ok(env.amber.store.listAudit({ prefixes: ['web.'], limit: 20 }).some(a => a.action === 'web.login_link' && a.actor === carol.unionId && JSON.parse(a.detail).page === id));
-    // An admin opens any page, as themselves, on record; the owner's secrets stay the owner's.
+    // An admin is held to the page's access like anyone else: listed to manage it, but not opened unless shared.
     bot.adminUnionIds.add(alice.unionId);
     assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'owner' })).body.ok, true);
     assert.match((await shell(carolC)).text, /打不开这个页面/);
-    assert.match((await shell(aliceC)).text, /\/c\//, 'an admin opens a page not shared with them');
-    const adminOpens = env.amber.store.listAudit({ prefixes: ['page.admin_open'], limit: 5 });
-    assert.equal(adminOpens.length, 1); assert.equal(adminOpens[0].actor, alice.unionId); assert.equal(JSON.parse(adminOpens[0].detail).owner, bob.unionId);
+    assert.match((await shell(aliceC)).text, /打不开这个页面/, 'an admin cannot open a page not shared with them');
+    assert.equal((await post(aliceC, `/web/api/pages/${id}/run`, { app: '查数', args: {} })).body.ok, false, 'nor call its apps');
+    assert.equal((await post(aliceC, `/web/api/pages/${id}/access`, { access: 'group' })).status, 403, 'nor change who it is shared with');
+    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'group' })).body.ok, true);
+    assert.match((await shell(aliceC)).text, /\/c\//, 'shared with the group: the admin opens it as a member');
     const asAdmin = await post(aliceC, `/web/api/pages/${id}/run`, { app: '查数', args: {} });
     assert.deepEqual(asAdmin.body.json, { who: alice.unionId, channel: 'page' }, 'runs as the admin');
     assert.match((await post(aliceC, `/web/api/pages/${id}/run`, { app: '带密钥', args: {} })).body.message, /只有页面创建人/);
-    assert.equal((await post(aliceC, `/web/api/pages/${id}/access`, { access: 'group' })).status, 403, 'an admin still cannot change who it is shared with');
-    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'group' })).body.ok, true);
-    assert.match((await shell(aliceC)).text, /\/c\//, 'everyone in the group');
-    assert.equal(env.amber.store.listAudit({ prefixes: ['page.admin_open'], limit: 5 }).length, 1, 'shared with them: an ordinary open');
+    assert.equal(env.amber.store.listAudit({ prefixes: ['page.admin_open'], limit: 5 }).length, 0, 'no admin bypass to record');
 
     // 4. Calls run as the viewer; only bound apps; the owner's secrets stay the owner's; confirm apps need confirming.
     const call = (cookie: string, app: string, extra: object = {}) => post(cookie, `/web/api/pages/${id}/run`, { app, args: {}, ...extra });

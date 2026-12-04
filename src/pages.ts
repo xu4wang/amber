@@ -7,9 +7,8 @@
 //     content-only update takes effect at once.
 //   - Who may open it: the owner sets it on the website — only the owner (default), everyone in the group, chosen
 //     members of the group, or chosen people anywhere in the company (also for a private-chat page). Checked on every
-//     open and every call, with fresh group membership for the group options. Admins may open any page
-//     (as themselves: its apps run as the admin, and apps using the owner's secrets stay the owner's); each such
-//     open is audited as page.admin_open.
+//     open and every call, with fresh group membership for the group options. Admins are no exception: they
+//     see every page on the website to manage it (move, delete), but open it only when it is shared with them.
 //   - 报表中心: admins may move a page into one of the 报表中心 folders they keep, for people outside the group to
 //     find. It is then listed there instead of in its chat (moving it to a folder of its chat brings it back). While
 //     it is there only admins set who may open it, move it or delete it; its owner still updates its content.
@@ -58,7 +57,7 @@ export interface PublishCtx { chatId: string; chatType: ScopeType; user: { union
 export interface PageDeps {
   send(to: { chatId?: string; unionId?: string; replyTo?: string; inThread?: boolean }, card: object): Promise<string | undefined>;
   isMember(chatId: string, unionId: string): Promise<boolean | undefined>;
-  /** Amber admins may open every page (canView). */
+  /** Amber admins set who may open a page in 报表中心 (they open pages only as anyone else would). */
   isAdmin?(unionId: string): boolean;
   cityOf(unionId: string): Promise<string | undefined>;
   facts: Pick<CallerFacts, 'signer'>;
@@ -368,14 +367,8 @@ export class PageService {
     return out;
   }
 
-  /** Whether `viewer` may open the page and call its apps right now: by its access setting, or as an admin. */
+  /** Whether `viewer` may open the page and call its apps right now: by its access setting alone, admins included. */
   async canView(p: PageRow, viewer: string): Promise<boolean> {
-    if (p.status !== 'active') return false;
-    return (await this.sharedWith(p, viewer)) || !!this.deps.isAdmin?.(viewer);
-  }
-
-  /** Whether the page's access setting lets `viewer` in (without the admin exception). */
-  async sharedWith(p: PageRow, viewer: string): Promise<boolean> {
     if (p.status !== 'active') return false;
     if (viewer === p.ownerUnionId) return true;
     if (p.access === 'people') return p.members.includes(viewer);
