@@ -102,6 +102,8 @@ data = {
   "minutes +search": {"items": [{"token": "obc" + ("o" if "--owner-ids" in a else "p") + ("2" if "--page-token" in a else "x") + "x" * 19, "display_info": "&lt;b&gt;周会&lt;/b&gt;\\n开始时间: 2026.10.19 10:00", "meta_data": {"app_link": "https://x.feishu.cn/minutes/obc"}}], "has_more": "--page-token" not in a, "page_token": "p2"},
   "minutes +detail": {"minutes": [{"minute_token": "obcmxxxxxxxxxxxxxxxxxxxx", "title": "周会", "artifacts": {"summary": "定了三件事", "todos": [{"content": "张三发周报"}], "chapters": [{"title": "开场"}]}}]},
   "docs +fetch": {"document": {"title": "方案", "content": "# 方案\\n内容"}},
+  # docs +search: two pages of 20 (the second marked by --page-token), the title highlighted with <h>
+  "docs +search": {"total": 41, "has_more": "--page-token" not in a, "page_token": "d2", "results": [{"title_highlighted": "<h>方案</h>%s%d" % ("B" if "--page-token" in a else "A", i), "entity_type": "DOC", "summary_highlighted": "关于<h>方案</h>的说明", "result_meta": {"doc_types": "DOCX", "owner_name": "张三", "update_time_iso": "2026-12-01T10:20:30+08:00", "url": "https://x.feishu.cn/docx/d%d" % i}} for i in range(20)]},
   # get-related-tasks: raw due (ms), members with roles, creator, tasklists; the same task may come twice across pages.
   "task +get-related-tasks": {"items": [
     {"guid": "t4", "summary": "没截止的周报", "status": "todo", "members": [{"id": "ou_me", "role": "assignee"}], "created_at": "2026-10-05 10:00:00"},
@@ -157,6 +159,14 @@ print(json.dumps({"ok": True, "data": data}))
   assert.throws(() => run({ op: '读妙记', q: 'obcmxxxxxxxxxxxxxxxxxxxx/../../other' }), 'nothing but the token reaches the path');
   assert.ok(!readdirSync(dir).some(f => f.startsWith('transcript-')), 'the transcript file is removed');
   assert.match(run({ op: '读文档', q: 'https://x.feishu.cn/docx/abc' }), /文档：方案/);
+  // Search docs: pages until there are enough, title without the highlight tags, type, owner, update time and link.
+  const sd = run({ op: '搜文档', q: '方案', limit: '30' });
+  assert.match(sd, /文档「方案」（30 条，共约 41 条）/);
+  assert.match(sd, /- 方案A0（DOCX；所有者 张三；更新 2026-12-01 10:20）  https:\/\/x\.feishu\.cn\/docx\/d0\n  关于方案的说明/);
+  assert.match(sd, /方案B9（/); assert.doesNotMatch(sd, /方案B10/); assert.doesNotMatch(sd, /<h>/);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(a => a[1] === '+search' && a[0] === 'docs').length, 2, 'two pages for 30');
+  assert.match(run({ op: '搜文档', q: '方案', limit: '5' }), /（5 条，共约 41 条）/);
+  assert.throws(() => run({ op: '搜文档' }), 'a keyword is required');
   assert.throws(() => run({ op: '会话记录', q: '项目群' }), 'a chat id or a person id only');
   // Tasks: everything related to me is counted (once each), the open ones listed by due date, with my role and the list name.
   const t1 = run({ op: '我的任务' });
@@ -181,7 +191,7 @@ print(json.dumps({"ok": True, "data": data}))
   assert.match(r2, /共 3 份：我提交的 1，我收到的 2/); assert.match(r2, /按规则：销售日报 2，工作周报 1/);
   // Read-only: every command it ran is a read (the one POST is the report query).
   const used = new Set(readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l).slice(0, 2).join(' ')));
-  assert.deepEqual([...used].sort(), ['api GET', 'api POST', 'docs +fetch', 'im +chat-messages-list', 'im +chat-search', 'im +messages-search', 'im +threads-messages-list', 'mail +message', 'mail +triage', 'minutes +detail', 'minutes +search', 'task +get-related-tasks', 'task +search']);
+  assert.deepEqual([...used].sort(), ['api GET', 'api POST', 'docs +fetch', 'docs +search', 'im +chat-messages-list', 'im +chat-search', 'im +messages-search', 'im +threads-messages-list', 'mail +message', 'mail +triage', 'minutes +detail', 'minutes +search', 'task +get-related-tasks', 'task +search']);
 });
 
 test('samples: amber submit takes app.json as it is in the repo (code file, this chat, --user)', async () => {

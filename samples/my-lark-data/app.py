@@ -463,6 +463,35 @@ elif OP == "汇报":
                 lines.append("  %s：%s" % (f.get("field_name") or "?", v or "（空，或是附件 / 图片）"))
     if not me:
         lines.append("\n（没取到你的飞书 open_id，分不出哪些是你提交的）")
+elif OP == "搜文档":
+    # 云文档、知识库、表格等，按关键词搜本人能看到的（docs +search 每页最多 20 条，翻页到够「最多条数」）。
+    if not Q:
+        sys.exit("搜文档要在「内容」里写关键词")
+    found, page, total = [], None, None
+    for _ in range(5):
+        args = ["docs", "+search", "--query", Q[:50], "--page-size", "20"]
+        if page:
+            args += ["--page-token", page]
+        d = lark(args)
+        if total is None and isinstance(d, dict):
+            total = d.get("total")
+        found += [u for u in items(d, "results", "res_units") if isinstance(u, dict)]
+        page = d.get("page_token") if isinstance(d, dict) and d.get("has_more") else None
+        if not page or len(found) >= LIMIT:
+            break
+    lines.append("# 文档「%s」（%d 条%s）" % (Q, min(len(found), LIMIT), "，共约 %s 条" % total if isinstance(total, int) and total > min(len(found), LIMIT) else ""))
+    lines.append("只包括你本人有权限看的文档；要看全文用「读文档」，内容写下面的链接。")
+    for u in found[:LIMIT]:
+        meta = u.get("result_meta") if isinstance(u.get("result_meta"), dict) else {}
+        title = html.unescape(re.sub(r"</?h>", "", str(first(u, "title_highlighted", "title") or "（无标题）")))
+        kind = first(meta, "doc_types") or first(u, "entity_type") or ""
+        owner = first(meta, "owner_name") or first(u, "owner_name") or ""
+        when = str(first(meta, "update_time_iso") or "")[:16].replace("T", " ")
+        bits = [x for x in (str(kind) if kind else "", ("所有者 " + str(owner)) if owner else "", ("更新 " + when) if when else "") if x]
+        lines.append("- %s%s%s" % (clean(title, 200), "（%s）" % "；".join(bits) if bits else "", ("  " + meta["url"]) if isinstance(meta.get("url"), str) and meta["url"] else ""))
+        summary = first(u, "summary_highlighted", "summary")
+        if isinstance(summary, str) and summary.strip():
+            lines.append("  " + clean(html.unescape(re.sub(r"</?h>", "", summary)), 300))
 elif OP == "读文档":
     if not Q:
         sys.exit("读文档要在「内容」里写文档链接或 token")
@@ -474,7 +503,7 @@ elif OP == "读文档":
     lines.append(text if isinstance(text, str) else json.dumps(text, ensure_ascii=False))
 
 out = "\n".join(lines)
-if OP in ("搜消息", "会话记录", "找会话", "搜邮件", "搜妙记", "我的任务", "搜任务", "汇报") and len(out) > LIST_MAX:
+if OP in ("搜消息", "会话记录", "找会话", "搜邮件", "搜文档", "搜妙记", "我的任务", "搜任务", "汇报") and len(out) > LIST_MAX:
     # 按整行截，并说清还剩几条，不让 agent 以为看到的就是全部。
     n, size = 0, 0
     while n < len(lines) and size + len(lines[n]) + 1 <= LIST_MAX:
