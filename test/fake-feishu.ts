@@ -2,7 +2,7 @@
 // approval and wiki calls from in-memory data. Nothing leaves the process.
 export interface User { email: string; unionId: string; openId: string; name: string; city?: string }
 
-export interface Sent { id: string; to: { chatId?: string; unionId?: string; replyTo?: string }; inThread?: boolean; card: any; at: number }
+export interface Sent { id: string; to: { chatId?: string; unionId?: string; openId?: string; replyTo?: string }; inThread?: boolean; card: any; at: number }
 
 export class FakeFeishu {
   users: User[] = [];
@@ -69,7 +69,7 @@ export class FakeFeishu {
           if (!m) this.fail(230001, 'message not found');
           return { data: { items: [{ message_id: m!.id, msg_type: 'interactive', create_time: String(m!.at) }] } };
         },
-        create: async ({ params, data }: any) => this.record(params.receive_id_type === 'union_id' ? { unionId: data.receive_id } : { chatId: data.receive_id }, data.content),
+        create: async ({ params, data }: any) => this.record(params.receive_id_type === 'union_id' ? { unionId: data.receive_id } : params.receive_id_type === 'open_id' ? { openId: data.receive_id } : { chatId: data.receive_id }, data.content),
         patch: async ({ path, data }: any) => {
           const card = JSON.parse(data.content);
           if (FakeFeishu.badTableCell(card)) this.fail(230099, 'Failed to create card content, ext=ErrMsg: table rows is invalid');

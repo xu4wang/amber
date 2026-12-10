@@ -117,6 +117,7 @@ export class AmberBot {
       retire: (id, actor, by) => this.retire(id, actor, by),
       nameOf: u => this.nameOf(u),
       mentionsFor: (chatId, chatType, blocks) => this.mentionsFor(chatId, chatType, blocks),
+      chatName: chatId => this.chatName(chatId),
     };
     this.agent = new AgentGate(store, deps);
     this.pages = new PageService(store, cfg.dataDir, {
@@ -534,15 +535,16 @@ export class AmberBot {
     return ids;
   }
 
-  private mentionCache = new Map<string, { members: Map<string, string>; at: number }>();
+  private mentionCache = new Map<string, { members: Map<string, string>; bots: Set<string>; at: number }>();
 
   /** Who a real run's result may @ in this group (#1): every member, person or bot, by display name. Amber itself
    *  and names two members share are left out. Fetched only when the output has an `@`; kept for a minute. */
   async mentionsFor(chatId: string, chatType: ScopeType, blocks: Block[]): Promise<Mentions | undefined> {
     if (chatType !== 'group' || !blocks.some(b => b.text.includes('@'))) return undefined;
     const hit = this.mentionCache.get(chatId);
-    if (hit && Date.now() - hit.at < 60_000) return new Mentions(hit.members);
+    if (hit && Date.now() - hit.at < 60_000) return new Mentions(hit.members, hit.bots);
     const seen = new Map<string, string | null>();   // name -> open_id, or null when the name is taken twice
+    const bots = new Set<string>();
     const add = (name: unknown, id: unknown) => {
       if (typeof name !== 'string' || typeof id !== 'string' || !name || id === this.botOpenId) return;
       seen.set(name, seen.has(name) && seen.get(name) !== id ? null : id);
@@ -559,14 +561,14 @@ export class AmberBot {
       // Without the whole list a name another member also has could look unique: no @s rather than a wrong one.
       if (!complete) throw new Error('member list too long');
       const b = await this.client.request({ method: 'GET', url: `/open-apis/im/v1/chats/${chatId}/members/bots` }) as any;
-      for (const m of b?.data?.items ?? []) add(m.bot_name, m.bot_id);
+      for (const m of b?.data?.items ?? []) { add(m.bot_name, m.bot_id); if (typeof m.bot_id === 'string') bots.add(m.bot_id); }
     } catch (e: any) {
       log('mention lookup unavailable', chatId, e?.response?.data?.code ?? e?.message);
       return undefined;
     }
     const members = new Map([...seen].filter((x): x is [string, string] => x[1] !== null));
-    this.mentionCache.set(chatId, { members, at: Date.now() });
-    return new Mentions(members);
+    this.mentionCache.set(chatId, { members, bots, at: Date.now() });
+    return new Mentions(members, bots);
   }
 
   async start(): Promise<void> {

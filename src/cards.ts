@@ -48,15 +48,20 @@ export class Mentions {
   readonly used = new Set<string>();
   private re: RegExp | null;
   private members: Map<string, string>;
-  /** `members`: display name -> open_id. Names held by more than one member must be left out by the caller. */
-  constructor(members: Map<string, string>) {
+  private bots: Set<string>;
+  /** `members`: display name -> open_id. Names held by more than one member must be left out by the caller.
+   *  `bots`: which of those open_ids are bots (people only get a private copy of a schedule's result). */
+  constructor(members: Map<string, string>, bots: Set<string> = new Set()) {
     this.members = members;
+    this.bots = bots;
     const names = [...members.keys()].filter(n => n && !/[<>@＠\[\]()（）\s]/.test(n) && n !== '所有人' && n.toLowerCase() !== 'all' && /^ou_[A-Za-z0-9_-]+$/.test(members.get(n)!));
     // The name must end there (space, punctuation or the end of the text): @马小马 never mentions 马, @alice2 never
     // mentions alice. Longest first, for names that continue past punctuation: @Bot-1 is Bot-1, not Bot.
     names.sort((a, b) => b.length - a.length);
     this.re = names.length ? new RegExp(`＠(${names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}\\p{M}_])`, 'gu') : null;
   }
+  /** The people (not bots) @'d so far. */
+  people(): string[] { return [...this.used].filter(id => !this.bots.has(id)); }
   /** Works on sanitized text, where every @ is already ＠. */
   apply(sanitized: string): string {
     if (!this.re) return sanitized;
@@ -510,6 +515,13 @@ export function scheduleResultCard(name: string, creatorOpenId: string | undefin
     ...renderBlocks(blocks, mentions),
     { tag: 'markdown', content: `${sanitizeMarkdown(ruleText, 60)} · 以 ${personName(creatorOpenId)} 的身份执行 · ${(elapsedMs / 1000).toFixed(1)} 秒 · run ${runId} · 任务 ${scheduleId}`, text_size: 'notation' },
   ]);
+}
+
+/** A schedule's result as posted in the group, sent privately to a person it @s: group results get missed in busy groups. */
+export function scheduleMentionedCard(groupCard: object, chatName: string | undefined): object {
+  const card = structuredClone(groupCard) as { body: { elements: unknown[] } };
+  card.body.elements.push({ tag: 'markdown', content: `这个定时任务的结果在${chatName ? `群「${sanitizeMarkdown(chatName, 40)}」` : '群里'} @ 了你，私聊也发你一份。`, text_size: 'notation' });
+  return card;
 }
 
 /** Sent to a schedule's creator when the command it runs got a new version (D38). */

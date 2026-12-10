@@ -19,7 +19,7 @@ import { MAX_PER_CHAT } from './scheduler.ts';
 function log(...a: unknown[]): void { console.log(new Date().toISOString(), ...a); }
 
 export interface Deps {
-  send(to: { chatId?: string; unionId?: string; replyTo?: string; inThread?: boolean }, card: object): Promise<string | undefined>;
+  send(to: { chatId?: string; unionId?: string; openId?: string; replyTo?: string; inThread?: boolean }, card: object): Promise<string | undefined>;
   patch(messageId: string, card: object): Promise<void>;
   resolveUser(email: string): Promise<{ unionId: string; openId?: string } | undefined>;
   cityOf(unionId: string): Promise<string | undefined>;
@@ -32,6 +32,8 @@ export interface Deps {
   nameOf(unionId: string): Promise<string | undefined>;
   /** Group members a real run's result may @ (#1); undefined in private chats, without `@` in the output, or when unknown. */
   mentionsFor(chatId: string, chatType: ScopeType, blocks: Block[]): Promise<Mentions | undefined>;
+  /** A group's name, for telling someone where a result came from. */
+  chatName?(chatId: string): Promise<string | undefined>;
 }
 
 /** What the agent says about where it is. Nothing here is trusted as identity. */
