@@ -7,7 +7,7 @@ import type { Caller } from './engine.ts';
 import { findVisible, runCommand, validateArgs, AmberError, runParams, missingConfig, missingConfigMessage, SERVER_FAULTS } from './engine.ts';
 import { validateRule, nextRun, describeRule, formatAt } from './schedule-rule.ts';
 import type { Rule } from './schedule-rule.ts';
-import { scheduleResultCard, errorCard, scheduleListCard, rebindCard, closedCard } from './cards.ts';
+import { scheduleResultCard, scheduleMentionedCard, errorCard, scheduleListCard, rebindCard, closedCard } from './cards.ts';
 import type { ScheduleView } from './cards.ts';
 import type { Deps } from './agent.ts';
 import { emitEvent } from './events.ts';
@@ -186,12 +186,25 @@ export class Scheduler {
       this.store.updateSchedule(s.id, { lastRunId: r.runId, lastRunAt: Date.now(), lastStatus: r.markdown.trim() ? 'ok' : 'ok_silent', failCount: 0 });
       // No output = nothing to say (monitoring scripts print only when something is wrong).
       if (!r.markdown.trim()) return;
-      const card = scheduleResultCard(name, s.creatorOpenId ?? undefined, r.blocks, r.runId, r.elapsedMs, s.id, ruleText, await this.deps.mentionsFor(s.chatId, s.chatType, r.blocks));
+      const mentions = await this.deps.mentionsFor(s.chatId, s.chatType, r.blocks);
+      const card = scheduleResultCard(name, s.creatorOpenId ?? undefined, r.blocks, r.runId, r.elapsedMs, s.id, ruleText, mentions);
       try {
         await this.deps.send(s.chatType === 'p2p' ? { unionId: s.creatorUnionId } : s.replyTo ? { replyTo: s.replyTo, inThread: s.inThread } : { chatId: s.chatId }, card);
       } catch (e: any) {
         log('schedule result delivery failed', s.id, e?.response?.data?.code ?? e?.message);
         this.store.updateSchedule(s.id, { lastStatus: 'delivery_failed' });
+      }
+      // Each person the result @s (a group member, by the rules of the @ itself) also gets it privately: an alert @ing
+      // someone in a busy group is easy to miss. Bots are woken by the @ in the group and get nothing more.
+      const people = mentions?.people() ?? [];
+      if (people.length) {
+        const dm = scheduleMentionedCard(card, await this.deps.chatName?.(s.chatId).catch(() => undefined));
+        const sent: string[] = [], failed: string[] = [];
+        for (const openId of people) {
+          try { await this.deps.send({ openId }, dm); sent.push(openId); }
+          catch (e: any) { failed.push(openId); log('schedule mention dm failed', s.id, openId, e?.response?.data?.code ?? e?.message); }
+        }
+        this.store.audit(null, 'schedule.mention_dm', { id: s.id, runId: r.runId, sent, ...(failed.length ? { failed } : {}) });
       }
     } finally {
       this.running.delete(s.id);

@@ -88,12 +88,14 @@ test('mentions: a group result @s members and bots by name; trial runs, private 
   } finally { await env.close(); }
 });
 
-test('mentions: a schedule result @s the member it names', async () => {
+test('mentions: a schedule result @s the member it names, and each person it @s also gets it privately', async () => {
   const env = await makeEnv();
-  const { fake, bob } = env;
+  const { fake, bob, carol, alice } = env;
   try {
+    fake.chats.get(GROUP)!.members.add(carol.unionId);
     fake.chatBots.set(GROUP, [{ name: '同步机器人', openId: 'ou_syncbot' }]);
-    await activate(env, { chatId: GROUP, chatType: 'group', name: '检查', params: [], script: script('print("有更新，@同步机器人 请拉代码")'), options: { schedulable: true } }, bob);
+    // carol is in the group; 路人甲 is nobody there (never @'d, sent nothing); alice is a member the result does not name.
+    await activate(env, { chatId: GROUP, chatType: 'group', name: '检查', params: [], script: script(`print("有更新，@同步机器人 请拉代码，@${carol.name} 请看，@路人甲 也看")`), options: { schedulable: true } }, bob);
     const r = await env.api('POST', '/v1/schedules', { chatId: GROUP, chatType: 'group', label: 'TestBot', user: bob.email, command: '检查', at: '每 5 分钟' });
     const req = fake.sent.at(-1)!;
     await env.click(bob, req.id, button(req.card, 'req_ok')!);
@@ -102,6 +104,20 @@ test('mentions: a schedule result @s the member it names', async () => {
     await env.amber.bot.scheduler.tick(env.amber.store.getSchedule(id)!.nextRunAt + 1000);
     const posted = await env.waitFor(() => fake.sent.slice(before).find(s => s.to.chatId === GROUP));
     assert.ok(FakeFeishu.text(posted.card).includes(at('ou_syncbot')), FakeFeishu.text(posted.card));
+    assert.ok(FakeFeishu.text(posted.card).includes(at(carol.openId)));
+    // The person @'d gets the same result privately, saying where it came from; the bot only gets the @, alice nothing.
+    const dm = await env.waitFor(() => fake.sent.slice(before).find(s => s.to.openId === carol.openId));
+    assert.match(FakeFeishu.text(dm.card), /请看/);
+    assert.match(FakeFeishu.text(dm.card), /@ 了你/);
+    const dms = fake.sent.slice(before).filter(s => s.to.openId || s.to.unionId);
+    assert.deepEqual(dms.map(s => s.to.openId), [carol.openId], 'only the person @d, once');
+    assert.deepEqual(JSON.parse(env.amber.store.listAudit({ prefixes: ['schedule.mention_dm'], limit: 1 })[0].detail).sent, [carol.openId]);
+
+    assert.ok(!fake.sent.some(s => s.to.openId === alice.openId || s.to.unionId === alice.unionId));
+    // 立即运行 is a schedule run too: one more private copy.
+    const n = fake.sent.filter(s => s.to.openId).length;
+    await env.amber.bot.scheduler.runOnce(env.amber.store.getSchedule(id)!, true);
+    assert.equal(fake.sent.filter(s => s.to.openId).length, n + 1);
   } finally { await env.close(); }
 });
 
