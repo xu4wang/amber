@@ -5,6 +5,7 @@ import { AmberError } from './engine.ts';
 export type Rule =
   | { kind: 'daily' | 'weekdays'; time: string; tz: string }
   | { kind: 'weekly'; weekday: number; time: string; tz: string }   // weekday 1 = Monday … 7 = Sunday
+  | { kind: 'monthly'; day: number; time: string; tz: string }      // day 1–31; a month without that day runs on its last day
   | { kind: 'hourly'; every: number; minute: number; tz: string }
   | { kind: 'minutely'; every: number; tz: string };                  // every 5/10/15/20/30 minutes, on the clock
 
@@ -34,7 +35,7 @@ function time(h: string, m: string): string {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
-/** "每天 9:00" / "工作日 18:30" / "每周一 9:00" / "每小时" / "每 2 小时" / "每 2 小时 15 分" / "每 15 分钟"; English: "daily 9:00", "weekdays 9:00", "weekly mon 9:00", "every 2h", "every 15m". */
+/** "每天 9:00" / "工作日 18:30" / "每周一 9:00" / "每月 1 号 9:00" / "每小时" / "每 2 小时" / "每 2 小时 15 分" / "每 15 分钟"; English: "daily 9:00", "weekdays 9:00", "weekly mon 9:00", "monthly 1 9:00", "every 2h", "every 15m". */
 export function parseRule(text: string, tz = defaultTz()): Rule {
   checkTz(tz);
   const s = text.trim().replace(/：/g, ':').replace(/\s+/g, ' ');
@@ -47,6 +48,11 @@ export function parseRule(text: string, tz = defaultTz()): Rule {
   }
   if ((m = new RegExp(`^weekly (mon|tue|wed|thu|fri|sat|sun) ?${T}$`, 'i').exec(s))) {
     return { kind: 'weekly', weekday: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].indexOf(m[1].toLowerCase()) + 1, time: time(m[2], m[3]), tz };
+  }
+  if ((m = new RegExp(`^(?:每个?月 ?(\\d{1,2}) ?[号日]|monthly (\\d{1,2})) ?${T}$`, 'i').exec(s))) {
+    const day = Number(m[1] ?? m[2]);
+    if (day < 1 || day > 31) throw new AmberError('bad_rule', '每月几号：应为 1–31（没有这一天的月份在月底最后一天运行）');
+    return { kind: 'monthly', day, time: time(m[3], m[4]), tz };
   }
   if ((m = /^(?:每 ?(\d{1,2}) ?分钟|every ?(\d{1,2}) ?m(?:in(?:utes?)?)?)$/i.exec(s))) {
     const every = Number(m[1] ?? m[2]);
@@ -61,7 +67,7 @@ export function parseRule(text: string, tz = defaultTz()): Rule {
     if (minute > 59) throw new AmberError('bad_rule', '分钟应为 0–59');
     return { kind: 'hourly', every, minute, tz };
   }
-  throw new AmberError('bad_rule', '看不懂这个时间。可用写法：每天 09:00、工作日 09:00、每周一 09:00、每小时、每 2 小时、每 5 分钟');
+  throw new AmberError('bad_rule', '看不懂这个时间。可用写法：每天 09:00、工作日 09:00、每周一 09:00、每月 1 号 09:00、每小时、每 2 小时、每 5 分钟');
 }
 
 export function validateRule(r: unknown): Rule {
@@ -75,6 +81,7 @@ function describeRuleRaw(r: Rule): string {
   if (r.kind === 'daily') return `每天 ${r.time}`;
   if (r.kind === 'weekdays') return `工作日 ${r.time}`;
   if (r.kind === 'weekly') return `每周${WEEKDAYS[r.weekday - 1] ?? '?'} ${r.time}`;
+  if (r.kind === 'monthly') return `每月 ${r.day} 号 ${r.time}`;
   if (r.kind === 'hourly') return `每 ${r.every} 小时 ${r.minute} 分`;
   if (r.kind === 'minutely') return `每 ${r.every} 分钟`;
   return '?';
@@ -84,6 +91,7 @@ export function describeRule(r: Rule): string {
   const tz = tzLabel(r.tz);
   if (r.kind === 'hourly') return `${r.every === 1 ? '每小时' : `每 ${r.every} 小时`}的第 ${r.minute} 分（${tz}）`;
   if (r.kind === 'minutely') return `每 ${r.every} 分钟（${tz}）`;
+  if (r.kind === 'monthly' && r.day > 28) return `${describeRuleRaw(r)}（${tz}；没有 ${r.day} 号的月份在最后一天运行）`;
   return `${describeRuleRaw(r)}（${tz}）`;
 }
 
@@ -126,6 +134,17 @@ export function nextRun(r: Rule, after: number): number {
     throw new Error('no next run');
   }
   const [h, mi] = r.time.split(':').map(Number);
+  if (r.kind === 'monthly') {
+    // Day by day for up to two months: the 31st comes within 62 days, or the month's last day stands in for it.
+    for (let i = 0; i <= 62; i++) {
+      const l = local(after + i * 86400_000, r.tz);
+      const last = new Date(Date.UTC(l.y, l.mo, 0)).getUTCDate();
+      if (l.d !== Math.min(r.day, last)) continue;
+      const t = toUtc(l.y, l.mo, l.d, h, mi, r.tz);
+      if (t > after) return t;
+    }
+    throw new Error('no next run');
+  }
   for (let i = 0; i <= 8; i++) {
     const l = local(after + i * 86400_000, r.tz);
     if (r.kind === 'weekdays' && l.wd > 5) continue;

@@ -30,6 +30,26 @@ test('time rules: next run for each form, in the rule\'s time zone', () => {
   assert.match(describeRule(parseRule('每 2 小时', 'Asia/Shanghai')), /每 2 小时/);
 });
 
+test('time rules: every month on a day (12-11, 康志平\'s list #14)', () => {
+  const sh = (text: string, from: string) => new Date(nextRun(parseRule(text, 'Asia/Shanghai'), at(from))).toISOString();
+  // Wednesday 2026-10-07 18:30 Shanghai.
+  assert.equal(sh('每月 1 号 09:00', '2026-10-07T10:30:00Z'), '2026-11-01T01:00:00.000Z');
+  assert.equal(sh('每月1日 9:00', '2026-10-07T10:30:00Z'), '2026-11-01T01:00:00.000Z');
+  assert.equal(sh('monthly 7 19:00', '2026-10-07T10:30:00Z'), '2026-10-07T11:00:00.000Z', 'later today');
+  assert.equal(sh('每月 7 号 18:00', '2026-10-07T10:30:00Z'), '2026-11-07T10:00:00.000Z', 'today has passed');
+  // The 31st: a month without it runs on its last day; one with it, on the 31st.
+  assert.equal(sh('每月 31 号 09:00', '2026-11-01T00:00:00Z'), '2026-11-30T01:00:00.000Z');
+  assert.equal(sh('每月 31 号 09:00', '2026-11-30T02:00:00Z'), '2026-12-31T01:00:00.000Z');
+  assert.equal(sh('每月 30 号 09:00', '2027-02-01T00:00:00Z'), '2027-02-28T01:00:00.000Z');
+  // The day is the rule's own time zone's: 1 号 09:00 Bangkok is not 1 号 in New York.
+  assert.equal(new Date(nextRun(parseRule('每月 1 号 00:30', 'Asia/Bangkok'), at('2026-10-07T00:00:00Z'))).toISOString(), '2026-10-31T17:30:00.000Z');
+  const r = parseRule('每月 15 号 10:00', 'Asia/Shanghai');
+  assert.deepEqual(validateRule(r), r);
+  assert.match(describeRule(r), /每月 15 号 10:00/);
+  assert.match(describeRule(parseRule('每月 31 号 10:00', 'Asia/Shanghai')), /最后一天/);
+  for (const bad of ['每月 0 号 09:00', '每月 32 号 09:00', '每月 09:00']) assert.throws(() => parseRule(bad), bad);
+});
+
 test('diff: changed lines with context, and "no change"', () => {
   const a = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n');
   const d = lineDiff(a, a.replace('line 3', 'line three'))!;
