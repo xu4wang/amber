@@ -71,6 +71,9 @@ export interface ScriptInput {
   params: Record<string, string>;
   caller: { unionId: string; chatId: string; channel: string; city?: string };
   runId: string;
+  /** A trial run (claim card, new version): services return fewer rows (data-mcp: 20 per query), so a script can tell a
+   *  short result from a real one. Absent in inputs built before this field existed; treat as false. */
+  trial?: boolean;
   /** service name -> { tokens, tcpPort }, only for services the script declared. One single-use token per declared call.
    *  tcpPort is the job's relay port for that service (relay-port.ts), on Amber's machine and on executors alike. */
   services?: Record<string, { tokens: string[]; tcpPort?: number }>;

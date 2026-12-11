@@ -87,7 +87,8 @@ amber global 天气 --user user@example.com          # 设为全局 / amber loca
   请求体只能是 `{"sql": "…", "datasource": "tchouse-c"}`（`datasource` 可省略，多带任何字段返回 422）。端口取输入里的 `tcpPort`，不要写死，也不要用 `unixSocket`（在执行端上只提供 `tcpPort`）；请求不要走代理。在执行端上运行（写了 `env`）的应用也可以这样调用，写法完全一样。
   返回 200 时看 `status`：`success` 才算成功，数据在 `rows`（以列名为键的对象数组）、`columns`、`row_count`、`truncated`；
   `validation_error` 等失败也是 200，原因在 `error_code` 或 `issues[].code`。401 = 凭证无效，409 = 凭证已用过，429 = 定时执行限流。
-  试运行最多返回 20 行，`truncated` 为 true 时要在输出里说明。完整说明见文档「可信身份」的「已接入的服务：data-mcp」一节。
+  试运行最多返回 20 行（输入里 `trial` 为 true），行数不够时只提示、不要报失败；正式运行不限行数，但单次返回最多 4MB，
+  超过时这次查询拿不到数据（502，`too_large`），明细要用 `ORDER BY` + `LIMIT`/`OFFSET` 分页，能在 SQL 里汇总的先汇总。`truncated` 为 true 时要在输出里说明。完整说明见文档「可信身份」的「已接入的服务：data-mcp」一节。
 - **输出**：往标准输出打印 Markdown。可以用普通 Markdown 和表格，以及：
   - ` ```vega-lite `：图表（柱状图、折线图、饼图（mark: arc，theta=数值、color=类别）会转成飞书原生图表；其他图只在网站上显示）
   - ` ```table `：数据表，`{"columns":[{"name","label","type":"text|number"}],"rows":[…],"total":N}`

@@ -289,7 +289,7 @@ export async function runCommand(store: Store, cmd: CommandRow, rawArgs: Record<
       },
     } : undefined;
     if (larkUser) store.audit(caller.unionId, 'larkuser.issue', { runId, commandId: cmd.id, channel });
-    const input = { params: { ...args, ...config }, caller: { unionId: caller.unionId, chatId: caller.chatId, channel: caller.channel, city }, runId, ...(Object.keys(services).length ? { services } : {}), ...(secrets ? { secrets } : {}), ...(larkUser ? { larkUser } : {}) };
+    const input = { params: { ...args, ...config }, caller: { unionId: caller.unionId, chatId: caller.chatId, channel: caller.channel, city }, runId, trial: !!opts.trial, ...(Object.keys(services).length ? { services } : {}), ...(secrets ? { secrets } : {}), ...(larkUser ? { larkUser } : {}) };
     // script.env (D50): on the executor that holds the data, never here. Without it: on Amber's own machine, as the same kind of job.
     const raw = !HUB ? { ok: false, content: '', error: '执行端服务不可用' }
       : script.env ? await HUB.run(script, { name: cmd.name, params: cmd.params, script: cmd.script, options: cmd.options }, cmd.specHash, input, { allowHosts: getGlobalAllowHosts(store), grant, ...(opts.trial && opts.envProof ? { envProof: opts.envProof } : {}) })

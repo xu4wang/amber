@@ -359,7 +359,7 @@ export class ExecutorHub {
       const req = httpRequest({ ...(d.unixSocket ? { socketPath: d.unixSocket } : { host: '127.0.0.1', port: d.tcpPort }), method, path, headers: { ...headers, 'content-length': String(body.length) }, timeout: RELAY_TIMEOUT_MS }, res => {
         const chunks: Buffer[] = [];
         let n = 0;
-        res.on('data', (c: Buffer) => { n += c.length; if (n > RELAY_MAX_RESPONSE) { req.destroy(); resolve({ ok: false, error: 'too_large', message: `服务 ${name} 的响应超过 ${RELAY_MAX_RESPONSE / 1024 / 1024}MB` }); } else chunks.push(c); });
+        res.on('data', (c: Buffer) => { n += c.length; if (n > RELAY_MAX_RESPONSE) { req.destroy(); resolve({ ok: false, error: 'too_large', message: `服务 ${name} 的单次返回超过 ${RELAY_MAX_RESPONSE / 1024 / 1024}MB，这次查询没有拿到数据。请分页查：SQL 加 ORDER BY 和 LIMIT/OFFSET，每页控制在 ${RELAY_MAX_RESPONSE / 1024 / 1024}MB 以内；能在 SQL 里汇总的先汇总，不要把明细全部取回再算` }); } else chunks.push(c); });
         res.on('end', () => { if (n <= RELAY_MAX_RESPONSE) resolve({ ok: true, status: res.statusCode ?? 502, contentType: String(res.headers['content-type'] ?? ''), body: Buffer.concat(chunks).toString('base64') }); });
       });
       inflight.add(req);

@@ -193,7 +193,7 @@ Content-Type: application/json
 | `error_code`、`error_name`、`retryable` | 失败时的原因；校验没过时原因也可能在 `issues[].code` |
 | `query_id` | 本次查询的 id，排查时用 |
 
-**服务方策略**：试运行（`channel` 以 `.trial` 结尾）最多返回 20 行；定时执行单独限流。
+**服务方策略**：试运行（`channel` 以 `.trial` 结尾）最多返回 20 行，正式运行不限行数；定时执行单独限流。经 Amber 转发时单次返回最多 4MB，大结果要在 SQL 里分页（见[编写脚本](script.md#调用数据服务data-mcp)）。
 
 最小的 Python 脚本：
 
