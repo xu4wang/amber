@@ -29,6 +29,13 @@ export const UNREACHABLE_PAUSED = '执行端超过 24 小时连不上';
 export const MAX_PER_CHAT = 20;
 
 export const CREATOR_LEFT = '创建人已不在群里';
+/** Too many runs at once (the person's or the machine's cap, or the executor's own): the app did not run, so it is not
+ *  the app failing. A due run waits and tries again this often, this many times, then this run is skipped (12-11: the
+ *  数捞仔 reports start within half an hour of each other and their executor takes 4 at once). */
+export const BUSY_RETRY_MS = 3 * 60_000;
+export const BUSY_RETRIES = 5;
+/** The run was refused for being one too many, not run: Amber's own run limits, or the executor's (its reply is prefixed by Amber). */
+const isBusy = (e: unknown, error: string | undefined): boolean => (e instanceof AmberError && e.code === 'busy') || /^执行端：执行端繁忙/.test(error ?? '');
 
 export class Scheduler {
   private store: Store;
@@ -36,6 +43,10 @@ export class Scheduler {
   private running = new Set<string>();
   /** Schedule id → when its runs started finding the executor unreachable (in memory: a restart only restarts the wait). */
   private unreachableSince = new Map<string, number>();
+  /** Schedule id → its waiting retry after a busy refusal (in memory: a restart drops the wait, the next due run goes as usual). */
+  private busyRetry = new Map<string, { timer: ReturnType<typeof setTimeout>; tries: number }>();
+  /** For tests. */
+  busyRetryMs = BUSY_RETRY_MS;
   private active = 0;
   private queue: (() => void)[] = [];
 
@@ -75,8 +86,15 @@ export class Scheduler {
         this.store.updateSchedule(s.id, { lastStatus: 'skipped_overlap' });
         continue;
       }
+      // Its next run is due while the last one still waits for room: that one is given up, this one goes.
+      this.dropBusyRetry(s.id);
       void this.slot(() => this.runOnce(s, false));
     }
+  }
+
+  private dropBusyRetry(id: string): void {
+    const w = this.busyRetry.get(id);
+    if (w) { clearTimeout(w.timer); this.busyRetry.delete(id); }
   }
 
   private pause(s: ScheduleRow, reason: string): void {
@@ -133,12 +151,40 @@ export class Scheduler {
           return;
         }
       }
-      let r, serverFault = false;
+      let r, serverFault = false, thrown: unknown;
       try {
         r = await runCommand(this.store, cmd, s.args, caller, { city: () => this.deps.cityOf(s.creatorUnionId), signer: this.deps.signer }, { viaForm: true });
       } catch (e) {
+        thrown = e;
         serverFault = e instanceof AmberError && SERVER_FAULTS.has(e.code);
         r = { ok: false, error: e instanceof AmberError ? e.message : (e as Error).message, runId: '', blocks: [], markdown: '', elapsedMs: 0, args: {} };
+      }
+      const tries = this.busyRetry.get(s.id)?.tries ?? 0;
+      this.busyRetry.delete(s.id);
+      // Too many runs at once: the app did not run. Not a failure (no fail count, no pause): wait and try again a few
+      // times; then skip this run and tell the creator once. 「立即运行」 is told at once and not retried.
+      if (!r.ok && isBusy(thrown, r.error)) {
+        if (r.runId) this.store.setRunSchedule(r.runId, s.id);
+        const now = Date.now();
+        if (!manual && tries < BUSY_RETRIES) {
+          this.store.updateSchedule(s.id, { lastRunId: r.runId || null, lastRunAt: now, lastStatus: 'busy_retry' });
+          this.store.audit(null, 'schedule.busy_retry', { id: s.id, attempt: tries + 1, of: BUSY_RETRIES, inMs: this.busyRetryMs, error: r.error });
+          log('schedule busy, retry later', s.id, tries + 1, r.error);
+          const timer = setTimeout(() => {
+            if (this.busyRetry.get(s.id)?.timer !== timer) return;
+            void this.slot(() => this.runOnce(this.store.getSchedule(s.id) ?? s, false));
+          }, this.busyRetryMs);
+          timer.unref?.();
+          this.busyRetry.set(s.id, { timer, tries: tries + 1 });
+          return;
+        }
+        this.store.updateSchedule(s.id, { lastRunId: r.runId || null, lastRunAt: now, lastStatus: 'busy_skipped' });
+        this.store.audit(null, 'schedule.busy_skipped', { id: s.id, tries, error: r.error });
+        log('schedule busy, skipped', s.id, tries, r.error);
+        await this.notifyCreator(s, `定时任务这次没有执行：${name}`, manual
+          ? `定时任务 ${s.id}（${ruleText}）这次没有执行：${r.error}\n\n同时运行的应用已经满了，请稍后再点「立即运行」。不算这个任务失败。`
+          : `定时任务 ${s.id}（${ruleText}）这次没有执行：同时运行的应用一直是满的，每隔 ${Math.round(this.busyRetryMs / 60_000)} 分钟排队重试了 ${tries} 次仍没轮到，这次跳过。\n\n原因：${r.error}\n\n不算这个任务失败，不会因此暂停，下次照常运行。如果经常这样，可以把定时时间和其他任务错开几分钟。`);
+        return;
       }
       // Amber's own fault (10-22: lark-cli was being reinstalled): the app never ran, so it is no reason to pause the
       // schedule. The creator hears about it once, not every run, until a run gets past it.
@@ -307,7 +353,7 @@ export class Scheduler {
 
   view(s: ScheduleRow, viewer?: string): ScheduleView & { command: string; args: Record<string, string>; rule: Rule; nextRunAt: number; lastStatus: string | null; lastRunId: string | null } {
     const cmd = this.store.getCommand(s.commandId);
-    const last = s.lastRunAt ? `上次 ${formatAt(s.lastRunAt, s.rule.tz)} ${({ ok: '成功', ok_silent: '成功（无输出）', failed: '失败', missed: '错过（Amber 未运行）', skipped_overlap: '跳过（上次未结束）', delivery_failed: '结果发送失败', server_error: '未执行（Amber 服务端问题）', unreachable: '未执行（执行端暂时连不上）', unreachable_notified: '未执行（执行端连不上）' } as Record<string, string>)[s.lastStatus ?? ''] ?? ''}` : '还没运行过';
+    const last = s.lastRunAt ? `上次 ${formatAt(s.lastRunAt, s.rule.tz)} ${({ ok: '成功', ok_silent: '成功（无输出）', failed: '失败', missed: '错过（Amber 未运行）', skipped_overlap: '跳过（上次未结束）', busy_retry: '排队中（同时运行的应用已满，稍后重试）', busy_skipped: '跳过（同时运行的应用一直是满的）', delivery_failed: '结果发送失败', server_error: '未执行（Amber 服务端问题）', unreachable: '未执行（执行端暂时连不上）', unreachable_notified: '未执行（执行端连不上）' } as Record<string, string>)[s.lastStatus ?? ''] ?? ''}` : '还没运行过';
     return {
       id: s.id, name: cmd?.name ?? s.commandId, command: cmd?.name ?? s.commandId, ruleText: describeRule(s.rule), nextText: formatAt(s.nextRunAt, s.rule.tz),
       status: s.status, pauseReason: s.pauseReason, creatorOpenId: s.creatorOpenId, lastText: last, canManage: viewer ? this.canManage(s, viewer) : false, mine: !!viewer && viewer === s.creatorUnionId,

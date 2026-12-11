@@ -9,7 +9,7 @@ import { startApi, apiHandler, executorRequest, type ApiHandler } from './api.ts
 import { startWeb } from './web.ts';
 import { setTimezones } from './schedule-rule.ts';
 import { SecretVault } from './secrets.ts';
-import { setSecretVault, setExecutorHub, setWebUrl, setLarkUser } from './engine.ts';
+import { setSecretVault, setExecutorHub, setWebUrl, setLarkUser, setCallsUsedUpHook } from './engine.ts';
 import { LarkUserVault, feishuOAuth, type LarkOAuth } from './lark-user.ts';
 import { ExecutorHub } from './executors.ts';
 import { ExecutorLinks } from './exec-link.ts';
@@ -43,6 +43,7 @@ export async function startAmber(cfg: AmberConfig, opts: { apiPort: number; webP
   const larkUser = new LarkUserVault(store, cfg.configDir, opts.larkOAuth ?? feishuOAuth(cfg.appId, cfg.appSecret), cfg.appId);
   bot.larkUser = larkUser;
   setLarkUser(larkUser, u => bot.remindLarkAuth(u), (u, s) => bot.remindLarkScopes(u, s));
+  setCallsUsedUpHook(x => bot.remindCallsUsedUp(x));
   await bot.start();
   // Group rosters fetched ahead and kept fresh (every 30 minutes, within the hour a roster may be served stale).
   let warm: ReturnType<typeof setInterval> | undefined;
