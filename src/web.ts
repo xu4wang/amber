@@ -923,8 +923,14 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
   const found = await Promise.all(chats.map(async chatId => {
     if (!admin) {
       const m = await deps.isMember(chatId, unionId);
-      if (m === undefined) { membershipUnknown = true; return null; }
-      if (!m) return null;
+      if (m === undefined) membershipUnknown = true;
+      if (m !== true) {
+        // Not in the group (or not known): only the pages shared with this person by name, which they open without it.
+        const shared = allPages.filter(p => p.chatId === chatId && !inCenter.has(pageFolderKey(p.id)) && p.access === 'people' && p.members.includes(unionId))
+          .map(p => pageView(store, deps, p, unionId));
+        if (!shared.length) return null;
+        return { chatId, name: (await deps.chatName(chatId)) ?? chatId, commands: [], schedules: [], pages: shared, dirs: [] };
+      }
     }
     const commands = store.listActiveByChat(chatId).filter(c => c.scopeType === 'group' && (admin || c.ownerUnionId === unionId));
     const schedules = store.schedulesInChat(chatId).filter(s => admin || s.creatorUnionId === unionId);
