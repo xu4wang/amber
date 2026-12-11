@@ -976,7 +976,7 @@ export class AmberBot {
   remindLarkScopes(unionId: string, scopes: string[]): void {
     if (!this.larkUser?.shouldRemindScopes(unionId)) return;
     const list = scopes.slice(0, 8).map(s => `\`${s}\``).join('、') + (scopes.length > 8 ? ` 等 ${scopes.length} 项` : '');
-    this.flow.send({ unionId }, infoCard('请重新授权飞书', `Amber 新开通了飞书权限（${list}），你上次授权时还没有，用到这些权限的应用由你执行时会失败。请发「授权飞书」（或点私聊菜单「授权飞书」）重新授权一次。\n<font color="grey">每天最多提醒一次。</font>`))
+    this.flow.send({ unionId }, infoCard('请重新授权飞书', `Amber 新开通了飞书权限（${list}），你上次授权时还没有，用到这些权限的应用由你执行时会失败。请发「授权飞书」（或点私聊菜单「授权飞书」）重新授权一次。（每天最多提醒一次）`))
       .catch((e: any) => log('lark scope reminder failed', e?.response?.data?.code ?? e?.message));
   }
 
@@ -988,7 +988,7 @@ export class AmberBot {
     if (this.callsReminded.get(x.commandId) === day) return;
     this.callsReminded.set(x.commandId, day);
     const list = x.services.map(s => `${s.name} ${s.calls} 次`).join('、');
-    this.flow.send({ unionId: x.ownerUnionId }, infoCard('应用的调用次数用完了', `你的应用「${x.name}」这次运行（${x.runId}）把声明的调用次数全部用完了：${list}${x.ok ? '' : '，这次运行失败了'}。数据再多一点就可能不够用。请合并查询、能在 SQL 里汇总的先汇总，或者提交新版本调高次数（每个服务最多 80 次）。\n<font color="grey">每个应用每天最多提醒一次。</font>`))
+    this.flow.send({ unionId: x.ownerUnionId }, infoCard('应用的调用次数用完了', `你的应用「${x.name}」这次运行（${x.runId}）把声明的调用次数全部用完了：${list}${x.ok ? '' : '，这次运行失败了'}。数据再多一点就可能不够用。请合并查询、能在 SQL 里汇总的先汇总，或者提交新版本调高次数（每个服务最多 80 次）。（每个应用每天最多提醒一次）`))
       .catch((e: any) => log('calls used-up reminder failed', e?.response?.data?.code ?? e?.message));
   }
 

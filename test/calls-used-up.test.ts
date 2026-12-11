@@ -31,6 +31,7 @@ test('calls used up: the owner is told, once a day per app, never for a trial', 
     assert.equal(env.amber.store.getSchedule(two.id)!.lastStatus, 'ok');
     assert.equal(told().length, 1);
     assert.match(FakeFeishu.text(told()[0].card), /「看板」.*demo 2 次/s);
+    assert.doesNotMatch(JSON.stringify(told()[0].card), /＜/, 'no markup shown as text (infoCard escapes it)');
     await sch.runOnce(env.amber.store.getSchedule(two.id)!, false);
     assert.equal(told().length, 1, 'once a day');
   } finally { await env.close(); svc.close(); }
