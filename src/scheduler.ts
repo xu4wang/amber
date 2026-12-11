@@ -3,7 +3,7 @@
 // or changes, the schedule pauses instead of running something nobody approved for it.
 import type { Store, ScheduleRow, RequestRow, CommandRow } from './db.ts';
 import { computeSpecHash } from './db.ts';
-import type { Caller } from './engine.ts';
+import type { Caller, Block } from './engine.ts';
 import { findVisible, runCommand, validateArgs, AmberError, runParams, missingConfig, missingConfigMessage, SERVER_FAULTS } from './engine.ts';
 import { validateRule, nextRun, describeRule, formatAt } from './schedule-rule.ts';
 import type { Rule } from './schedule-rule.ts';
@@ -227,33 +227,41 @@ export class Scheduler {
         const stop = fails >= MAX_FAILS && !manual;
         if (stop) this.pause(s, `连续失败 ${fails} 次`);
         await this.notifyCreator(s, `定时任务失败：${name}`, `定时任务 ${s.id}（${ruleText}）执行失败：${r.error}${stop ? `\n\n已连续失败 ${fails} 次，任务已暂停。` : ''}`);
+        // The script itself said it failed (non-zero exit): the chat sees it too, with what it printed, marked as failed
+        // (12-11: reports that could not be made were invisible except to their creator).
+        if (r.exitFailure) await this.deliver(s, name, ruleText, r, r.failedOutput ? [{ kind: 'markdown', text: r.failedOutput }] : [], { error: r.error ?? '' });
         return;
       }
       this.store.updateSchedule(s.id, { lastRunId: r.runId, lastRunAt: Date.now(), lastStatus: r.markdown.trim() ? 'ok' : 'ok_silent', failCount: 0 });
       // No output = nothing to say (monitoring scripts print only when something is wrong).
       if (!r.markdown.trim()) return;
-      const mentions = await this.deps.mentionsFor(s.chatId, s.chatType, r.blocks);
-      const card = scheduleResultCard(name, s.creatorOpenId ?? undefined, r.blocks, r.runId, r.elapsedMs, s.id, ruleText, mentions);
-      try {
-        await this.deps.send(s.chatType === 'p2p' ? { unionId: s.creatorUnionId } : s.replyTo ? { replyTo: s.replyTo, inThread: s.inThread } : { chatId: s.chatId }, card);
-      } catch (e: any) {
-        log('schedule result delivery failed', s.id, e?.response?.data?.code ?? e?.message);
-        this.store.updateSchedule(s.id, { lastStatus: 'delivery_failed' });
-      }
-      // Each person the result @s (a group member, by the rules of the @ itself) also gets it privately: an alert @ing
-      // someone in a busy group is easy to miss. Bots are woken by the @ in the group and get nothing more.
-      const people = mentions?.people() ?? [];
-      if (people.length) {
-        const dm = scheduleMentionedCard(card, await this.deps.chatName?.(s.chatId).catch(() => undefined));
-        const sent: string[] = [], failed: string[] = [];
-        for (const openId of people) {
-          try { await this.deps.send({ openId }, dm); sent.push(openId); }
-          catch (e: any) { failed.push(openId); log('schedule mention dm failed', s.id, openId, e?.response?.data?.code ?? e?.message); }
-        }
-        this.store.audit(null, 'schedule.mention_dm', { id: s.id, runId: r.runId, sent, ...(failed.length ? { failed } : {}) });
-      }
+      await this.deliver(s, name, ruleText, r, r.blocks);
     } finally {
       this.running.delete(s.id);
+    }
+  }
+
+  /** Posts a run's output where the schedule reports, and privately to each person it @s. */
+  private async deliver(s: ScheduleRow, name: string, ruleText: string, r: { runId: string; elapsedMs: number }, blocks: Block[], failed?: { error: string }): Promise<void> {
+    const mentions = await this.deps.mentionsFor(s.chatId, s.chatType, blocks);
+    const card = scheduleResultCard(name, s.creatorOpenId ?? undefined, blocks, r.runId, r.elapsedMs, s.id, ruleText, mentions, failed);
+    try {
+      await this.deps.send(s.chatType === 'p2p' ? { unionId: s.creatorUnionId } : s.replyTo ? { replyTo: s.replyTo, inThread: s.inThread } : { chatId: s.chatId }, card);
+    } catch (e: any) {
+      log('schedule result delivery failed', s.id, e?.response?.data?.code ?? e?.message);
+      if (!failed) this.store.updateSchedule(s.id, { lastStatus: 'delivery_failed' });
+    }
+    // Each person the result @s (a group member, by the rules of the @ itself) also gets it privately: an alert @ing
+    // someone in a busy group is easy to miss. Bots are woken by the @ in the group and get nothing more.
+    const people = mentions?.people() ?? [];
+    if (people.length) {
+      const dm = scheduleMentionedCard(card, await this.deps.chatName?.(s.chatId).catch(() => undefined));
+      const sent: string[] = [], notSent: string[] = [];
+      for (const openId of people) {
+        try { await this.deps.send({ openId }, dm); sent.push(openId); }
+        catch (e: any) { notSent.push(openId); log('schedule mention dm failed', s.id, openId, e?.response?.data?.code ?? e?.message); }
+      }
+      this.store.audit(null, 'schedule.mention_dm', { id: s.id, runId: r.runId, sent, ...(notSent.length ? { failed: notSent } : {}) });
     }
   }
 
