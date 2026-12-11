@@ -7,7 +7,7 @@ import type { Caller, Block } from './engine.ts';
 import { findVisible, runCommand, validateArgs, AmberError, runParams, missingConfig, missingConfigMessage, SERVER_FAULTS } from './engine.ts';
 import { validateRule, nextRun, describeRule, formatAt } from './schedule-rule.ts';
 import type { Rule } from './schedule-rule.ts';
-import { scheduleResultCard, scheduleMentionedCard, errorCard, scheduleListCard, rebindCard, closedCard } from './cards.ts';
+import { scheduleResultCard, scheduleMentionedCard, errorCard, infoCard, scheduleListCard, rebindCard, closedCard } from './cards.ts';
 import type { ScheduleView } from './cards.ts';
 import type { Deps } from './agent.ts';
 import { emitEvent } from './events.ts';
@@ -303,7 +303,8 @@ export class Scheduler {
         try {
           this.rebind(s, next.id, { unionId: s.creatorUnionId, chatId: s.chatId, chatType: s.chatType, channel: 'schedule' }, { auto: true });
           const n = this.store.getSchedule(s.id)!;
-          await this.notifyCreator(s, `定时任务已自动换绑：${next.name}`, `你把应用「${next.name}」更新到了新版本 ${next.specHash.slice(0, 8)}（仅自己用），定时任务 ${s.id}（${describeRule(s.rule)}）已自动改用新版本，参数和时间不变${n.status === 'active' ? `，下次 ${formatAt(n.nextRunAt, n.rule.tz)}` : '（任务仍是暂停状态）'}。`);
+          // Good news, not an error: a plain notice (12-11: the error card showed it with ❌ and a 返回 button).
+          await this.deps.send({ unionId: s.creatorUnionId }, infoCard(`定时任务已自动换绑：${next.name}`, `你把应用「${next.name}」更新到了新版本 ${next.specHash.slice(0, 8)}（仅自己用），定时任务 ${s.id}（${describeRule(s.rule)}）已自动改用新版本，参数和时间不变${n.status === 'active' ? `，下次 ${formatAt(n.nextRunAt, n.rule.tz)}` : '（任务仍是暂停状态）'}。`)).catch((e: any) => log('notify creator failed', s.id, e?.response?.data?.code ?? e?.message));
           continue;
         } catch (e) { log('auto rebind failed, asking the creator', s.id, (e as Error).message); }
       }

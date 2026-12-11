@@ -131,7 +131,10 @@ test('self-use: a new self-use version carries its creator\'s schedules over; a 
     assert.equal(b.commandId, r2.id);
     assert.equal(b.status, 'paused');
     assert.equal(rebindCards().length, 0);
-    assert.ok(env.fake.sent.some(m => m.to.unionId === env.bob.unionId && new RegExp(`定时任务 ${live.id}.*已自动改用新版本`).test(FakeFeishu.text(m.card))));
+    const notice = env.fake.sent.find(m => m.to.unionId === env.bob.unionId && new RegExp(`定时任务 ${live.id}.*已自动改用新版本`).test(FakeFeishu.text(m.card)))!;
+    assert.ok(notice);
+    assert.equal((notice.card as any).header.template, 'blue', 'a notice, not an error card');
+    assert.doesNotMatch(FakeFeishu.text(notice.card), /❌/);
     // And it runs the new version.
     await sch.runOnce(env.amber.store.getSchedule(live.id)!, false);
     assert.equal(env.amber.store.getSchedule(live.id)!.lastStatus, 'ok');
