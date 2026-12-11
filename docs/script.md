@@ -11,6 +11,7 @@
   "params": {"city": "北京", "repo": "group/project"},
   "caller": {"unionId": "on_…", "chatId": "oc_…", "channel": "bot|web|agent|schedule|page", "city": "北京"},
   "runId": "…",
+  "trial": false,
   "services": {"data-mcp": {"tokens": ["…", "…"], "tcpPort": 53127}},
   "secrets": {"API_TOKEN": "…"},
   "larkUser": {"accessToken": "u-…", "appId": "cli_…", "expiresAt": 1791400000000, "env": {"LARKSUITE_CLI_USER_ACCESS_TOKEN": "u-…", "LARKSUITE_CLI_APP_ID": "cli_…"}, "cli": "/…/lark-cli"}
@@ -22,6 +23,7 @@
 | `params` | 参数和配置项的值都在这里，脚本不用区分。不要从命令行或环境变量读参数 |
 | `caller` | 执行人：`channel` 是入口（`bot` 飞书、`web` 网站、`agent`、`schedule` 定时任务、`page` [页面应用](pages.md)），`city` 是执行人的办公城市（有的话） |
 | `runId` | 本次运行的 id |
+| `trial` | 这次是不是试运行（认领卡、新版本上的「试运行」）。试运行时数据服务返回的行数更少（data-mcp 每条查询最多 20 行），脚本可以据此只做提示、不当作失败 |
 | `services` | 只有声明了服务时才有，见下面「调用数据服务」 |
 | `secrets` | 只有声明了密钥时才有，见下面「密钥」 |
 | `larkUser` | 只有声明了 `"larkUser": true` 时才有，见下面「以执行人的飞书身份运行」 |
@@ -84,8 +86,9 @@ Content-Type: application/json
 - 请求体只能有 `sql` 和 `datasource`（可省略），多带任何字段返回 422。
 - 返回 200 时看 `status`：`success` 才算成功，数据在 `rows`（以列名为键的对象数组）、`columns`、`row_count`、`truncated`；`validation_error` 等失败也是 200，原因在 `error_code` 或 `issues[].code`。
 - 401 是凭证无效，409 是凭证已用过，429 是定时执行限流。
-- 试运行时每次查询最多返回 20 行（认领卡上会提示），试运行的数字可能不全；正式执行时上限是 1000 行。SQL 没写 `LIMIT` 时，服务会自动加 `LIMIT 200`。
-- `truncated` 为 true 时在输出里说明。**注意**：目前被服务自己加的 `LIMIT`（试运行的 20、默认的 200）截断时，`truncated` 不会是 true（data-mcp 的已知问题，已反馈）。需要完整结果时，SQL 里自己写 `LIMIT`（不超过 1000），返回行数等于这个数就当作可能被截断处理。
+- 正式运行不限行数，但每次查询经 Amber 转发的返回**最多 4MB**，超过时这次查询拿不到数据（返回 502，`error` 是 `too_large`）。明细多的查询要分页：SQL 加 `ORDER BY` 和 `LIMIT`/`OFFSET`，每页控制在 4MB 以内；能在 SQL 里汇总的先汇总，不要把明细全部取回再算。每一页都要用一张凭证，`calls` 要按页数声明（最多 80），并留出数据量增长的余量。
+- 试运行时每次查询最多返回 20 行（认领卡上会提示），试运行的数字可能不全。输入里的 `trial` 为 true 时就是试运行：行数不够时在输出里提示即可，不要当作失败。
+- `truncated` 为 true 时在输出里说明。**注意**：试运行被截到 20 行时 `truncated` 不一定是 true，试运行时返回行数等于 20 就当作可能被截断。
 - 声明了数据服务的应用不能直连网络（不能写 `network: true`）；经代理访问白名单地址不受影响。
 
 服务方怎么验证凭证见[可信身份](identity.md#36-已接入的服务data-mcp)。
