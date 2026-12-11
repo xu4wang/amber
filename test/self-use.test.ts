@@ -102,3 +102,51 @@ test('self-use: a new version of a self-use app may be self-use too; a reviewed 
     assert.equal(c3.selfApproved, false);
   } finally { await env.close(); }
 });
+
+test('self-use: a new self-use version carries its creator\'s schedules over; a reviewed one still asks', async () => {
+  const env = await makeEnv({ selfUse: { services: [] }, approval: undefined });
+  try {
+    const sub = async () => {
+      const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '日报', params: [], script: script('print(1)'), options: { schedulable: true } });
+      await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id });
+      await env.waitFor(() => button(env.fake.cardOf(r.claimMessageId), 'claim_submit'));
+      return r;
+    };
+    const r1 = await sub();
+    await env.click(env.bob, r1.claimMessageId, { a: 'claim_self', c: r1.id });
+    const sch = env.amber.bot.scheduler;
+    const mk = () => sch.create({ cmd: env.amber.store.getCommand(r1.id)!, chatId: GROUP, chatType: 'group', replyTo: null, inThread: false,
+      creator: { unionId: env.bob.unionId, openId: env.bob.openId, chatId: GROUP, chatType: 'group', channel: 'web' }, args: {}, rule: { kind: 'daily', time: '09:00', tz: 'Asia/Shanghai' }, requestedBy: 'test', via: {} });
+    const live = await mk(), held = await mk();
+    env.amber.store.updateSchedule(held.id, { status: 'paused', pauseReason: '手动暂停' });
+    const rebindCards = () => env.fake.sent.filter(m => m.to.unionId === env.bob.unionId && !!button(m.card, 'sch_rebind'));
+
+    // 2. A self-use version: both move to it at once, no card to click; the paused one stays paused.
+    const r2 = await sub();
+    await env.click(env.bob, r2.claimMessageId, { a: 'claim_self', c: r2.id });
+    const a = env.amber.store.getSchedule(live.id)!, b = env.amber.store.getSchedule(held.id)!;
+    assert.equal(a.commandId, r2.id);
+    assert.equal(a.specHash, env.amber.store.getCommand(r2.id)!.specHash);
+    assert.equal(a.status, 'active');
+    assert.equal(b.commandId, r2.id);
+    assert.equal(b.status, 'paused');
+    assert.equal(rebindCards().length, 0);
+    const notice = env.fake.sent.find(m => m.to.unionId === env.bob.unionId && new RegExp(`定时任务 ${live.id}.*已自动改用新版本`).test(FakeFeishu.text(m.card)))!;
+    assert.ok(notice);
+    assert.equal((notice.card as any).header.template, 'blue', 'a notice, not an error card');
+    assert.doesNotMatch(FakeFeishu.text(notice.card), /❌/);
+    // And it runs the new version.
+    await sch.runOnce(env.amber.store.getSchedule(live.id)!, false);
+    assert.equal(env.amber.store.getSchedule(live.id)!.lastStatus, 'ok');
+
+    // 3. A reviewed version: as before, paused until the creator confirms.
+    const r3 = await sub();
+    await env.click(env.bob, r3.claimMessageId, { a: 'claim_submit', c: r3.id });
+    const rc = env.fake.lastTo((s: any) => s.to.unionId === env.alice.unionId && !!button(s.card, 'review_ok'))!;
+    await env.click(env.alice, rc.id, button(rc.card, 'review_ok')!);
+    const c = env.amber.store.getSchedule(live.id)!;
+    assert.equal(c.commandId, r2.id);
+    assert.equal(c.status, 'paused');
+    assert.ok(rebindCards().length >= 1);
+  } finally { await env.close(); }
+});

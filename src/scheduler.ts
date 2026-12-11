@@ -7,7 +7,7 @@ import type { Caller, Block } from './engine.ts';
 import { findVisible, runCommand, validateArgs, AmberError, runParams, missingConfig, missingConfigMessage, SERVER_FAULTS } from './engine.ts';
 import { validateRule, nextRun, describeRule, formatAt } from './schedule-rule.ts';
 import type { Rule } from './schedule-rule.ts';
-import { scheduleResultCard, scheduleMentionedCard, errorCard, scheduleListCard, rebindCard, closedCard } from './cards.ts';
+import { scheduleResultCard, scheduleMentionedCard, errorCard, infoCard, scheduleListCard, rebindCard, closedCard } from './cards.ts';
 import type { ScheduleView } from './cards.ts';
 import type { Deps } from './agent.ts';
 import { emitEvent } from './events.ts';
@@ -294,9 +294,20 @@ export class Scheduler {
     return s;
   }
 
-  /** A command got a new version: pause its schedules and ask each creator to confirm (D38). */
+  /** A command got a new version: pause its schedules and ask each creator to confirm (D38). A self-use version
+   *  (live without review, for its creator only) carries its creator's own schedules over at once: they would only
+   *  confirm what they themselves just made live (12-11, 康志平's list #13). */
   async onCommandReplaced(prev: CommandRow, next: CommandRow): Promise<void> {
     for (const s of this.store.schedulesOfCommand(prev.id)) {
+      if (next.selfApproved && s.creatorUnionId === next.ownerUnionId && next.options.schedulable) {
+        try {
+          this.rebind(s, next.id, { unionId: s.creatorUnionId, chatId: s.chatId, chatType: s.chatType, channel: 'schedule' }, { auto: true });
+          const n = this.store.getSchedule(s.id)!;
+          // Good news, not an error: a plain notice (12-11: the error card showed it with ❌ and a 返回 button).
+          await this.deps.send({ unionId: s.creatorUnionId }, infoCard(`定时任务已自动换绑：${next.name}`, `你把应用「${next.name}」更新到了新版本 ${next.specHash.slice(0, 8)}（仅自己用），定时任务 ${s.id}（${describeRule(s.rule)}）已自动改用新版本，参数和时间不变${n.status === 'active' ? `，下次 ${formatAt(n.nextRunAt, n.rule.tz)}` : '（任务仍是暂停状态）'}。`)).catch((e: any) => log('notify creator failed', s.id, e?.response?.data?.code ?? e?.message));
+          continue;
+        } catch (e) { log('auto rebind failed, asking the creator', s.id, (e as Error).message); }
+      }
       this.store.updateSchedule(s.id, { status: 'paused', pauseReason: '应用已更新为新版本，等待确认换绑' });
       this.store.audit(null, 'schedule.pause', { id: s.id, reason: 'command_replaced', old: prev.id, new: next.id });
       this.pausedEvent(s, '应用已更新为新版本，等待确认换绑');
@@ -317,7 +328,7 @@ export class Scheduler {
   }
 
   /** Creator confirmed: run the schedule on the new version from now on. Same args, same time rule. */
-  rebind(s: ScheduleRow, newId: string, actor: Caller): object {
+  rebind(s: ScheduleRow, newId: string, actor: Caller, o: { auto?: boolean } = {}): object {
     // It decides what runs under the creator's name from now on: the creator only, not an admin (#4).
     if (s.creatorUnionId !== actor.unionId) throw new AmberError('forbidden', '只有定时任务的创建人可以换绑');
     const next = this.store.getCommand(newId);
@@ -330,8 +341,9 @@ export class Scheduler {
     findVisible(this.store, { unionId: s.creatorUnionId, chatId: s.chatId, chatType: s.chatType, channel: 'schedule' }, next.id);
     this.store.rebindSchedule(s.id, next.id, next.specHash);
     this.unreachableSince.delete(s.id);
-    this.store.updateSchedule(s.id, { status: 'active', pauseReason: null, failCount: 0, nextRunAt: nextRun(s.rule, Date.now()) });
-    this.store.audit(actor.unionId, 'schedule.rebind', { id: s.id, from: s.commandId, to: next.id, specHash: next.specHash });
+    // Automatic: a schedule someone paused stays paused; it only moves to the new version.
+    if (!o.auto || s.status === 'active') this.store.updateSchedule(s.id, { status: 'active', pauseReason: null, failCount: 0, nextRunAt: nextRun(s.rule, Date.now()) });
+    this.store.audit(o.auto ? null : actor.unionId, o.auto ? 'schedule.auto_rebind' : 'schedule.rebind', { id: s.id, from: s.commandId, to: next.id, specHash: next.specHash });
     const n = this.store.getSchedule(s.id)!;
     return closedCard(`已换绑到新版本：${next.name}`, 'green', `定时任务 ${s.id}：${describeRule(n.rule)}，下次 ${formatAt(n.nextRunAt, n.rule.tz)}，现在运行新版本 ${next.specHash.slice(0, 8)}。`);
   }
