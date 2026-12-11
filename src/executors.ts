@@ -289,7 +289,7 @@ export class ExecutorHub {
     // Late, unknown or someone else's: ignored (the run has already failed or belongs elsewhere).
     if (!j || j.executorId !== e.id || !j.picked) return { ok: false };
     const content = typeof b.content === 'string' ? b.content.slice(0, 300 * 1024) : '';
-    this.finish(b.jobId, b.ok === true ? { ok: true, content, ...(b.envProven === true ? { envProven: true } : {}) } : { ok: false, content: '', error: `执行端：${String(b.error ?? '失败').slice(0, 1000)}` });
+    this.finish(b.jobId, b.ok === true ? { ok: true, content, ...(b.envProven === true ? { envProven: true } : {}) } : { ok: false, content, error: `执行端：${String(b.error ?? '失败').slice(0, 1000)}` });
     return { ok: true };
   }
 

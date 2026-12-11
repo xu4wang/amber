@@ -510,9 +510,10 @@ export function scheduleListCard(items: ScheduleView[], scopeLabel: string): obj
   return shell('Amber · 定时任务', 'blue', els);
 }
 
-export function scheduleResultCard(name: string, creatorOpenId: string | undefined, blocks: Block[], runId: string, elapsedMs: number, scheduleId: string, ruleText: string, mentions?: Mentions): object {
-  return shell(`⏰ 定时：${name}`, 'green', [
-    ...renderBlocks(blocks, mentions),
+export function scheduleResultCard(name: string, creatorOpenId: string | undefined, blocks: Block[], runId: string, elapsedMs: number, scheduleId: string, ruleText: string, mentions?: Mentions, failed?: { error: string }): object {
+  return shell(failed ? `⏰ 定时：${name} · 运行失败` : `⏰ 定时：${name}`, failed ? 'red' : 'green', [
+    ...(failed ? [{ tag: 'markdown', content: `<font color="red">**运行失败**</font>${blocks.length ? '：以下是脚本退出前打印的内容' : `：${sanitizeMarkdown(failed.error, 1000)}`}` }] : []),
+    ...(failed && !blocks.length ? [] : renderBlocks(blocks, mentions)),
     { tag: 'markdown', content: `${sanitizeMarkdown(ruleText, 60)} · 以 ${personName(creatorOpenId)} 的身份执行 · ${(elapsedMs / 1000).toFixed(1)} 秒 · run ${runId} · 任务 ${scheduleId}`, text_size: 'notation' },
   ]);
 }

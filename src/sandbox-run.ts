@@ -124,7 +124,8 @@ export async function runSandboxed(o: { code: string; python: string; profileFor
         if (code !== 0) {
           // A script may report its failure on either stream; show the tail of both, stderr first.
           const why = [err, out.toString('utf8')].map(tail).filter(Boolean).join(' / ');
-          return resolve({ ok: false, content: '', error: `脚本退出码 ${code}${why ? `：${why}` : ''}` });
+          // What it printed comes back too: a scheduled run posts it to its chat, marked as failed (12-11, 康志平's list #11).
+          return resolve({ ok: false, content: out.toString('utf8'), error: `脚本退出码 ${code}${why ? `：${why}` : ''}` });
         }
         resolve({ ok: true, content: out.toString('utf8') });
       });

@@ -96,8 +96,11 @@ test('schedules: created by a click, run as the creator, silent when empty, paus
     const before = env.fake.sent.length;
     await tickAt(t);
     const posted = env.fake.sent.slice(before);
-    assert.equal(posted.filter(p => p.to.chatId === GROUP).length, 1, 'only the normal schedule posts to the group');
-    assert.match(FakeFeishu.text(posted.find(p => p.to.chatId === GROUP)!.card), /hi/);
+    // The normal schedule posts its output; the failing one (its script exited non-zero) posts a red 运行失败 card (12-11 #11).
+    const toGroup = posted.filter(p => p.to.chatId === GROUP);
+    assert.equal(toGroup.length, 2, 'the normal and the failing schedule post to the group; the quiet one does not');
+    assert.ok(toGroup.some(p => /hi/.test(FakeFeishu.text(p.card)) && !/运行失败/.test(FakeFeishu.text(p.card))));
+    assert.ok(toGroup.some(p => /运行失败/.test(FakeFeishu.text(p.card)) && /boom/.test(FakeFeishu.text(p.card))));
     assert.equal(env.amber.store.getSchedule(quiet)!.lastStatus, 'ok_silent');
     assert.ok(posted.some(p => p.to.unionId === env.bob.unionId && /boom/.test(FakeFeishu.text(p.card))), 'failure goes to the creator privately');
     const run = env.amber.store.getRun(env.amber.store.getSchedule(normal)!.lastRunId!)!;
