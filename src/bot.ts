@@ -4,7 +4,7 @@ import { TriggerService } from './triggers.ts';
 import { emitEvent, appEvent } from './events.ts';
 import { randomUUID } from 'node:crypto';
 import type { Store, CommandRow, ScopeType } from './db.ts';
-import type { Caller, Block } from './engine.ts';
+import type { Caller, Block, CallsUsedUp } from './engine.ts';
 import { ENV_NOT_GLOBAL, SELF_USE_ONLY, visibleCommands, findVisible, findManageable, runCommand, AmberError, secretVault, lineOf, dropOrphanSettings, runParams } from './engine.ts';
 import { cardFooter, withFooter, Mentions, reassignCard, cloneCard, listCard, formCard, runningCard, trialRunningCard, resultCard, assistThinkingCard, assistCard, errorCard, infoCard, retireConfirmCard, closedCard, secretFormCard, secretPickCard, executorApprovalCard, executorDecidedCard, executorListCard, executorFollowCard } from './cards.ts';
 import { ExecutorHub } from './executors.ts';
@@ -976,8 +976,20 @@ export class AmberBot {
   remindLarkScopes(unionId: string, scopes: string[]): void {
     if (!this.larkUser?.shouldRemindScopes(unionId)) return;
     const list = scopes.slice(0, 8).map(s => `\`${s}\``).join('、') + (scopes.length > 8 ? ` 等 ${scopes.length} 项` : '');
-    this.flow.send({ unionId }, infoCard('请重新授权飞书', `Amber 新开通了飞书权限（${list}），你上次授权时还没有，用到这些权限的应用由你执行时会失败。请发「授权飞书」（或点私聊菜单「授权飞书」）重新授权一次。\n<font color="grey">每天最多提醒一次。</font>`))
+    this.flow.send({ unionId }, infoCard('请重新授权飞书', `Amber 新开通了飞书权限（${list}），你上次授权时还没有，用到这些权限的应用由你执行时会失败。请发「授权飞书」（或点私聊菜单「授权飞书」）重新授权一次。（每天最多提醒一次）`))
       .catch((e: any) => log('lark scope reminder failed', e?.response?.data?.code ?? e?.message));
+  }
+
+  /** App id → the day its owner was last told it used up its calls. */
+  private callsReminded = new Map<string, string>();
+  /** A run used every call its app declared for a service: tell the app's owner, at most once a day per app. */
+  remindCallsUsedUp(x: CallsUsedUp): void {
+    const day = new Date().toISOString().slice(0, 10);
+    if (this.callsReminded.get(x.commandId) === day) return;
+    this.callsReminded.set(x.commandId, day);
+    const list = x.services.map(s => `${s.name} ${s.calls} 次`).join('、');
+    this.flow.send({ unionId: x.ownerUnionId }, infoCard('应用的调用次数用完了', `你的应用「${x.name}」这次运行（${x.runId}）把声明的调用次数全部用完了：${list}${x.ok ? '' : '，这次运行失败了'}。数据再多一点就可能不够用。请合并查询、能在 SQL 里汇总的先汇总，或者提交新版本调高次数（每个服务最多 80 次）。（每个应用每天最多提醒一次）`))
+      .catch((e: any) => log('calls used-up reminder failed', e?.response?.data?.code ?? e?.message));
   }
 
   /** The person's Feishu authorization stopped working while running an app: tell them, at most once a day (D54). */
