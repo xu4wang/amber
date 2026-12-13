@@ -234,8 +234,8 @@ test('claim card: apps that query data-mcp are told a trial run gets at most 20 
   const base = { id: 'c1', name: '查数', description: '', params: [], options: { confirm: false, schedulable: false }, scopeType: 'group', chatId: 'oc_x', specHash: 'h', status: 'draft' } as any;
   const withData = JSON.stringify(claimCard({ ...base, script: { kind: 'script', lang: 'python', code: 'print(1)', services: { 'data-mcp': { calls: 1 } } } }));
   const plain = JSON.stringify(claimCard({ ...base, script: { kind: 'script', lang: 'python', code: 'print(1)' } }));
-  assert.match(withData, /最多返回 20 行/);
-  assert.doesNotMatch(plain, /最多返回 20 行/);
+  assert.match(withData, /最多返回 500 行/);
+  assert.doesNotMatch(plain, /最多返回 500 行/);
 });
 
 test('sandbox (Linux, D58): the policy compiles to bubblewrap mounts — only what is allowed, deeper rules win, denies covered, keys hidden last', async () => {
