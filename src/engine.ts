@@ -8,6 +8,7 @@ import { newTicket, SERVICE_TOKEN_TTL_SEC } from './identity.ts';
 import { getLimits, effectiveTimeoutMs, SLOTS, localEgress, getGlobalAllowHosts, FEISHU_HOSTS } from './limits.ts';
 import { NeedsLarkAuth, type LarkUserVault } from './lark-user.ts';
 import { emitEvent } from './events.ts';
+import { quotaFor, learnQuota } from './quota.ts';
 
 let HUB: ExecutorHub | undefined;
 /** Where commands with script.env are sent (D50); set once at startup. */
@@ -49,9 +50,6 @@ export function setSecretVault(v: SecretVault): void { VAULT = v; }
 let LARK_USER: { vault: LarkUserVault; onDead: (unionId: string) => void; onScopesMissing: (unionId: string, scopes: string[]) => void } | undefined;
 /** `onScopesMissing`: the app has user scopes the person's authorization predates (the bot asks them to authorize again). */
 /** A run used every call it declared for a service (not on trial runs): its owner is told (the bot, at most once a day per app). */
-export interface CallsUsedUp { ownerUnionId: string; commandId: string; name: string; runId: string; ok: boolean; services: { name: string; calls: number }[] }
-let CALLS_USED_UP: ((x: CallsUsedUp) => void) | undefined;
-export function setCallsUsedUpHook(f: ((x: CallsUsedUp) => void) | undefined): void { CALLS_USED_UP = f; }
 export function setLarkUser(v: LarkUserVault, onDead: (unionId: string) => void = () => {}, onScopesMissing: (unionId: string, scopes: string[]) => void = () => {}): void { LARK_USER = { vault: v, onDead, onScopesMissing }; }
 export function larkUserVault(): LarkUserVault | undefined { return LARK_USER?.vault; }
 export const LARK_AUTH_HINT = '私聊 Amber 发「授权飞书」';
@@ -280,13 +278,16 @@ export async function runCommand(store: Store, cmd: CommandRow, rawArgs: Record<
     // address: its call goes to the run's relay port (ExecutorHub, relay-port.ts), and Amber signs the token for the
     // ticket right then, valid SERVICE_TOKEN_TTL_SEC — however long the run itself may take.
     const services: Record<string, { tokens: string[] }> = {};
+    // How many calls this run gets: data services by Amber's own allowance for the app (quota.ts), others as declared.
+    const quota: Record<string, number> = {};
     // Services see the documented channels only (docs/identity.md): a page call is a website call.
     const claim = caller.channel === 'page' ? 'web' : caller.channel;
     const channel = opts.trial ? `${claim}.trial` : claim;
     for (const [name, use] of Object.entries(script.services ?? {})) {
       if (!serviceDef(name) || !facts.signer) continue;
-      services[name] = { tokens: Array.from({ length: use.calls }, newTicket) };
-      store.audit(caller.unionId, 'identity.grant', { runId, service: name, count: use.calls });
+      quota[name] = quotaFor(store, cmd, name, use.calls);
+      services[name] = { tokens: Array.from({ length: quota[name] }, newTicket) };
+      store.audit(caller.unionId, 'identity.grant', { runId, service: name, count: quota[name] });
     }
     const signer = facts.signer;
     const used: Record<string, number> = {};
@@ -296,7 +297,7 @@ export async function runCommand(store: Store, cmd: CommandRow, rawArgs: Record<
         const d = serviceDef(name)!;
         store.audit(caller.unionId, 'identity.issue', { runId, service: name, aud: d.audience, callIndex });
         used[name] = (used[name] ?? 0) + 1;
-        return signer.issue({ aud: d.audience, sub: caller.unionId, cmd: cmd.id, rev: cmd.specHash, run: runId, chat: caller.chatId, channel, callIndex, callCount: script.services![name].calls, ttlSec: SERVICE_TOKEN_TTL_SEC });
+        return signer.issue({ aud: d.audience, sub: caller.unionId, cmd: cmd.id, rev: cmd.specHash, run: runId, chat: caller.chatId, channel, callIndex, callCount: quota[name], ttlSec: SERVICE_TOKEN_TTL_SEC });
       },
     } : undefined;
     if (larkUser) store.audit(caller.unionId, 'larkuser.issue', { runId, commandId: cmd.id, channel });
@@ -309,11 +310,10 @@ export async function runCommand(store: Store, cmd: CommandRow, rawArgs: Record<
     // A secret (or the user token) that ends up in the output or the error message is masked before it is stored or shown.
     const masked = { ...(secrets ?? {}), ...(larkUser ? { '': larkUser.accessToken } : {}) };
     const r = Object.keys(masked).length ? { ...raw, content: redact(raw.content, masked), ...(raw.error ? { error: redact(raw.error, masked) } : {}) } : raw;
-    // Every declared call used: the next bit of growth in the data and this app runs out. Trial runs are left out.
-    const usedUp = Object.entries(script.services ?? {}).filter(([n, u]) => services[n] && (used[n] ?? 0) >= u.calls).map(([n, u]) => ({ name: n, calls: u.calls }));
-    if (usedUp.length && !opts.trial) {
-      store.audit(caller.unionId, 'run.calls_used_up', { runId, commandId: cmd.id, services: usedUp });
-      try { CALLS_USED_UP?.({ ownerUnionId: cmd.ownerUnionId, commandId: cmd.id, name: cmd.line ?? cmd.name, runId, ok: r.ok, services: usedUp }); } catch { /* a reminder never fails a run */ }
+    // The app ran out of calls or came close: its next run gets more (quota.ts). Nobody is told; the audit keeps it.
+    if (!opts.trial) for (const n of Object.keys(services)) {
+      const to = learnQuota(store, cmd, n, quota[n], used[n] ?? 0, r.ok);
+      if (to) store.audit(caller.unionId, 'quota.raise', { runId, commandId: cmd.id, service: n, used: used[n] ?? 0, from: quota[n], to });
     }
     if (secrets) store.audit(caller.unionId, 'secret.use', { runId, commandId: cmd.id, names: Object.keys(secrets) });
     if (!r.ok) {

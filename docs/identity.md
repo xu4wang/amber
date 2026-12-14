@@ -64,7 +64,7 @@ payload {
   "chat": "oc_…",             应用所属的群或私聊
   "channel": "bot",           bot / web / agent / schedule；试运行时加 .trial，例如 bot.trial；页面应用里的调用是 web
   "call_index": 1,            这是本次执行的第几张凭证（从 1 开始）
-  "call_count": 2,            本次执行对这个服务一共签了几张，等于脚本声明的 calls
+  "call_count": 2,            本次执行对这个服务一共签了几张（data-mcp 由 Amber 自动定，其他服务等于声明的 calls）
   "iat": 1791389686, "exp": 1791389986,
   "jti": "uuid"
 }
@@ -82,7 +82,7 @@ payload {
 
 > 例子里的 data-mcp 是企业内部的数仓应用，Amber 把它作为可信服务访问，见下面「已接入的服务：data-mcp」。
 
-`tcpPort` 也可以换成 `"unixSocket": "/path/to/service.sock"`，这是 Amber 连服务用的地址，脚本拿不到。应用脚本声明 `"services": {"data-mcp": {"calls": 2}}` 后（`calls` = 每次执行最多调用几次，1–80 的整数，随代码一起审核、计入版本哈希），运行时会从标准输入收到：
+`tcpPort` 也可以换成 `"unixSocket": "/path/to/service.sock"`，这是 Amber 连服务用的地址，脚本拿不到。应用脚本声明 `"services": {"data-mcp": {"calls": 2}}` 后（`calls` = 每次执行最多调用几次，随代码一起审核、计入版本哈希；data-mcp 可以不写，次数由 Amber 自动调整，起步 200、最多 1000，写了只当下限），运行时会从标准输入收到：
 
 ```json
 {"services": {"data-mcp": {"tokens": ["amber-ticket-8Qm…", "amber-ticket-Zr0…"], "tcpPort": 53127}}}
@@ -158,7 +158,7 @@ def verify_amber(token, audience):
 
 data-mcp 是企业内部的数仓应用（只读查数），Amber 把它作为可信服务、按上面的规则接入。它的 Amber 入口是一个单独的进程，只监听 `127.0.0.1`，默认端口 8766，部署时以 `config.json` 里 `services.data-mcp` 登记的端口为准，脚本一律读输入里的 `tcpPort`。
 
-**请求**：只有一个接口，一次请求里先校验 SQL、再执行，所以每次查询只消耗一张凭证，应用声明 `"services": {"data-mcp": {"calls": 1}}` 即可；要查几次就声明几次。
+**请求**：只有一个接口，一次请求里先校验 SQL、再执行，所以每次查询只消耗一张凭证，应用声明 `"services": {"data-mcp": {}}` 即可，次数由 Amber 自动给。
 
 ```
 POST /amber/query
