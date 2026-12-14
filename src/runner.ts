@@ -12,6 +12,7 @@ import { SECRET_NAME, MAX_SECRETS } from './secrets.ts';
 import { buildPolicy, compileToSeatbelt, normalizePath, hardDenyRoots } from './sandbox-policy.ts';
 import { runSandboxed } from './sandbox-run.ts';
 import { EXECUTOR_NAME, ENV_NAME } from './exec-proto.ts';
+import { autoQuota, QUOTA_CEILING } from './quota.ts';
 
 export type ScriptKind = 'script';
 /** Per-service declaration: how many calls one run may make (D41). One token is issued per call. */
@@ -47,7 +48,8 @@ export const MAX_SERVICE_CALLS = 80;
 export function serviceNames(s: Pick<Script, 'services'>): string[] { return Object.keys(s.services ?? {}); }
 /** Human-readable "name（N 次）" list for cards and review documents. */
 export function describeServices(s: Pick<Script, 'services'>): string {
-  return Object.entries(s.services ?? {}).map(([n, u]) => n === 'llm' ? `大模型 llm（把文字交给 Amber 的大模型处理，文字会发给大模型服务商；每次执行最多 ${u.calls} 次）` : `${n}（每次执行最多 ${u.calls} 次调用）`).join('、');
+  // Data services: the number of calls is Amber's business (quota.ts), so it is not shown.
+  return Object.entries(s.services ?? {}).map(([n, u]) => n === 'llm' ? `大模型 llm（把文字交给 Amber 的大模型处理，文字会发给大模型服务商；每次执行最多 ${u.calls} 次）` : autoQuota(n) ? n : `${n}（每次执行最多 ${u.calls} 次调用）`).join('、');
 }
 
 /** Local services a script may call (config: services). Only these addresses are reachable from the sandbox. */
@@ -97,14 +99,17 @@ export function validateScript(s: unknown): Script {
     if (Buffer.byteLength(x.code) > MAX_CODE_BYTES) throw new Error('代码不能超过 64KB');
     // The hard bound (limits.ts TIMEOUT_BOUNDS). What a run really gets is capped again by the admin's maximum at run time.
     const timeoutMs = x.timeoutMs === undefined ? undefined : Math.min(Math.max(Number(x.timeoutMs) || 0, 1000), 1_800_000);
-    if (Array.isArray(x.services)) throw new Error(`services 要写成 {"服务名": {"calls": 次数}}，次数是每次执行最多调用几次（1–${MAX_SERVICE_CALLS}）`);
+    if (Array.isArray(x.services)) throw new Error(`services 要写成 {"服务名": {"calls": 次数}}（data-mcp 写 {} 即可，次数由 Amber 自动调整）`);
     const services: Record<string, ServiceUse> = {};
     if (x.services !== undefined) {
       if (!x.services || typeof x.services !== 'object') throw new Error('services 格式不对');
       for (const [name, u] of Object.entries(x.services as Record<string, unknown>)) {
         if (!SERVICES[name]) throw new Error(`未知的服务 ${name}（可用：${knownServices().join('、') || '无'}）`);
-        const calls = (u as { calls?: unknown })?.calls;
-        if (!Number.isInteger(calls) || (calls as number) < 1 || (calls as number) > MAX_SERVICE_CALLS) throw new Error(`服务 ${name} 的 calls 必须是 1–${MAX_SERVICE_CALLS} 的整数`);
+        // Data services (quota.ts): calls may be left out — Amber sets each run's allowance itself. Written, it is a floor.
+        const given = (u as { calls?: unknown })?.calls;
+        const calls = given === undefined && autoQuota(name) ? 1 : given;
+        const max = autoQuota(name) ? QUOTA_CEILING : MAX_SERVICE_CALLS;
+        if (!Number.isInteger(calls) || (calls as number) < 1 || (calls as number) > max) throw new Error(`服务 ${name} 的 calls 必须是 1–${max} 的整数`);
         services[name] = { calls: calls as number };
       }
     }

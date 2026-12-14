@@ -109,7 +109,7 @@ interface PendingJob { runId?: string; grant?: CallGrant; usedTickets?: Set<stri
   inflight?: Set<import('node:http').ClientRequest>;
   /** Built-in service calls (llm) in flight; aborted when the job ends. */
   aborts?: Set<AbortController>;
-  /** Relay calls left per declared service (D52): at most the declared count, one per token. */
+  /** Relay calls left per declared service (D52): one per ticket the run was given (quota.ts), else the declared count. */
   calls: Record<string, number> }
 
 export class ExecutorHub {
@@ -422,7 +422,7 @@ export class ExecutorHub {
     const envelope = this.signer.sealJob(e.id, e.boxPub, jobId, this.pickupMs * 2, { jobId, runId: input.runId, env: p.env, spec, specHash, input, timeoutMs: script.timeoutMs, allowHosts: opts.allowHosts ?? [], ...(opts.envProof ? { envProof: opts.envProof } : {}) });
     this.store.audit(input.caller.unionId, 'executor.dispatch', { runId: input.runId, executor: e.id, name: e.name, env: p.env, jobId });
     return await new Promise<ScriptResult>(resolve => {
-      const calls = Object.fromEntries(Object.entries(script.services ?? {}).map(([n, u]) => [n, u.calls]));
+      const calls = Object.fromEntries(Object.entries(script.services ?? {}).map(([n, u]) => [n, opts.grant?.tickets[n]?.length ?? u.calls]));
       const job: PendingJob = { runId: input.runId, executorId: e.id, picked: false, resolve, timer: setTimeout(() => {}, 0), calls, ...(opts.grant ? { grant: opts.grant } : {}) };
       const fail = (msg: string, unreachable = false) => this.finish(jobId, { ok: false, content: '', error: msg, ...(unreachable ? { unreachable } : {}) });
       job.timer = setTimeout(() => {
@@ -442,7 +442,7 @@ export class ExecutorHub {
   async runLocal(script: Script, input: ScriptInput, opts: { egress?: string[]; grant?: CallGrant } = {}): Promise<ScriptResult> {
     if (script.env) return { ok: false, content: '', error: '这个应用要在执行端上运行' };
     const jobId = randomUUID();
-    const calls = Object.fromEntries(Object.entries(script.services ?? {}).map(([n, u]) => [n, u.calls]));
+    const calls = Object.fromEntries(Object.entries(script.services ?? {}).map(([n, u]) => [n, opts.grant?.tickets[n]?.length ?? u.calls]));
     const done = new Promise<ScriptResult>(resolve => {
       // The sandbox kills the script at its own timeout; this only covers a run that never comes back.
       const timer = setTimeout(() => this.finish(jobId, { ok: false, content: '', error: '运行没有在时限内结束' }), (script.timeoutMs ?? 60000) + RESULT_GRACE_MS);
