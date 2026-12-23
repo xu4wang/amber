@@ -73,8 +73,8 @@ export interface AppSqlRow {
   tables: string[]; unresolved: string[]; ok: boolean; ranBy: string; firstAt: number; lastAt: number; savedAt: number | null;
 }
 
-/** Something those queries read, or (gap) a sign that the list is not complete. */
-export interface AppSqlDep { kind: 'table' | 'unresolved' | 'gap'; datasource: string | null; name: string }
+/** Something those queries read, a table the code names (in_code), or (gap) a sign that the list is not complete. */
+export interface AppSqlDep { kind: 'table' | 'unresolved' | 'column' | 'in_code' | 'gap'; datasource: string | null; name: string }
 
 /** Something that happened in Amber (src/triggers.ts lists the types); data holds who and what, never run output. */
 export interface EventRow { id: number; type: string; at: number; data: Record<string, unknown> }
@@ -687,11 +687,24 @@ export class Store {
   }
 
   appSqlDepCount(commandId: string): number {
-    return Number((this.db.prepare('SELECT COUNT(*) AS n FROM app_sql_dep WHERE command_id = ?').get(commandId) as { n: number }).n);
+    return Number((this.db.prepare('SELECT COUNT(*) AS n FROM app_sql_dep WHERE command_id = ? AND kind <> \'gap\'').get(commandId) as { n: number }).n);
   }
 
   appSqlDeps(commandId: string): AppSqlDep[] {
     return (this.db.prepare('SELECT kind, datasource, name FROM app_sql_dep WHERE command_id = ? ORDER BY kind, name, datasource').all(commandId) as { kind: AppSqlDep['kind']; datasource: string; name: string }[]).map(d => ({ kind: d.kind, datasource: d.datasource || null, name: d.name }));
+  }
+
+  hasAppSqlGap(commandId: string, name: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM app_sql_dep WHERE command_id = ? AND kind = 'gap' AND name = ?`).get(commandId, name);
+  }
+
+  /** As many as there is room for; the rest leaves a gap. */
+  addAppSqlDeps(commandId: string, deps: AppSqlDep[], max = 5000): void {
+    let room = max - this.appSqlDepCount(commandId);
+    for (const d of deps) {
+      if (room <= 0) { this.addAppSqlDep(commandId, { kind: 'gap', datasource: null, name: 'too_many' }); return; }
+      if (this.addAppSqlDep(commandId, d)) room--;
+    }
   }
 
   dropAppSqlGap(commandId: string, name: string): void {

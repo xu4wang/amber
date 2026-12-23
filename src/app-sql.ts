@@ -40,6 +40,12 @@ const fingerprint = (...parts: unknown[]) => createHmac('sha256', KEY).update(JS
 
 /** Trials with a query that could not be recorded: their gap stays. */
 const failed = new Set<string>();
+/** A query that worked, for the lookup in ClickHouse's own log (app-sql-log.ts). `source`: the data source as sent. */
+export interface Sent { sqlHash: string; queryId: string | null; source: string | null; datasource: string | null; tables: string[] }
+const sentBy = new Map<string, Sent[]>();
+const MAX_LOOKUPS = 1000;
+export const logGap = (sqlHash: string) => `log:${sqlHash.slice(0, 16)}`;
+
 /** Commands whose gap could not even be written (database full): not complete for as long as this process lives. */
 const unwritten = new Set<string>();
 
@@ -61,9 +67,18 @@ export function openSql(store: Store, runId: string | undefined, service: string
   } catch (e) { failed.add(runId); if (id) unwritten.add(id); log('not opened', runId, (e as Error).message); }
 }
 
-/** The trial ended. */
-export function closeSql(store: Store, runId: string, commandId: string): void {
+/** What was recorded for this app may still be added to: it was not dropped, nor went live for its creator only. */
+export const usable = (store: Store, commandId: string): boolean => {
+  const c = store.getCommand(commandId);
+  return !!c && !c.selfApproved && store.appSqlCount(commandId) > 0;
+};
+
+/** The trial ended. Returns its queries that still have to be looked up in ClickHouse's log. */
+export function closeSql(store: Store, runId: string, commandId: string): Sent[] {
+  const sent = sentBy.get(runId) ?? [];
+  sentBy.delete(runId);
   try { if (!failed.delete(runId)) store.dropAppSqlGap(commandId, `open:${runId}`); } catch (e) { log('not closed', runId, (e as Error).message); }
+  return sent;
 }
 
 /** `mask`: hides the values of the run's secrets. */
@@ -81,10 +96,11 @@ export function recordSql(store: Store, runId: string | undefined, service: stri
     const source = typeof q.datasource === 'string' ? q.datasource : null, datasource = source && mask(source).slice(0, 100);
     const sqlHash = fingerprint(c.id, service, source, q.sql);
     const before = store.appSqlOk(c.id, sqlHash);
-    // This very query already worked: what it reads is known, whatever the answer is this time.
-    if (before) return;
+    const { ok, queryId } = answered(answer);
+    // This very query already worked: what it reads is known, whatever the answer is this time. Only its columns may not be.
+    if (before && !(ok && store.hasAppSqlGap(c.id, logGap(sqlHash)))) return;
     const sql = hideCredentials(mask(q.sql));
-    const ok = answered(answer), refused = `refused:${sqlHash.slice(0, 16)}`;
+    const refused = `refused:${sqlHash.slice(0, 16)}`;
     const found = sqlTables(q.sql);
     // A name with a secret in it is not kept as it is, and what is left of it names no table.
     const tables = found.tables.filter(t => mask(t) === t);
@@ -92,12 +108,17 @@ export function recordSql(store: Store, runId: string | undefined, service: stri
     const deps: AppSqlDep[] = ok
       ? [...tables.map(name => ({ kind: 'table' as const, datasource, name })), ...unresolved.map(name => ({ kind: 'unresolved' as const, datasource, name }))]
       : [{ kind: 'gap', datasource: null, name: refused }];
+    if (ok) {
+      const list = sentBy.get(runId) ?? [];
+      if (list.length < MAX_LOOKUPS) sentBy.set(runId, [...list, { sqlHash, queryId, source, datasource, tables }]);
+    }
+    if (before) return;
     store.atomically(() => {
       let added = 0;
       const room = MAX_DEPS - store.appSqlDepCount(c.id);
       if (deps.length > room) store.addAppSqlDep(c.id, { kind: 'gap', datasource: null, name: 'too_many' });
       for (const d of deps.slice(0, Math.max(0, room))) if (store.addAppSqlDep(c.id, d)) added++;
-      if (ok) store.dropAppSqlGap(c.id, refused);
+      if (ok) { store.dropAppSqlGap(c.id, refused); store.addAppSqlDep(c.id, { kind: 'gap', datasource: null, name: logGap(sqlHash) }); }
       const n = before === undefined ? store.appSqlCount(c.id) : 0;
       if (n < MAX_KEPT || (ok && added && n < MAX_KEPT_NEW)) {
         store.addAppSql({ commandId: c.id, specHash: c.specHash, sqlHash, service, datasource, sql: sql.length > MAX_TEXT ? `${sql.slice(0, MAX_TEXT)}\n-- （太长，只保存了前 ${MAX_TEXT} 个字符）` : sql, tables, unresolved, ok, ranBy: run.callerUnionId, savedAt: c.status === 'pending' ? Date.now() : null });
@@ -119,14 +140,24 @@ export function maskValues(values: string[]): (s: string) => string {
 }
 
 /** data-mcp answers 200 for refused queries too; only `status: success` means it ran. Too big to relay: it ran. */
-function answered(a: Answer): boolean {
-  if (!a.ok) return a.error === 'too_large';
-  if (a.status !== 200) return false;
-  try { return (JSON.parse(Buffer.from(a.body ?? '', 'base64').toString('utf8')) as { status?: unknown }).status === 'success'; } catch { return false; }
+function answered(a: Answer): { ok: boolean; queryId: string | null } {
+  const no = { ok: false, queryId: null };
+  if (!a.ok) return { ok: a.error === 'too_large', queryId: null };
+  if (a.status !== 200) return no;
+  try {
+    const r = JSON.parse(Buffer.from(a.body ?? '', 'base64').toString('utf8')) as { status?: unknown; query_id?: unknown };
+    return r.status === 'success' ? { ok: true, queryId: typeof r.query_id === 'string' && /^[\w-]{1,100}$/.test(r.query_id) ? r.query_id : null } : no;
+  } catch { return no; }
 }
 
 export interface AppSql {
   queries: AppSqlRow[]; tables: string[]; unresolved: string[];
+  /** `db.table.column`, from ClickHouse's log. */
+  columns: string[];
+  /** Every query was found in that log. False: `columns` may lack some. */
+  columnsComplete: boolean;
+  /** Tables the code names that no trial read: perhaps a branch nobody tried. */
+  maybe: string[];
   /** The same with the data source each was read from. */
   deps: AppSqlDep[];
   /** Every query sent was recorded and worked. False: something may be missing from `tables`. */
@@ -135,12 +166,51 @@ export interface AppSql {
   refused: number;
 }
 
+/** Tables written out in the code: after FROM or JOIN, or in a database the app reads from. */
+export function tablesInCode(code: string, tables: string[]): string[] {
+  const dbs = new Set(tables.map(t => t.split('.')[0]).filter(d => d !== 'system'));
+  const out = new Set<string>();
+  const N = '[`"]?([\\p{L}_][\\p{L}\\p{N}_]*)[`"]?';
+  for (const m of code.matchAll(new RegExp(`\\b(?:from|join)\\s+${N}\\.${N}(?![\\p{L}\\p{N}_.])(?!\\s+import\\b)`, 'giu'))) if (m[1].toLowerCase() !== 'system') out.add(`${m[1]}.${m[2]}`);
+  for (const m of code.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_.])([\\p{L}_][\\p{L}\\p{N}_]*)\\.([\\p{L}_][\\p{L}\\p{N}_]*)(?![\\p{L}\\p{N}_({])`, 'gu'))) if (dbs.has(m[1])) out.add(`${m[1]}.${m[2]}`);
+  return [...out];
+}
+
+/** For the reviewers: what the app reads and what the trials may have missed. Undefined: it does not query the warehouse. */
+export function reviewNote(store: Store, c: { id: string; script: { code: string; services?: Record<string, unknown> } }): { section: string; warning?: string } | undefined {
+  if (!Object.keys(c.script.services ?? {}).some(recordsSql)) return undefined;
+  const s = draftSql(store, c.id);
+  const list = (l: string[], max: number) => l.slice(0, max).map(t => t.replace(/[`\s|]/g, ' ')).join('、') + (l.length > max ? ` 等 ${l.length} 个` : '');
+  const code = (l: string[]) => l.map(t => `- \`${t.replace(/[`\n]/g, ' ')}\``).join('\n');
+  const why = [
+    s.maybe.length ? `代码里写到、但试运行没有查到的表：${list(s.maybe, 10)}` : '',
+    s.unresolved.length ? `认不出是哪张表：${list(s.unresolved, 10)}` : '',
+    s.refused ? `有 ${s.refused} 条查询没有成功` : '',
+    !s.queries.length ? '试运行没有查过数据' : !s.complete && !s.refused ? '有的查询没有记全，或和 CK 日志对不上' : '',
+  ].filter(Boolean);
+  const cols = new Map<string, string[]>();
+  for (const x of s.columns) { const t = s.tables.filter(t => x.startsWith(`${t}.`)).sort((a, b) => b.length - a.length)[0]; if (t) cols.set(t, [...cols.get(t) ?? [], x.slice(t.length + 1)]); }
+  const section = [
+    '## 查 CK 用到的表和字段',
+    '试运行时实际查到的。没试到的条件不在里面。',
+    s.tables.length ? s.tables.map(t => `- \`${t.replace(/[`\n]/g, ' ')}\`${cols.has(t) ? `：${cols.get(t)!.map(x => `\`${x.replace(/[`\n]/g, ' ')}\``).join('、')}` : ''}`).join('\n') : '（无）',
+    s.queries.length && !s.columnsComplete ? '字段可能不全：有的查询在 CK 日志里还没有找到。' : '',
+    s.maybe.length ? `**⚠️ 可能漏了的表**：代码里写到，但试运行没有查到。请让创建人换个条件再试运行一次，或确认用不到。\n\n${code(s.maybe)}` : '',
+    s.unresolved.length ? `**⚠️ 认不出是哪张表**\n\n${code(s.unresolved)}` : '',
+    why.length && !s.maybe.length && !s.unresolved.length ? `**⚠️ 可能不全**：${why.join('；')}。` : '',
+  ].filter(Boolean).join('\n\n');
+  return { section, ...(why.length ? { warning: `⚠️ 查 CK 的表可能不全。${why.join('；')}。请让创建人补试，或确认用不到。` } : {}) };
+}
+
 /** What this version sent on its trial runs so far. */
 export function draftSql(store: Store, commandId: string): AppSql {
   const all = store.appSqlDeps(commandId);
   const names = (kind: AppSqlDep['kind']) => [...new Set(all.filter(d => d.kind === kind).map(d => d.name))].sort();
-  const gaps = names('gap');
-  return { queries: store.appSqlOf(commandId), tables: names('table'), unresolved: names('unresolved'), deps: all.filter(d => d.kind !== 'gap'), complete: !gaps.length && !unwritten.has(commandId), refused: gaps.filter(g => g.startsWith('refused:')).length };
+  const gaps = names('gap').filter(g => !g.startsWith('log:')), tables = names('table');
+  const code = store.getCommand(commandId)?.script.code ?? '';
+  return { queries: store.appSqlOf(commandId), tables, unresolved: names('unresolved'), columns: names('column'), columnsComplete: !all.some(d => d.kind === 'gap' && d.name.startsWith('log:')),
+    maybe: [...new Set([...names('in_code'), ...tablesInCode(code, tables)])].filter(t => !tables.includes(t) && !(t.endsWith('_local') && tables.includes(t.slice(0, -6)))).sort(),
+    deps: all.filter(d => d.kind !== 'gap' && d.kind !== 'in_code'), complete: !gaps.length && !unwritten.has(commandId), refused: gaps.filter(g => g.startsWith('refused:')).length };
 }
 
 /** What was kept for this version, or undefined when nothing was: approved before Amber kept SQL, or no trial sent

@@ -1398,6 +1398,8 @@ function sqlPanel(s) {
   return `<dl class="kv">
       <dt>用到的表</dt><dd>${s.tables.length ? list(s.tables) : '无'}</dd>${s.unresolved.length ? `
       <dt>认不出的表</dt><dd>${list(s.unresolved)}</dd>` : ''}
+      <dt>用到的字段</dt><dd>${s.columns.length ? list(s.columns) : '无'}${s.columnsComplete ? '' : '（可能不全）'}</dd>${s.maybe.length ? `
+      <dt>可能漏了的表</dt><dd>${list(s.maybe)}（代码里有，试运行没查到）</dd>` : ''}
       ${s.complete ? '' : `<dt>可能不全</dt><dd>${s.refused ? `有 ${s.refused} 条查询没有成功，没算进上面的表` : '有的查询没有记下来'}</dd>`}
       <dt>保存时间</dt><dd>${s.savedAt ? fmtTime(s.savedAt) : ''}</dd>
     </dl>

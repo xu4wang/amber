@@ -360,7 +360,22 @@ export class ExecutorHub {
       } finally { aborts.delete(ac); }
     }
     openSql(this.store, j.runId, name, method, path);
-    const answer: Relayed = await new Promise(resolve => {
+    const answer = await this.request(d, name, method, path, headers, body, inflight);
+    recordSql(this.store, j.runId, name, method, path, body, answer, j.grant?.mask);
+    return answer;
+  }
+
+  /** A query of Amber's own to a data service, with a token already signed for it. The answer's JSON. */
+  async ask(name: string, token: string, path: string, data: unknown): Promise<any> {
+    const d = serviceDef(name);
+    if (!d || d.builtin) throw new Error(`service ${name} is not configured`);
+    const a = await this.request(d, name, 'POST', path, { authorization: `Amber ${token}`, 'content-type': 'application/json' }, Buffer.from(JSON.stringify(data)), new Set());
+    if (!a.ok || a.status !== 200) throw new Error(`${name}: ${a.error ?? a.status}`);
+    return JSON.parse(Buffer.from(a.body ?? '', 'base64').toString('utf8'));
+  }
+
+  private request(d: NonNullable<ReturnType<typeof serviceDef>>, name: string, method: string, path: string, headers: Record<string, string>, body: Buffer, inflight: Set<import('node:http').ClientRequest>): Promise<Relayed> {
+    return new Promise(resolve => {
       const req = httpRequest({ ...(d.unixSocket ? { socketPath: d.unixSocket } : { host: '127.0.0.1', port: d.tcpPort }), method, path, headers: { ...headers, 'content-length': String(body.length) }, timeout: RELAY_TIMEOUT_MS }, res => {
         const chunks: Buffer[] = [];
         let n = 0;
@@ -373,8 +388,6 @@ export class ExecutorHub {
       req.on('error', err => resolve({ ok: false, error: 'service_unavailable', message: `服务 ${name} 不可用：${err.message}` }));
       req.end(body);
     });
-    recordSql(this.store, j.runId, name, method, path, body, answer, j.grant?.mask);
-    return answer;
   }
 
   private finish(jobId: string, r: ScriptResult): void {

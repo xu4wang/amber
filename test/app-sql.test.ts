@@ -5,8 +5,11 @@ import { createServer } from 'node:http';
 import { makeEnv, activate, script, urlButton, GROUP } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
 import { secretVault } from '../src/engine.ts';
+import { LOG_WAITS, settled } from '../src/app-sql-log.ts';
 import { hideCredentials, sqlTables } from '../src/sql-tables.ts';
-import { MAX_KEPT, MAX_DEPS, openSql, closeSql, recordSql, draftSql, savedSql, maskValues } from '../src/app-sql.ts';
+import { MAX_KEPT, MAX_DEPS, openSql, closeSql, recordSql, draftSql, savedSql, reviewNote, tablesInCode, maskValues } from '../src/app-sql.ts';
+
+LOG_WAITS.list = [0.02, 0.02, 0.02];
 
 const T = (sql: string) => sqlTables(sql).tables;
 const U = (sql: string) => sqlTables(sql).unresolved;
@@ -439,4 +442,108 @@ test('a draft whose SQL cannot be kept stays a draft', async () => {
     assert.equal(store.getCommand(r.id)!.status, 'draft');
     assert.ok(!store.appSqlDeps(r.id).some(d => d.name.startsWith('open:')), 'the trial closed its gap');
   } finally { await env.close(); w.close(); }
+});
+
+/** data-mcp with ClickHouse's log behind it. `late`: how many lookups find nothing at first. */
+async function warehouseWithLog(opts: { late?: number; refuseLog?: boolean; log: (sql: string) => { tables: string[]; columns: string[] }; exists?: string[] }) {
+  const ran = new Map<string, string>(), seen: { sql: string; sub: string; channel: string }[] = [];
+  let n = 0, late = opts.late ?? 0;
+  const srv = createServer((req, res) => {
+    let b = '';
+    req.on('data', c => b += c).on('end', () => {
+      const { sql } = JSON.parse(b), claims = JSON.parse(Buffer.from(String(req.headers.authorization).split('.')[1], 'base64url').toString());
+      seen.push({ sql, sub: claims.sub, channel: claims.channel });
+      const ids = [...sql.matchAll(/'(q_\d+)'/g)].map((m: any) => m[1]);
+      const out = sql.includes('system.tables') ? { status: 'success', rows: (opts.exists ?? []).filter(x => sql.includes(`'${x.split('.')[1]}'`)).map(x => ({ database: x.split('.')[0], name: x.split('.')[1] })) }
+        : sql.includes('system.query_log') ? (opts.refuseLog ? { status: 'forbidden' } : { status: 'success', rows: late-- > 0 ? [] : ids.map(id => ({ query_id: id, ...opts.log(ran.get(id)!) })) })
+        : (ran.set(`q_${++n}`, sql), { status: 'success', query_id: `q_${n}`, rows: [] });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(out));
+    });
+  });
+  const port = await new Promise<number>(r => srv.listen(0, '127.0.0.1', () => r((srv.address() as { port: number }).port)));
+  return { seen, services: { 'data-mcp': { audience: 'data-mcp', tcpPort: port } }, close: () => { srv.close(); srv.closeAllConnections?.(); } };
+}
+/** Chinese names in, real table and column out; the refund table only when asked for. */
+const bill = `import json,sys,urllib.request
+i=json.load(sys.stdin); p=i["params"]; s=i["services"]["data-mcp"]; toks=iter(s["tokens"])
+op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def q(sql):
+    op.open(urllib.request.Request("http://127.0.0.1:%d/amber/query" % s["tcpPort"], data=json.dumps({"sql":sql}).encode(), headers={"Authorization":"Amber "+next(toks),"Content-Type":"application/json"}), timeout=10).read()
+t={"上账明细":"bill_detail","退款":"refund_detail"}; c={"上账成功金额":"amount_ok"}
+q("SELECT sum(" + c[p["metric"]] + ") FROM dw." + t[p["table"]])
+print("ok")`;
+const billDraft = (name: string) => ({ chatId: GROUP, chatType: 'group', name, params: [{ name: 'table', required: true }, { name: 'metric', required: true }], script: script(bill, { services: { 'data-mcp': {} } }) });
+const BILL = { table: '上账明细', metric: '上账成功金额' };
+const billLog = (sql: string) => { const t = /dw\.\w+/.exec(sql)![0]; return { tables: [t, `${t}_local`], columns: [`${t}.amount_ok`, `${t}.ds`, `${t}_local.amount_ok`, `${t}_local.ds`] }; };
+
+test('columns come from ClickHouse\'s log, as the person who tried it; tables only the code names are shown to the reviewers', async () => {
+  const w = await warehouseWithLog({ late: 1, log: billLog, exists: ['dw.bill_detail', 'dw.refund_detail', 'dw_backup.refund_detail', 'dw.bill_detail_local'] });
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    const r = await env.submit(billDraft('上账'));
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id }, BILL);
+    await env.waitFor(() => store.getMeta(r.id).trialBy);
+    // Submitted at once: the submission waits for the log.
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
+    await env.waitFor(() => env.fake.approvals.size > 0);
+    const s = savedSql(store, { id: r.id })!;
+    assert.deepEqual([s.tables, s.columns, s.maybe, s.complete, s.columnsComplete], [['dw.bill_detail'], ['dw.bill_detail.amount_ok', 'dw.bill_detail.ds'], ['dw.refund_detail'], true, true]);
+    assert.ok(w.seen.length >= 4 && w.seen.every(x => x.sub === env.bob.unionId && x.channel.endsWith('.trial')), 'nobody else\'s identity');
+    assert.ok(s.queries.every(q => !q.sql.includes('query_log')), 'Amber\'s own lookups are not the app\'s');
+    const form = [...env.fake.approvals.values()].pop()!.form!;
+    assert.match(form, /可能不全.*dw\.refund_detail/);
+    assert.doesNotMatch(form, /SELECT/);
+    const note = reviewNote(store, store.getCommand(r.id)!)!;
+    assert.match(note.section, /`dw\.bill_detail`：`amount_ok`、`ds`/);
+    assert.match(note.section, /可能漏了的表[^]*dw\.refund_detail/);
+    assert.doesNotMatch(FakeFeishu.text(env.fake.cardOf(r.claimMessageId)), /可能漏|表可能不全|用到的表/, 'the creator is not told');
+  } finally { await env.close(); w.close(); }
+});
+
+test('everything tried: no warning. Log out of reach: columns not complete, a later trial makes up for it', async () => {
+  const opts = { log: billLog, exists: ['dw.bill_detail', 'dw.refund_detail'], refuseLog: true };
+  const w = await warehouseWithLog(opts);
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    const r = await env.submit(billDraft('全试'));
+    const go = async (form: Record<string, string>) => {
+      store.setMeta(r.id, { trialBy: null });
+      await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id }, form);
+      await env.waitFor(() => store.getMeta(r.id).trialBy);
+      await settled(r.id, 5000);
+    };
+    await go(BILL);
+    let s = draftSql(store, r.id);
+    assert.deepEqual([s.tables, s.columns, s.complete, s.columnsComplete, s.maybe], [['dw.bill_detail'], [], true, false, ['dw.refund_detail']]);
+    opts.refuseLog = false;
+    await go(BILL);
+    await go({ ...BILL, table: '退款' });
+    s = draftSql(store, r.id);
+    assert.deepEqual([s.tables, s.columns.length, s.columnsComplete, s.maybe], [['dw.bill_detail', 'dw.refund_detail'], 4, true, []]);
+    assert.equal(reviewNote(store, store.getCommand(r.id)!)!.warning, undefined);
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_drop', c: r.id });
+    assert.equal(store.appSqlDeps(r.id).length, 0);
+  } finally { await env.close(); w.close(); }
+});
+
+test('the log and the SQL disagree: not complete', async () => {
+  const w = await warehouseWithLog({ log: () => ({ tables: ['dw.other'], columns: ['dw.other.x'] }) });
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    const r = await env.submit(billDraft('不一致'));
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id }, BILL);
+    await env.waitFor(() => store.getMeta(r.id).trialBy);
+    await settled(r.id, 5000);
+    const s = draftSql(store, r.id);
+    assert.deepEqual([s.tables, s.complete], [['dw.bill_detail', 'dw.other'], false]);
+    assert.match(reviewNote(store, store.getCommand(r.id)!)!.warning!, /对不上/);
+  } finally { await env.close(); w.close(); }
+});
+
+test('tables written out in the code', () => {
+  assert.deepEqual(tablesInCode('from os.path import join\nfrom a.b import c\nq("SELECT x FROM dw.a JOIN `dw`.`b` ON 1")\nT = "dw.c_d"\nz = dw.get(1)\nfoo.bar', ['dw.a']).sort(), ['dw.a', 'dw.b', 'dw.c_d']);
 });

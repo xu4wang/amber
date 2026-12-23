@@ -165,7 +165,7 @@ function sqlView(store: Store, c: CommandRow, unionId: string, deps: WebDeps): o
   const s = savedSql(store, c);
   if (!s) return { sql: null };
   const ran = s.queries.filter(q => q.ok);
-  return { sql: { tables: s.tables, unresolved: s.unresolved, complete: s.complete, refused: s.refused, savedAt: s.queries[0]?.savedAt ?? null, total: ran.length, queries: ran.slice(0, 50).map(q => ({ sql: q.sql.slice(0, 20_000), datasource: q.datasource, tables: q.tables })) } };
+  return { sql: { tables: s.tables, unresolved: s.unresolved, columns: s.columns, columnsComplete: s.columnsComplete, maybe: s.maybe, complete: s.complete, refused: s.refused, savedAt: s.queries[0]?.savedAt ?? null, total: ran.length, queries: ran.slice(0, 50).map(q => ({ sql: q.sql.slice(0, 20_000), datasource: q.datasource, tables: q.tables })) } };
 }
 
 const runTimes = new Map<string, number[]>();

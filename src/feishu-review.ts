@@ -18,7 +18,7 @@ export interface ReviewConfig {
 
 const FENCE = '`'.repeat(3);
 
-type DocOpts = { creator: string; submittedBy?: string; trial?: string; prev?: CommandRow; listing?: boolean; listed?: boolean };
+type DocOpts = { creator: string; submittedBy?: string; trial?: string; prev?: CommandRow; listing?: boolean; listed?: boolean; tables?: string };
 
 function docMarkdown(c: CommandRow, opts: DocOpts): string {
   const params = c.params.length
@@ -57,6 +57,7 @@ function docMarkdown(c: CommandRow, opts: DocOpts): string {
     `## 参数\n\n${params}`,
     code,
     trial,
+    opts.tables ?? '',
     '## 审批记录\n\n审批在飞书「审批」里进行；结果由 Amber 追加到这里。',
   ].filter(Boolean).join('\n\n');
 }
@@ -106,7 +107,7 @@ export class FeishuReview {
   }
 
   /** Starts a 会签 approval with the given reviewers. Returns the instance code. */
-  async startApproval(c: CommandRow, initiatorOpenId: string, reviewerOpenIds: string[], docUrl: string, creatorLabel: string, prev?: CommandRow, listing = false): Promise<string> {
+  async startApproval(c: CommandRow, initiatorOpenId: string, reviewerOpenIds: string[], docUrl: string, creatorLabel: string, prev?: CommandRow, listing = false, warning = ''): Promise<string> {
     const a = this.cfg.approval!;
     const text = [
       listing ? '申请上架到 Amber Store：上架后别人可以安装自己的一份，安装不再审批。请额外检查有没有写死只适用于某个群的内容。' : '',
@@ -118,6 +119,7 @@ export class FeishuReview {
       c.script.env ? `执行位置：${executorHub()?.describe(c.script.env) ?? c.script.env}` : '',
       `创建人：${creatorLabel}`,
       `版本：${c.specHash.slice(0, 12)}`,
+      warning,
       `完整代码与试运行结果：${docUrl}`,
     ].filter(Boolean).join('\n');
     const r = await this.req('POST', '/open-apis/approval/v4/instances', {

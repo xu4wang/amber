@@ -8,7 +8,8 @@ import { randomUUID } from 'node:crypto';
 import type { Store, CommandRow, ParamDef, Script, CommandOptions } from './db.ts';
 import { normalizeOptions } from './db.ts';
 import { computeSpecHash } from './db.ts';
-import { draftSql } from './app-sql.ts';
+import { draftSql, reviewNote } from './app-sql.ts';
+import { settled } from './app-sql-log.ts';
 import { validateScript, describeServices, parseEnv } from './runner.ts';
 import { getLimits, fmtDuration, LONG_RUN_MS } from './limits.ts';
 import { describeSecrets } from './secrets.ts';
@@ -176,11 +177,12 @@ export function claimCard(c: CommandRow, trial?: { by?: string; blocks?: Block[]
   return shell(prev ? `待认领（新版本）：${c.name}` : `待认领：${c.name}`, 'orange', els);
 }
 
-export function reviewCard(c: CommandRow, creatorOpenIdForReviewer: string | undefined, state: { approved: number; total: number; mine?: string; policy?: 'all' | 'any' }): object {
+export function reviewCard(c: CommandRow, creatorOpenIdForReviewer: string | undefined, state: { approved: number; total: number; mine?: string; policy?: 'all' | 'any'; warning?: string }): object {
   const els: unknown[] = [
     { tag: 'markdown', content: `请审核这个应用。需要 **${reviewRuleText(state.policy ?? 'all', state.total)}**通过才生效，目前已通过 ${state.approved} 位。` },
     { tag: 'markdown', content: specSummary(c) },
     ...codePanels(c),
+    ...(state.warning ? [{ tag: 'markdown', content: sanitizeMarkdown(state.warning, 1500) }] : []),
     { tag: 'markdown', content: `**创建人**：${person(creatorOpenIdForReviewer)}　**spec**：\`${c.specHash.slice(0, 12)}\`` },
   ];
   if (state.mine === 'approve') els.push({ tag: 'markdown', content: '✅ 你已通过' });
@@ -209,6 +211,8 @@ export function reviewPassed(policy: 'all' | 'any', reviewers: string[], approve
   const has = (r: string) => (approved instanceof Set ? approved.has(r) : approved.includes(r));
   return reviewers.length > 0 && (policy === 'any' ? reviewers.some(has) : reviewers.every(has));
 }
+
+const SQL_LOG_WAIT_MS = 25_000;
 
 export class Flow {
   private client: lark.Client;
@@ -570,8 +574,11 @@ export class Flow {
         try {
           const creator = (await this.nameOf(caller.unionId)) ?? '认领人';
           const prevC = this.prevOf(c.id);
-          const doc = await this.review.createDoc(fresh, { creator, submittedBy: meta.submittedBy, trial: this.store.lastTrialResult(c.id), prev: prevC, listed: !!prevC && this.isListed(prevC) });
-          const instance = await this.review.startApproval(fresh, caller.openId!, this.reviewerOpenIds, doc.url, creator, this.prevOf(c.id));
+          // Submitted right after the trial: ClickHouse's log may be a few seconds behind.
+          await settled(c.id, SQL_LOG_WAIT_MS);
+          const note = reviewNote(this.store, fresh);
+          const doc = await this.review.createDoc(fresh, { tables: note?.section, creator, submittedBy: meta.submittedBy, trial: this.store.lastTrialResult(c.id), prev: prevC, listed: !!prevC && this.isListed(prevC) });
+          const instance = await this.review.startApproval(fresh, caller.openId!, this.reviewerOpenIds, doc.url, creator, this.prevOf(c.id), false, note?.warning);
           this.store.setReview(c.id, { instance, docUrl: doc.url, docId: doc.docId });
           this.store.audit(caller.unionId, 'review.feishu_started', { id: c.id, instance, doc: doc.url });
           log('feishu review started', c.id, instance);
@@ -587,8 +594,10 @@ export class Flow {
           throw new AmberError('feishu_review_failed', `发起飞书审批失败：${(e as Error).message.slice(0, 200)}`);
         }
       }
+      await settled(c.id, SQL_LOG_WAIT_MS);
+      const warning = reviewNote(this.store, fresh)?.warning;
       for (const r of this.reviewers) {
-        try { await this.send({ unionId: r }, reviewCard(fresh, caller.openId, { approved: 0, total: this.reviewers.length, policy: this.policy })); }
+        try { await this.send({ unionId: r }, reviewCard(fresh, caller.openId, { warning, approved: 0, total: this.reviewers.length, policy: this.policy })); }
         catch (e: any) { log('review card send failed', r.slice(0, 8), e?.response?.data?.code ?? e?.message); }
       }
       emitEvent('app.review_started', appEvent(fresh, { newVersion: !!this.prevOf(c.id) }));
