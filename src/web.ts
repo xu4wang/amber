@@ -160,13 +160,18 @@ async function target(store: Store, deps: WebDeps, unionId: string, scope: strin
 
 /** The warehouse SQL kept for this version: only admins see it. Creators are not told about it, and
  *  it can carry merchant numbers and the like. `sql: null` = the app queries the warehouse but nothing was kept. */
+/** Who submitted this version (or the one it was copied from) for review: only admins see it. */
+function submissionView(store: Store, c: CommandRow, unionId: string, deps: WebDeps): object {
+  return deps.isAdmin(unionId) ? { submission: store.getSubmission(store.getMeta(c.id).sqlFrom ?? c.id) ?? null } : {};
+}
+
 function sqlView(store: Store, c: CommandRow, unionId: string, deps: WebDeps): object {
   if (!Object.keys(c.script.services ?? {}).some(recordsSql) || !deps.isAdmin(unionId)) return {};
   const s = savedSql(store, c);
   if (!s) return { sql: null };
   const seen = new Set<string>();
   const ran = s.queries.filter(q => q.ok && !seen.has(q.sql) && seen.add(q.sql));
-  return { sql: { tables: s.tables, unresolved: s.unresolved, columns: s.columns, columnsComplete: s.columnsComplete, maybe: s.maybe, complete: s.complete, refused: s.refused, savedAt: s.queries[0]?.savedAt ?? null, savedBy: s.queries[0]?.savedByName ?? s.queries[0]?.savedBy ?? null, total: ran.length, queries: ran.slice(0, 50).map(q => ({ sql: q.sql.slice(0, 20_000), datasource: q.datasource, tables: q.tables })) } };
+  return { sql: { tables: s.tables, unresolved: s.unresolved, columns: s.columns, columnsComplete: s.columnsComplete, maybe: s.maybe, complete: s.complete, refused: s.refused, savedAt: s.queries[0]?.savedAt ?? null, total: ran.length, queries: ran.slice(0, 50).map(q => ({ sql: q.sql.slice(0, 20_000), datasource: q.datasource, tables: q.tables })) } };
 }
 
 const runTimes = new Map<string, number[]>();
@@ -511,7 +516,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           const review = store.getReview(c.id);
           return json(res, 200, { ok: true, id: c.id, name: c.name, specHash: c.specHash, createdAt: c.createdAt,
             script: { kind: c.script.kind, lang: c.script.lang, network: !!c.script.network, services: c.script.services ?? {}, secrets: c.script.secrets ?? [], secretsOptional: !!c.script.secretsOptional, interpreter: c.script.interpreter ?? null, env: c.script.env ?? null, larkUser: !!c.script.larkUser, toAgent: !!c.script.toAgent, timeoutMs: c.script.timeoutMs ?? null, timeoutLabel: timeoutLabel(c.script.timeoutMs, getLimits(store)), code: c.script.code },
-            params: c.params, options: c.options, reviewDocUrl: review.docUrl ?? null, ...sqlView(store, c, who.unionId, deps),
+            params: c.params, options: c.options, reviewDocUrl: review.docUrl ?? null, ...sqlView(store, c, who.unionId, deps), ...submissionView(store, c, who.unionId, deps),
             history: store.versionsOf(c.id).map(v => ({ id: v.id, specHash: v.specHash, createdAt: v.createdAt, reviewDocUrl: store.getReview(v.id).docUrl ?? null })) });
         }
         if (req.method !== 'POST') return json(res, 404, { ok: false, error: 'not_found' });

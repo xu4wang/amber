@@ -229,6 +229,8 @@ export class Flow {
   review?: FeishuReview;
   reviewerOpenIds: string[] = [];
   nameOf: (unionId: string) => Promise<string | undefined> = async () => undefined;
+  /** The name as it is now, not a remembered one. */
+  nameNow: (unionId: string) => Promise<string | undefined> = async () => undefined;
 
   constructor(client: lark.Client, store: Store, reviewerEmails: string[]) {
     this.client = client;
@@ -521,6 +523,8 @@ export class Flow {
 
   /** Claim-card actions. `caller.chatId` is the chat where the card was clicked. */
   async onClaimAction(action: string, cmdId: string, caller: Caller, facts: CallerFacts, form: Record<string, string> = {}): Promise<object> {
+    // Before the draft is read: nothing may come between its checks and its new status.
+    const name = action === 'claim_submit' ? await this.nameNow(caller.unionId).catch(() => undefined) : undefined;
     const c = this.store.getCommand(cmdId);
     if (!c || c.status !== 'draft') return shell('Amber', 'grey', [{ tag: 'markdown', content: '这张认领卡已失效（草稿已提交、丢弃或不存在）。' }]);
     const meta = this.store.getMeta(c.id);
@@ -575,16 +579,14 @@ export class Flow {
         if (this.reviewerOpenIds.length !== this.reviewers.length) throw new AmberError('no_reviewers', '审核人名单无法解析成飞书账号，暂时不能提交审核');
       }
       this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
-      // Together: a draft whose SQL could not be kept stays a draft.
-      const kept = this.store.atomically(() => { this.store.setStatus(c.id, 'pending'); return this.store.saveAppSql(c.id, caller.unionId); });
+      // Together: a draft whose SQL or submitter could not be kept stays a draft.
+      const kept = this.store.atomically(() => { this.store.setStatus(c.id, 'pending'); this.store.setSubmission(c.id, { unionId: caller.unionId, name }); return this.store.saveAppSql(c.id, true); });
       if (kept) this.store.audit(caller.unionId, 'sql.save', { id: c.id, specHash: c.specHash, queries: kept, tables: draftSql(this.store, c.id).tables });
       this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash });
       const fresh = this.store.getCommand(c.id)!;
-      const name = await this.nameOf(caller.unionId).catch(() => undefined);
-      if (name && kept) try { this.store.nameAppSqlSaver(c.id, name); } catch (e) { log('submitter not named', c.id, (e as Error).message); }
       if (this.review?.enabled) {
         try {
-          const creator = name ?? '认领人';
+          const creator = name ?? (await this.nameOf(caller.unionId)) ?? '认领人';
           const prevC = this.prevOf(c.id);
           // Submitted right after the trial: ClickHouse's log may be a few seconds behind.
           await settled(c.id, SQL_LOG_WAIT.ms);
@@ -602,8 +604,7 @@ export class Flow {
           ]);
         } catch (e) {
           // Roll back to draft so the claimer can retry.
-          this.store.setStatus(c.id, 'draft');
-          this.store.saveAppSql(c.id, false);
+          this.store.atomically(() => { this.store.setStatus(c.id, 'draft'); this.store.setSubmission(c.id, null); this.store.saveAppSql(c.id, false); });
           log('feishu review failed', (e as Error).message);
           throw new AmberError('feishu_review_failed', `发起飞书审批失败：${(e as Error).message.slice(0, 200)}`);
         }

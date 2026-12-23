@@ -20,7 +20,7 @@ function tokens(sql: string): Tok[] {
   while (i < n) {
     const c = sql[i], s = i;
     if (/\s/.test(c)) { i++; continue; }
-    if (c === '#' && (sql[i + 1] === ' ' || sql[i + 1] === '!') || c === '-' && sql[i + 1] === '-') { while (i < n && sql[i] !== '\n') i++; continue; }
+    if (c === '#' && (sql[i + 1] === ' ' || sql[i + 1] === '!') || c === '-' && sql[i + 1] === '-' || c === '/' && sql[i + 1] === '/') { while (i < n && sql[i] !== '\n') i++; continue; }
     if (c === '/' && sql[i + 1] === '*') {
       let depth = 1;
       i += 2;
@@ -41,6 +41,23 @@ function tokens(sql: string): Tok[] {
       out.push(c === "'" ? { t: 'str', v, s, e: i } : { t: 'id', v, quoted: true, s, e: i });
       continue;
     }
+    // Curly quotes: ‘text’ and “name”, without escapes.
+    if (c === '‘' || c === '“') {
+      const end = sql.indexOf(c === '‘' ? '’' : '”', i + 1), v = sql.slice(i + 1, end < 0 ? n : end);
+      i = end < 0 ? n : end + 1;
+      out.push(c === '‘' ? { t: 'str', v, s, e: i } : { t: 'id', v, quoted: true, s, e: i });
+      continue;
+    }
+    // A number, also .5, 1.5e-10 and 0x1F. After a name or a bracket, a dot and a digit are a part of it: t.1
+    const prev = out.at(-1);
+    if (/\d/.test(c) && !(prev?.v === '.' && prev.t === 'op') || c === '.' && /\d/.test(sql[i + 1] ?? '') && !(prev && prev.e === i && (prev.t === 'id' || /^[)\]}]$/.test(prev.v)))) {
+      const num = /\.?\d(?:[\p{L}\p{N}_]|\.(?=\d)|(?<=[eEpP])[+-](?=\d))*/uy;
+      num.lastIndex = i;
+      const v = num.exec(sql)![0];
+      i += v.length;
+      out.push({ t: 'num', v, s, e: i });
+      continue;
+    }
     // Heredoc: $tag$ any text $tag$ is a string.
     const h = c === '$' ? /^\$[\p{L}\p{N}_]*\$/u.exec(sql.slice(i, i + 256)) : null;
     if (h) {
@@ -51,8 +68,6 @@ function tokens(sql: string): Tok[] {
     let m = /^[\p{L}_$][\p{L}\p{N}_$]*/u.exec(sql.slice(i, i + 256));
     if (!m && out.at(-1)?.v === '.' && out.at(-1)?.t === 'op') m = /^[\p{L}\p{N}_$]+/u.exec(sql.slice(i, i + 256));
     if (m) { out.push({ t: 'id', v: m[0], s, e: i + m[0].length }); i += m[0].length; continue; }
-    m = /^\d[\p{L}\p{N}_]*(\.\d+)?/u.exec(sql.slice(i, i + 256));
-    if (m) { out.push({ t: 'num', v: m[0], s, e: i + m[0].length }); i += m[0].length; continue; }
     out.push({ t: 'op', v: c, s, e: i + 1 });
     i++;
   }
@@ -95,14 +110,14 @@ export function hideCredentials(sql: string): string {
 }
 
 /** The SQL without the values in it: every text, every number of more than three digits (merchant numbers, dates,
- *  amounts) and every comment. Tables, columns and the shape of the query stay. `failed`: the query did not run, so
- *  what stands in double quotes may be a value written the wrong way, not a name. */
-export function hideValues(sql: string, failed = false): string {
+ *  amounts) and every comment. Tables, columns and the shape of the query stay. For a query
+ *  that worked: in one that did not, a value may stand where a name should be. */
+export function hideValues(sql: string): string {
   const gap = (s: string) => s.trim() ? ' /* *** */\n' : s;   // between two tokens: blanks and comments
   let out = '', at = 0;
   for (const t of tokens(sql)) {
     const own = sql.slice(t.s, t.e);
-    out += gap(sql.slice(at, t.s)) + (t.t === 'str' || (failed && own[0] === '"') ? "'***'" : t.t === 'num' && !/^\d{1,3}$/.test(own) ? '***' : own);
+    out += gap(sql.slice(at, t.s)) + (t.t === 'str' ? "'***'" : t.t === 'num' && !/^\d{1,3}$/.test(own) || t.t === 'op' && !/^[!-~]$/.test(own) ? '***' : own);
     at = t.e;
   }
   return out + gap(sql.slice(at));
@@ -215,7 +230,7 @@ export function sqlTables(sql: string): SqlTables {
       const name: string[] = [];
       while (T[k]?.t === 'id' && k > i + 1) { name.unshift(T[k].v); if (op(k - 1, '.')) k -= 2; else { k--; break; } }
       if (name.length && op(k, ',') && !(name.length === 1 && isCte(name[0], end - 1))) unresolved.add(`IN ${name.join('.')}`);
-    } else if (LOOKUP.test(w) && op(i + 1, '(')) unresolved.add(`${T[i].v}(${T[i + 2]?.t === 'str' ? `'${T[i + 2].v.slice(0, 80)}'` : '…'})`);
+    } else if (LOOKUP.test(w) && op(i + 1, '(')) unresolved.add(`${T[i].v}(${T[i + 2]?.t === 'str' && op(i + 3, ',') ? `'${T[i + 2].v.slice(0, 80)}'` : '…'})`);
   }
   // DESCRIBE, SHOW, EXISTS … name tables in ways not read here.
   const first = T.find(t => t.t !== 'op' || t.v !== '(');

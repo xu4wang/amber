@@ -2,6 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { NOT_KEPT, Store } from '../src/db.ts';
 import { makeEnv, activate, script, urlButton, GROUP } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
 import { secretVault } from '../src/engine.ts';
@@ -141,13 +145,15 @@ test('SQL of every trial is recorded without telling anyone, and kept on submiss
     assert.ok(store.appSqlOf(r.id).every(q => q.savedAt === null), 'not kept before submission');
     assert.equal(savedSql(store, { id: r.id }), undefined);
     assert.equal(draftSql(store, r.id).complete, false, 'a refused query leaves the list incomplete');
-    (env.amber.bot as any).nameOf = async (u: string) => u === env.bob.unionId ? '小波' : undefined;
+    (env.amber.bot as any).nameCache.set(env.bob.unionId, '旧名');
+    (env.amber.bot as any).askName = async (u: string) => u === env.bob.unionId ? '小波' : undefined;
     await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
     await env.approveLatest();
     const kept = store.appSqlOf(r.id);
     assert.deepEqual(kept.filter(q => q.ok).map(q => q.sql), ['SELECT 1 FROM dw.orders', 'SELECT 1 FROM dw.refunds']);
     assert.ok(kept.every(q => q.savedAt && q.datasource === 'tchouse-c' && q.ranBy === env.bob.unionId));
-    assert.ok(kept.every(q => q.savedBy === env.bob.unionId && q.savedByName === '小波'), 'who submitted it');
+    const by = store.getSubmission(r.id)!;
+    assert.deepEqual([by.unionId, by.name], [env.bob.unionId, '小波'], 'the name of now, not a remembered one');
     assert.doesNotMatch(JSON.stringify(kept), /ROWDATA|Amber ey/, 'no rows, no credentials');
     // A formal run records nothing.
     const run = await env.api('POST', '/v1/runs', { chatId: GROUP, chatType: 'group', label: 'TestBot', user: env.bob.email, command: '查数', args: { t: 'later' } });
@@ -155,13 +161,13 @@ test('SQL of every trial is recorded without telling anyone, and kept on submiss
     assert.equal(store.appSqlOf(r.id).length, kept.length);
     // Website: only an admin sees it.
     const see = async (u: any, scope: string) => (await fetch(`http://127.0.0.1:${env.webPort}/web/api/commands/${r.id}/source?scope=${encodeURIComponent(scope)}`, { headers: { cookie: await login(env, u) } })).json() as any;
-    const s = (await see(env.alice, `group:${GROUP}`)).sql;
-    assert.equal(s.savedBy, '小波');
+    const seen = await see(env.alice, `group:${GROUP}`), s = seen.sql;
+    assert.deepEqual([seen.submission.unionId, seen.submission.name], [env.bob.unionId, '小波']);
     assert.deepEqual(s.tables, ['dw.orders', 'dw.refunds']);
     assert.deepEqual(s.queries.map((q: any) => q.sql), ['SELECT 1 FROM dw.orders', 'SELECT 1 FROM dw.refunds']);
     const own = await see(env.bob, `group:${GROUP}`);
     assert.equal(own.ok, true);
-    assert.equal('sql' in own, false);
+    assert.equal('sql' in own || 'submission' in own, false);
   } finally { await env.close(); w.close(); }
 });
 
@@ -206,7 +212,8 @@ test('a submission Feishu refuses goes back to a draft with its SQL not yet kept
     review.startApproval = async () => { throw new Error('down'); };
     await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
     assert.equal(store.getCommand(r.id)!.status, 'draft');
-    assert.ok(store.appSqlOf(r.id).length && store.appSqlOf(r.id).every(q => q.savedAt === null && q.savedBy === null && q.savedByName === null));
+    assert.ok(store.appSqlOf(r.id).length && store.appSqlOf(r.id).every(q => q.savedAt === null));
+    assert.equal(store.getSubmission(r.id), undefined, 'not submitted after all');
     review.startApproval = start;
     await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
     assert.ok(store.appSqlOf(r.id).every(q => q.savedAt));
@@ -267,7 +274,7 @@ test('hundreds of near-identical queries: capped, but a new table is still kept'
     assert.ok(!store.appSqlDeps(c.id).some(d => d.kind === 'done' && d.name === run2), 'from the database alone, so a restart does not forget it');
     // Recording stays quick with large texts kept.
     store.dropAppSql(c.id);
-    for (let i = 0; i < MAX_KEPT; i++) store.addAppSql({ commandId: c.id, specHash: c.specHash, sqlHash: `h${i}`, service: 'data-mcp', datasource: null, sql: 'x'.repeat(400_000), tables: [], unresolved: [], ok: true, ranBy: 'u', savedAt: null, savedBy: null, savedByName: null });
+    for (let i = 0; i < MAX_KEPT; i++) store.addAppSql({ commandId: c.id, specHash: c.specHash, sqlHash: `h${i}`, service: 'data-mcp', datasource: null, sql: 'x'.repeat(400_000), tables: [], unresolved: [], ok: true, ranBy: 'u', savedAt: null });
     const t0 = performance.now();
     send('SELECT 1 FROM dw.quick');
     assert.ok(performance.now() - t0 < 50, `${performance.now() - t0} ms`);
@@ -323,7 +330,7 @@ test('same app in two chats: each keeps its own SQL; a rejected one changes noth
     const run = store.startRun({ commandId: b.id, specHash: b.specHash, channel: 'bot.trial', callerUnionId: env.carol.unionId, chatId: 'oc_other', args: {} });
     recordSql(store, run, 'data-mcp', 'POST', '/amber/query', Buffer.from('{"sql":"SELECT 1 FROM dw.b"}'), { ok: true, status: 200, body: Buffer.from('{"status":"success"}').toString('base64') });
     store.setStatus(b.id, 'pending');
-    store.saveAppSql(b.id, env.bob.unionId);
+    store.saveAppSql(b.id, true);
     assert.deepEqual([savedSql(store, ca)!.tables, savedSql(store, b)!.tables], [['dw.a'], ['dw.b']]);
     // A copy under another name (another spec hash) leads to the version it was copied from.
     const copy = store.insertCommand({ ...ca, name: '改名', line: '改名#1', status: 'active' });
@@ -427,7 +434,7 @@ test('masking hides a secret without mixing up queries or tables', async () => {
     send("SELECT 1 FROM demo.a WHERE k = 'secret-two'", 'success');
     let s = draftSql(store, c.id);
     assert.deepEqual([s.complete, s.refused, s.queries.length], [false, 1, 2]);
-    assert.ok(s.queries.every(q => q.sql === "SELECT 1 FROM demo.a WHERE k = '***'"));
+    assert.deepEqual(s.queries.map(q => q.sql), [NOT_KEPT, "SELECT 1 FROM demo.a WHERE k = '***'"]);
     send('SELECT 1 FROM demo.synthetic_table', 'success');
     s = draftSql(store, c.id);
     assert.deepEqual([s.tables, s.unresolved], [['demo.a'], ['demo.***_table']]);
@@ -724,9 +731,59 @@ test('values are not kept: texts, longer numbers and comments; names and the sha
   assert.equal(hideValues('SELECT 1 FROM dw.a -- 曼谷店\nWHERE x = $q$曼谷店$q$ /* 曼谷店 */ AND y > 12.5'), "SELECT 1 FROM dw.a /* *** */\nWHERE x = '***' /* *** */\nAND y > ***");
   for (const s of ["SELECT 1 FROM dw.a WHERE x = '曼谷店", 'SELECT 1 FROM dw.a -- 曼谷店', 'SELECT 1 FROM dw.a /* 曼谷店', "SELECT 1 FROM dw.a WHERE x = 'a\\'曼谷店'"]) assert.doesNotMatch(hideValues(s), /曼谷/, s);
   assert.match(hideValues('SELECT 1 AS "店" FROM dw.a'), /"店"/);
-  assert.doesNotMatch(hideValues('SELECT 1 FROM dw.a WHERE x = "曼谷店"', true), /曼谷/);
-  assert.deepEqual(sqlTables("SELECT 1 FROM dw.a, '曼谷店'").unresolved, ['***']);
+  for (const v of ['.123456', '1.23e12345', '1.5E-12345', '0x1F2E3D', '12345.', '1_234_567', '9'.repeat(301), '‘曼谷店’', '‘曼谷店', '１２３４５']) {
+    const h = hideValues(`SELECT 1 FROM dw.a WHERE r = ${v} AND x = 1`);
+    assert.doesNotMatch(h, /\d{2}|曼谷|[１-５]/, v);
+    if (v !== '‘曼谷店') assert.match(h, /AND x = 1$/, v);
+  }
+  assert.doesNotMatch(hideValues('SELECT 1 FROM dw.a // 曼谷店\nWHERE x = 1'), /曼谷/);
+  assert.equal(hideValues('SELECT t.1, f(x).2, a[1].3 FROM dw.1号表'), 'SELECT t.1, f(x).2, a[1].3 FROM dw.1号表');
+  assert.deepEqual(sqlTables('SELECT .5 FROM dw.1号表, “dw”.“b”').tables, ['dw.1号表', 'dw.b']);
   // What it reads is the same with and without the values.
   const q = "WITH b AS (SELECT * FROM dw.a WHERE x = 'from dw.z') SELECT * FROM b JOIN dw.c USING (k) WHERE d IN dw.e";
   assert.deepEqual(sqlTables(hideValues(q)), sqlTables(q));
+});
+
+test('a failed query leaves no text of its own; once it works it is kept', async () => {
+  const env = await makeEnv();
+  try {
+    const store = env.amber.store;
+    const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '失败', params: [], script: script('print(1)') });
+    const c = store.getCommand(r.id)!;
+    const run = store.startRun({ commandId: c.id, specHash: c.specHash, channel: 'bot.trial', callerUnionId: env.bob.unionId, chatId: GROUP, args: {} });
+    const send = (status: string) => recordSql(store, run, 'data-mcp', 'POST', '/amber/query', Buffer.from(JSON.stringify({ sql: `SELECT dictGet('SYNTHETIC_TEXT', 'x', 1), a FROM dw.a WHERE x = SYNTHETIC_NAME` })), { ok: true, status: 200, body: Buffer.from(JSON.stringify({ status })).toString('base64') });
+    send('refused');
+    assert.doesNotMatch(JSON.stringify([store.appSqlOf(c.id), store.appSqlDeps(c.id)]), /SYNTHETIC/);
+    send('success');
+    const [q] = store.appSqlOf(c.id);
+    assert.deepEqual([q.ok, q.tables], [true, ['dw.a']]);
+    assert.match(q.sql, /^SELECT dictGet\('\*\*\*'/);
+  } finally { await env.close(); }
+});
+
+test('texts written before values were hidden are cleaned when the database is opened', () => {
+  const path = mkdtempSync(join(tmpdir(), 'amber-sql-'));
+  let store = new Store(path);
+  const row = { commandId: 'c', specHash: 's', service: 'data-mcp', datasource: null, tables: ['dw.a'], unresolved: ["dictGet('SYNTHETIC')"], ranBy: 'u', savedAt: 1 };
+  store.addAppSql({ ...row, sqlHash: '1', sql: "SELECT 1 FROM dw.a WHERE x = 'SYNTHETIC'", unresolved: [], ok: true });
+  store.addAppSql({ ...row, sqlHash: '2', sql: 'SELECT SYNTHETIC', ok: false });
+  store.setSetting('app_sql_values_hidden', null);
+  (store as any).db.close();
+  store = new Store(path);
+  assert.doesNotMatch(JSON.stringify(store.appSqlOf('c')), /SYNTHETIC/);
+  assert.equal(store.appSqlOf('c')[0].sql, "SELECT 1 FROM dw.a WHERE x = '***'");
+  (store as any).db.close();
+});
+
+test('who submitted is kept also for an app that sent no query', async () => {
+  const env = await makeEnv();
+  try {
+    const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '没查', params: [], script: script('print("ok")') });
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id });
+    await env.waitFor(() => env.amber.store.getMeta(r.id).trialBy);
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
+    const s = env.amber.store.getSubmission(r.id)!;
+    assert.equal(s.unionId, env.bob.unionId);
+    assert.ok(s.at > 0);
+  } finally { await env.close(); }
 });
