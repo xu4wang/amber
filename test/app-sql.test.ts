@@ -465,7 +465,7 @@ async function warehouseWithLog(opts: { late?: number; refuseLog?: boolean; log:
     });
   });
   const port = await new Promise<number>(r => srv.listen(0, '127.0.0.1', () => r((srv.address() as { port: number }).port)));
-  return { seen, services: { 'data-mcp': { audience: 'data-mcp', tcpPort: port } }, close: () => { srv.close(); srv.closeAllConnections?.(); } };
+  return { seen, again: (n: number) => { late = n; }, services: { 'data-mcp': { audience: 'data-mcp', tcpPort: port } }, close: () => { srv.close(); srv.closeAllConnections?.(); } };
 }
 /** Chinese names in, real table and column out; the refund table only when asked for. */
 const bill = `import json,sys,urllib.request
@@ -558,14 +558,14 @@ async function direct(env: any, name: string) {
   const r = await env.submit({ chatId: GROUP, chatType: 'group', name, params: [], script: script('print(1)') });
   const c = store.getCommand(r.id)!;
   let n = 0;
-  return { store, c, trial: async (who: any, sqls: string[], log: (sql: string) => any, mask = (s: string) => s) => {
+  return { store, c, trial: async (who: any, sqls: string[], log: (sql: string) => any, mask = (s: string) => s, meta: any = { rows: [] }) => {
     const run = store.startRun({ commandId: c.id, specHash: c.specHash, channel: 'bot.trial', callerUnionId: who.unionId, chatId: GROUP, args: {} });
     const by = new Map<string, string>();
     for (const sql of sqls) {
       by.set(`q_${++n}`, sql);
       recordSql(store, run, 'data-mcp', 'POST', '/amber/query', Buffer.from(JSON.stringify({ sql })), { ok: true, status: 200, body: Buffer.from(JSON.stringify({ status: 'success', query_id: `q_${n}` })).toString('base64') }, mask);
     }
-    readLog(store, c.id, closeSql(store, run, c.id), async sql => ({ status: 'success', rows: sql.includes('system.tables') ? [] : [...by].filter(([id]) => sql.includes(`'${id}'`)).map(([id, q]) => ({ query_id: id, ...log(q) })) }), mask);
+    readLog(store, c.id, closeSql(store, run, c.id), async sql => sql.includes('system.tables') ? { status: 'success', ...meta } : ({ status: 'success', rows: [...by].filter(([id]) => sql.includes(`'${id}'`)).map(([id, q]) => log(q) && ({ query_id: id, ...log(q) })).filter(Boolean) }), mask);
     await settled(c.id, 5000);
     return draftSql(store, c.id);
   } };
@@ -624,9 +624,78 @@ test('the log is late: the reviewers are told, and the final list is added to th
     await env.waitFor(() => store.getMeta(r.id).trialBy);
     await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
     await env.waitFor(() => env.fake.approvals.size > 0);
-    assert.match([...env.fake.approvals.values()].pop()!.form!, /还没有和 CK 日志核对上/);
+    assert.match([...env.fake.approvals.values()].pop()!.form!, /还在和 CK 日志核对/);
     await env.waitFor(() => added.some(m => m.includes('核对结果（以这里为准）')));
     assert.match(added.at(-1)!, /`dw\.bill_detail`：`amount_ok`、`ds`/);
     assert.doesNotMatch(added.at(-1)!, /字段可能不全/);
+    // It ends after the first text was written, before the approval exists: the final list is added all the same.
+    LOG_WAITS.list = [0.02, 0.4];
+    const w2 = added.length, start = flow.review.startApproval.bind(flow.review);
+    flow.review.startApproval = async (...x: any[]) => { await settled(r2.id, 5000); return start(...x); };
+    const r2 = await env.submit(billDraft('刚好'));
+    w.again(1);
+    await env.click(env.bob, r2.claimMessageId, { a: 'claim_try', c: r2.id }, BILL);
+    await env.waitFor(() => store.getMeta(r2.id).trialBy);
+    await env.click(env.bob, r2.claimMessageId, { a: 'claim_submit', c: r2.id });
+    await env.waitFor(() => added.slice(w2).some(m => m.includes('核对结果（以这里为准）')));
   } finally { LOG_WAITS.list = waits; SQL_LOG_WAIT.ms = ms; await env.close(); w.close(); }
+});
+
+test('keys do not come back through the names found in the code', async () => {
+  const env = await makeEnv();
+  try {
+    const key = 'ghp_' + 'aB3'.repeat(12);
+    assert.deepEqual(tablesInCode(`q("SELECT 1 FROM demo.${key} JOIN demo.b")`, ['demo.a']), ['demo.b']);
+    const d = await direct(env, '库名');
+    const s = await d.trial(env.bob, ['SELECT 1 FROM demo.a'], () => ({ tables: ['demo.a'], columns: [] }), undefined, { rows: [{ database: key, name: 'print' }] });
+    assert.doesNotMatch(JSON.stringify([s, d.store.appSqlDeps(d.c.id)]), /aB3/);
+    assert.equal(s.codeChecked, true);
+    const cut = await (await direct(env, '截断')).trial(env.bob, ['SELECT 1 FROM demo.a'], () => ({ tables: ['demo.a'], columns: [] }), undefined, { rows: [], truncated: true });
+    assert.equal(cut.codeChecked, false);
+  } finally { await env.close(); }
+});
+
+test('each execution is settled by itself; one not found is tried again by the next trial', async () => {
+  const env = await makeEnv();
+  try {
+    const d = await direct(env, '逐次');
+    const log = () => ({ tables: ['demo.a'], columns: ['demo.a.x'] });
+    let s = await d.trial(env.bob, ['SELECT * FROM demo.a'], () => null);
+    assert.equal(s.columnsComplete, false);
+    s = await d.trial(env.bob, ['SELECT * FROM demo.a'], log);
+    assert.equal(s.columnsComplete, false, 'the second one says nothing about the first');
+    // The log has the first one after all.
+    const gap = d.store.appSqlDeps(d.c.id).find(x => x.name.startsWith('log:'))!;
+    const id = gap.name.split(':').at(-1)!;
+    readLog(d.store, d.c.id, [{ gap: 'log:x', person: env.bob.unionId, queryId: null, source: null, datasource: null, tables: [] }], async sql => ({ status: 'success', rows: sql.includes(`'${id}'`) ? [{ query_id: id, tables: ['demo.a'], columns: ['demo.a.y'] }] : [] }), s => s);
+    await settled(d.c.id, 5000);
+    s = draftSql(d.store, d.c.id);
+    assert.deepEqual([s.columns, s.columnsComplete], [['demo.a.x', 'demo.a.y'], true]);
+  } finally { await env.close(); }
+});
+
+test('the script ends with a query still out: the run is not done before that query is dealt with', async () => {
+  let hang = 0;
+  const srv = createServer((req, res) => { req.resume().on('end', () => { hang++; res.writeHead(200, { 'content-type': 'application/json' }); res.write('{"status":'); }); });
+  const port = await new Promise<number>(r => srv.listen(0, '127.0.0.1', () => r((srv.address() as { port: number }).port)));
+  const env = await makeEnv({ services: { 'data-mcp': { audience: 'data-mcp', tcpPort: port } } });
+  try {
+    const store = env.amber.store;
+    const py = `import json,sys,socket,time
+i=json.load(sys.stdin); s=i["services"]["data-mcp"]
+b=json.dumps({"sql":"SELECT 1 FROM dw.a"}).encode()
+c=socket.create_connection(("127.0.0.1",s["tcpPort"]))
+c.sendall(b"POST /amber/query HTTP/1.1\\r\\nHost: x\\r\\nAuthorization: Amber "+s["tokens"][0].encode()+b"\\r\\nContent-Type: application/json\\r\\nContent-Length: "+str(len(b)).encode()+b"\\r\\n\\r\\n"+b)
+time.sleep(1)
+print("ok")`;
+    const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '没等', params: [], script: script(py, { services: { 'data-mcp': {} } }) });
+    const add = store.addAppSql;
+    store.addAppSql = () => { throw new Error('disk'); };
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id });
+    await env.waitFor(() => store.getMeta(r.id).trialBy);
+    store.addAppSql = add;
+    assert.equal(hang, 1);
+    const s = draftSql(store, r.id);
+    assert.deepEqual([s.complete, s.columnsComplete], [false, false]);
+  } finally { await env.close(); srv.close(); srv.closeAllConnections?.(); }
 });

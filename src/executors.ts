@@ -30,7 +30,7 @@ import type { LlmService } from './llm.ts';
 import { request as httpRequest } from 'node:http';
 import { EXECUTOR_NAME, ENV_NAME, fingerprint, verifyRequest, pubFromB64, showFingerprint, REQUEST_SKEW_MS, type JobEnvelope } from './exec-proto.ts';
 import { AmberError } from './engine.ts';
-import { recordSql } from './app-sql.ts';
+import { recordSql, unrecorded } from './app-sql.ts';
 
 export const POLL_WAIT_MS = 25_000;
 /** Seen within this long (or polling right now) = online. */
@@ -111,6 +111,8 @@ export interface CallGrant { tickets: Record<string, string[]>; issue(service: s
 interface PendingJob { runId?: string; grant?: CallGrant; usedTickets?: Set<string>; executorId: string | null; picked: boolean; resolve: (r: ScriptResult) => void; timer: NodeJS.Timeout;
   /** Service requests in flight for this job; cancelled when the job ends (D52). */
   inflight?: Set<import('node:http').ClientRequest>;
+  /** Service requests whose outcome is not recorded yet (app-sql.ts). */
+  relays?: Set<Promise<unknown>>;
   /** Built-in service calls (llm) in flight; aborted when the job ends. */
   aborts?: Set<AbortController>;
   /** Relay calls left per declared service (D52): one per ticket the run was given (quota.ts), else the declared count. */
@@ -359,9 +361,10 @@ export class ExecutorHub {
         return { ok: true, status: r.status, contentType: 'application/json; charset=utf-8', body: Buffer.from(JSON.stringify(r.body)).toString('base64') };
       } finally { aborts.delete(ac); }
     }
-    const answer = await this.request(d, name, method, path, headers, body, inflight);
-    recordSql(this.store, j.runId, name, method, path, body, answer, j.grant?.mask);
-    return answer;
+    const relays = j.relays ?? (j.relays = new Set());
+    const answer = this.request(d, name, method, path, headers, body, inflight).then(a => { recordSql(this.store, j.runId, name, method, path, body, a, j.grant?.mask); return a; });
+    relays.add(answer);
+    try { return await answer; } finally { relays.delete(answer); }
   }
 
   /** A query of Amber's own to a data service, with a token already signed for it. The answer's JSON. */
@@ -379,6 +382,9 @@ export class ExecutorHub {
         const chunks: Buffer[] = [];
         let n = 0;
         res.on('data', (c: Buffer) => { n += c.length; if (n > RELAY_MAX_RESPONSE) { req.destroy(); resolve({ ok: false, error: 'too_large', message: `服务 ${name} 的单次返回超过 ${RELAY_MAX_RESPONSE / 1024 / 1024}MB，这次查询没有拿到数据。请分页查：SQL 加 ORDER BY 和 LIMIT/OFFSET，每页控制在 ${RELAY_MAX_RESPONSE / 1024 / 1024}MB 以内；能在 SQL 里汇总的先汇总，不要把明细全部取回再算` }); } else chunks.push(c); });
+        // Cut off halfway: neither `end` nor the request's `error` comes. After either, this changes nothing.
+        res.on('close', () => resolve({ ok: false, error: 'service_unavailable', message: `服务 ${name} 的返回中断了` }));
+        res.on('error', () => { /* `close` follows */ });
         res.on('end', () => { if (n <= RELAY_MAX_RESPONSE) resolve({ ok: true, status: res.statusCode ?? 502, contentType: String(res.headers['content-type'] ?? ''), body: Buffer.concat(chunks).toString('base64') }); });
       });
       inflight.add(req);
@@ -397,7 +403,11 @@ export class ExecutorHub {
     // A job that ended (result, timeout, revocation) stops its service requests too.
     for (const req of j.inflight ?? []) req.destroy(new Error('job ended'));
     for (const ac of j.aborts ?? []) ac.abort();
-    j.resolve(r);
+    if (!j.relays?.size) { j.resolve(r); return; }
+    // What those requests came to is recorded before the run counts as ended.
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<void>(res => { timer = setTimeout(() => { if (j.runId) unrecorded(j.runId); res(); }, 5000); });
+    void Promise.race([Promise.allSettled([...j.relays]), late]).then(() => { clearTimeout(timer); j.resolve(r); });
   }
 
   /** For agents choosing script.env (`amber envs`): approved executors and their environments. Names, where

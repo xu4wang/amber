@@ -586,11 +586,12 @@ export class Flow {
           const prevC = this.prevOf(c.id);
           // Submitted right after the trial: ClickHouse's log may be a few seconds behind.
           await settled(c.id, SQL_LOG_WAIT.ms);
-          const note = reviewNote(this.store, fresh);
+          // Decided together with the text that says so, whenever the lookup ends after this.
+          const pending = lookingUp(c.id), note = reviewNote(this.store, fresh, undefined, pending);
           const doc = await this.review.createDoc(fresh, { tables: note?.section, creator, submittedBy: meta.submittedBy, trial: this.store.lastTrialResult(c.id), prev: prevC, listed: !!prevC && this.isListed(prevC) });
           const instance = await this.review.startApproval(fresh, caller.openId!, this.reviewerOpenIds, doc.url, creator, this.prevOf(c.id), false, note?.warning);
           this.store.setReview(c.id, { instance, docUrl: doc.url, docId: doc.docId });
-          if (note && lookingUp(c.id)) void this.appendTables(fresh, doc.docId);
+          if (note && pending) void this.appendTables(fresh, doc.docId);
           this.store.audit(caller.unionId, 'review.feishu_started', { id: c.id, instance, doc: doc.url });
           log('feishu review started', c.id, instance);
           emitEvent('app.review_started', appEvent(fresh, { newVersion: !!prevC }));

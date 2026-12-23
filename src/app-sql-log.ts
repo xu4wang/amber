@@ -7,14 +7,14 @@
 //   - Each query has a gap "log:…" until its row was found. Never found: the gap stays and the columns are not complete.
 //   - Along with it: which words in the code are names of tables. Those no trial read are pointed out to the reviewers.
 import type { AppSqlDep, Store } from './db.ts';
-import { cleanName, logGap, usable, type Sent } from './app-sql.ts';
+import { cleanName, usable, type Sent } from './app-sql.ts';
 
 /** Sends one query to the service as the person who ran the trial; the answer's JSON. */
-export type Ask = (sql: string, datasource: string | null) => Promise<{ status?: unknown; rows?: unknown }>;
+export type Ask = (sql: string, datasource: string | null) => Promise<{ status?: unknown; rows?: unknown; truncated?: unknown }>;
 
 /** Seconds before each try. */
 export const LOG_WAITS = { list: [8, 4, 4, 6, 8, 15, 30, 45] };
-const BATCH = 100, MAX_WORDS = 2000;
+const BATCH = 100, MAX_WORDS = 2000, MAX_NAMES = 400;   // a trial's answer has 500 rows at most
 const SYSTEM = new Set(['system', 'information_schema', 'INFORMATION_SCHEMA', '_temporary_and_external_tables']);
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), '[app-sql-log]', ...a);
@@ -44,21 +44,22 @@ export async function settled(commandId: string, ms: number): Promise<void> {
   if (s?.size) await Promise.race([Promise.all(s), new Promise(r => setTimeout(r, ms).unref())]);
 }
 
-async function rows(ask: Ask, sql: string, datasource: string | null): Promise<Record<string, unknown>[]> {
+async function rows(ask: Ask, sql: string, datasource: string | null): Promise<{ rows: Record<string, unknown>[]; whole: boolean }> {
   const r = await ask(sql, datasource);
   if (r.status !== 'success' || !Array.isArray(r.rows)) throw new Error(`log query: ${String(r.status)}`);
-  return r.rows as Record<string, unknown>[];
+  return { rows: r.rows as Record<string, unknown>[], whole: !r.truncated };
 }
 
 async function lookUp(store: Store, commandId: string, sent: Sent[], ask: Ask, mask: (s: string) => string): Promise<void> {
   const gap = { kind: 'gap' as const, datasource: null, name: 'code' };
   try { if (await codeTables(store, commandId, sent[0]?.source ?? null, ask, mask)) store.dropAppSqlGap(commandId, 'code'); else if (usable(store, commandId)) store.addAppSqlDep(commandId, gap); }
   catch (e) { log('code not checked', commandId, (e as Error).message); if (usable(store, commandId)) store.addAppSqlDep(commandId, gap); }
-  let left = sent.filter(q => q.queryId);
+  // Queries this person's earlier trials did not find are tried again.
+  const prefix = `log:${sent[0]?.person}:`;
+  const earlier: Sent[] = store.appSqlDeps(commandId).filter(d => d.kind === 'gap' && d.name.startsWith(prefix) && /^[\w-]+$/.test(d.name.slice(prefix.length)) && !d.name.startsWith(`${prefix}-`) && d.datasource !== '***' && !sent.some(q => q.gap === d.name))
+    .slice(0, 500).map(d => ({ gap: d.name, person: sent[0].person, queryId: d.name.slice(prefix.length), source: d.datasource, datasource: d.datasource, tables: [] }));
+  let left = [...sent.filter(q => q.queryId), ...earlier];
   let errors = 0;
-  // A query sent several times is settled only when every one of them was found.
-  const open = new Map<string, number>();
-  for (const q of sent) open.set(q.sqlHash, (open.get(q.sqlHash) ?? 0) + 1);
   for (const wait of LOG_WAITS.list) {
     if (!left.length || errors >= 3) break;
     await new Promise(r => setTimeout(r, wait * 1000));
@@ -69,7 +70,7 @@ async function lookUp(store: Store, commandId: string, sent: Sent[], ask: Ask, m
       for (let i = 0; i < ids.length; i += BATCH) {
         const some = ids.slice(i, i + BATCH);
         try {
-          for (const r of await rows(ask, `SELECT query_id, tables, columns FROM system.query_log WHERE event_date >= today() - 1 AND type = 'QueryFinish' AND query_id IN (${some.map(str).join(', ')}) LIMIT ${BATCH * 4}`, source)) {
+          for (const r of (await rows(ask, `SELECT query_id, tables, columns FROM system.query_log WHERE event_date >= today() - 7 AND type = 'QueryFinish' AND query_id IN (${some.map(str).join(', ')}) LIMIT ${BATCH * 4}`, source)).rows) {
             const f = found.get(String(r.query_id)) ?? { tables: [], columns: [], whole: true };
             if (!Array.isArray(r.tables) || !Array.isArray(r.columns)) f.whole = false;
             f.tables.push(...names(r.tables));
@@ -83,8 +84,7 @@ async function lookUp(store: Store, commandId: string, sent: Sent[], ask: Ask, m
     for (const q of left) {
       const f = found.get(q.queryId!);
       if (!f || !keep(store, commandId, q, f, mask)) continue;
-      open.set(q.sqlHash, open.get(q.sqlHash)! - 1);
-      if (!open.get(q.sqlHash)) store.dropAppSqlGap(commandId, logGap(q.sqlHash));
+      store.dropAppSqlGap(commandId, q.gap);
     }
     left = left.filter(q => !found.has(q.queryId!));
   }
@@ -120,7 +120,7 @@ async function codeTables(store: Store, commandId: string, source: string | null
   if (!c) return false;
   const all = [...new Set(c.script.code.match(/[\p{L}_][\p{L}\p{N}_]{2,}/gu) ?? [])].filter(w => w.length <= 200 && cleanName(w, mask)), words = all.slice(0, MAX_WORDS);
   if (!words.length) return true;
-  const got = await rows(ask, `SELECT database, name FROM system.tables WHERE database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA') AND name IN (${words.map(str).join(', ')}) LIMIT 1000`, source);
+  const { rows: got, whole } = await rows(ask, `SELECT database, name FROM system.tables WHERE database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA') AND name IN (${words.map(str).join(', ')}) LIMIT ${MAX_NAMES}`, source);
   if (!usable(store, commandId)) return false;
   const known = new Set(store.appSqlDeps(commandId).filter(d => d.kind === 'table').map(d => d.name.split('.')[0]));
   const byName = new Map<string, string[]>();
@@ -129,7 +129,7 @@ async function codeTables(store: Store, commandId: string, source: string | null
   for (const [name, dbs] of byName) {
     // The same name in several databases (copies, backups): the one this app already reads from, when there is one.
     const near = dbs.filter(d => known.has(d) || words.includes(d));
-    for (const d of near.length ? near : dbs) deps.push({ kind: 'in_code', datasource: null, name: `${d}.${name}` });
+    for (const d of near.length ? near : dbs) if (cleanName(`${d}.${name}`, mask)) deps.push({ kind: 'in_code', datasource: null, name: `${d}.${name}` });
   }
-  return store.atomically(() => store.addAppSqlDeps(commandId, deps)) && all.length === words.length && got.length < 1000;
+  return store.atomically(() => store.addAppSqlDeps(commandId, deps)) && all.length === words.length && whole && got.length < MAX_NAMES;
 }
