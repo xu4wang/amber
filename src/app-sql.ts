@@ -10,8 +10,10 @@
 //     with a person's access must not take "nothing found" for "nothing needed".
 //   - `complete` speaks only of queries that were sent. A branch no trial reached is unknown to it.
 //   - Done silently: nothing on the claim card. Every trial of a version adds to what is there.
-// Recording must never get in the way of the query itself: any error here is logged and leaves a gap.
-import { createHash } from 'node:crypto';
+//   - From before a trial's first query until its end there is a gap "open:<run>". It goes away only when every query
+//     of that run was recorded, so a full disk or a crash in between leaves the result not `complete`.
+// Recording must never get in the way of the query itself: any error here is logged and leaves that gap.
+import { createHmac, randomBytes } from 'node:crypto';
 import type { AppSqlDep, AppSqlRow, Store } from './db.ts';
 import { hideCredentials, sqlTables } from './sql-tables.ts';
 
@@ -30,43 +32,81 @@ const log = (...a: unknown[]) => console.log(new Date().toISOString(), '[app-sql
 /** The answer to one relayed call. `body`: base64, as relayed. */
 export interface Answer { ok: boolean; status?: number; body?: string; error?: string }
 
-/** `mask`: hides the values of the run's secrets. */
-export function recordSql(store: Store, runId: string | undefined, service: string, method: string, path: string, body: Buffer, answer: Answer, mask: (s: string) => string = s => s): void {
-  if (!runId || !recordsSql(service) || method !== 'POST' || path.split('?')[0] !== '/amber/query') return;
+/** Tells queries apart by their real text, which is not what is kept: two queries that differ only in a secret look the
+ *  same once masked. Keyed and never stored, so a fingerprint cannot be used to guess the secret; after a restart the
+ *  same query counts as another one, which at worst keeps a gap open. */
+const KEY = randomBytes(32);
+const fingerprint = (...parts: unknown[]) => createHmac('sha256', KEY).update(JSON.stringify(parts)).digest('hex');
+
+/** Trials with a query that could not be recorded: their gap stays. */
+const failed = new Set<string>();
+/** Commands whose gap could not even be written (database full): not complete for as long as this process lives. */
+const unwritten = new Set<string>();
+
+const isQuery = (service: string, method: string, path: string) => recordsSql(service) && method === 'POST' && path.split('?')[0] === '/amber/query';
+// Submitted while a trial still runs: it counts. Rejected: replaced for now, and may come back (Flow drops it if not).
+const trialOf = (store: Store, runId: string) => {
+  const run = store.getRun(runId);
+  const c = run?.channel.endsWith('.trial') ? store.getCommand(run.commandId) : undefined;
+  return run && c && ['draft', 'pending', 'rejected'].includes(c.status) ? { run, c } : undefined;
+};
+
+/** Before a query is sent. */
+export function openSql(store: Store, runId: string | undefined, service: string, method: string, path: string): void {
+  if (!runId || !isQuery(service, method, path)) return;
   let id: string | undefined;
   try {
-    const run = store.getRun(runId);
-    if (!run || !run.channel.endsWith('.trial')) return;
-    const c = store.getCommand(run.commandId);
-    // Submitted while a trial still runs: it counts. Rejected: replaced for now, and may come back (Flow drops it if not).
-    if (!c || !['draft', 'pending', 'rejected'].includes(c.status)) return;
+    id = trialOf(store, runId)?.c.id;
+    if (id) store.addAppSqlDep(id, { kind: 'gap', datasource: null, name: `open:${runId}` });
+  } catch (e) { failed.add(runId); if (id) unwritten.add(id); log('not opened', runId, (e as Error).message); }
+}
+
+/** The trial ended. */
+export function closeSql(store: Store, runId: string, commandId: string): void {
+  try { if (!failed.delete(runId)) store.dropAppSqlGap(commandId, `open:${runId}`); } catch (e) { log('not closed', runId, (e as Error).message); }
+}
+
+/** `mask`: hides the values of the run's secrets. */
+export function recordSql(store: Store, runId: string | undefined, service: string, method: string, path: string, body: Buffer, answer: Answer, mask: (s: string) => string = s => s): void {
+  if (!runId || !isQuery(service, method, path)) return;
+  let id: string | undefined;
+  try {
+    const t = trialOf(store, runId);
+    if (!t) return;
+    const { run, c } = t;
+    id = c.id;
     let q: { sql?: unknown; datasource?: unknown };
     try { q = JSON.parse(body.toString('utf8')); } catch { return; }   // the service refuses it too
     if (typeof q?.sql !== 'string' || !q.sql.trim()) return;
-    id = c.id;
-    const datasource = typeof q.datasource === 'string' ? mask(q.datasource).slice(0, 100) : null;
+    const source = typeof q.datasource === 'string' ? q.datasource : null, datasource = source && mask(source).slice(0, 100);
+    const sqlHash = fingerprint(c.id, service, source, q.sql);
+    const before = store.appSqlOk(c.id, sqlHash);
+    // This very query already worked: what it reads is known, whatever the answer is this time.
+    if (before) return;
     const sql = hideCredentials(mask(q.sql));
-    const sqlHash = createHash('sha256').update(JSON.stringify([service, datasource, sql])).digest('hex');
-    const before = store.appSqlOk(id, sqlHash);
-    if (before) return;   // nothing new in a query that already worked
     const ok = answered(answer), refused = `refused:${sqlHash.slice(0, 16)}`;
     const found = sqlTables(q.sql);
-    const tables = found.tables.map(mask), unresolved = found.unresolved.map(u => hideCredentials(mask(u)));
+    // A name with a secret in it is not kept as it is, and what is left of it names no table.
+    const tables = found.tables.filter(t => mask(t) === t);
+    const unresolved = [...new Set([...found.tables.filter(t => mask(t) !== t).map(mask), ...found.unresolved.map(u => hideCredentials(mask(u)))])];
     const deps: AppSqlDep[] = ok
       ? [...tables.map(name => ({ kind: 'table' as const, datasource, name })), ...unresolved.map(name => ({ kind: 'unresolved' as const, datasource, name }))]
       : [{ kind: 'gap', datasource: null, name: refused }];
-    let added = 0;
-    const room = MAX_DEPS - store.appSqlDepCount(id);
-    if (deps.length > room) store.addAppSqlDep(id, { kind: 'gap', datasource: null, name: 'too_many' });
-    for (const d of deps.slice(0, Math.max(0, room))) if (store.addAppSqlDep(id, d)) added++;
-    if (ok) store.dropAppSqlGap(id, refused);
-    const n = before === undefined ? store.appSqlCount(id) : 0;
-    if (n < MAX_KEPT || (ok && added && n < MAX_KEPT_NEW)) {
-      store.addAppSql({ commandId: id, specHash: c.specHash, sqlHash, service, datasource, sql: sql.length > MAX_TEXT ? `${sql.slice(0, MAX_TEXT)}\n-- （太长，只保存了前 ${MAX_TEXT} 个字符）` : sql, tables, unresolved, ok, ranBy: run.callerUnionId, savedAt: c.status === 'pending' ? Date.now() : null });
-    }
+    store.atomically(() => {
+      let added = 0;
+      const room = MAX_DEPS - store.appSqlDepCount(c.id);
+      if (deps.length > room) store.addAppSqlDep(c.id, { kind: 'gap', datasource: null, name: 'too_many' });
+      for (const d of deps.slice(0, Math.max(0, room))) if (store.addAppSqlDep(c.id, d)) added++;
+      if (ok) store.dropAppSqlGap(c.id, refused);
+      const n = before === undefined ? store.appSqlCount(c.id) : 0;
+      if (n < MAX_KEPT || (ok && added && n < MAX_KEPT_NEW)) {
+        store.addAppSql({ commandId: c.id, specHash: c.specHash, sqlHash, service, datasource, sql: sql.length > MAX_TEXT ? `${sql.slice(0, MAX_TEXT)}\n-- （太长，只保存了前 ${MAX_TEXT} 个字符）` : sql, tables, unresolved, ok, ranBy: run.callerUnionId, savedAt: c.status === 'pending' ? Date.now() : null });
+      }
+    });
   } catch (e) {
+    failed.add(runId);
+    if (id) unwritten.add(id);
     log('not recorded', runId, (e as Error).message);
-    try { if (id) store.addAppSqlDep(id, { kind: 'gap', datasource: null, name: 'not_recorded' }); } catch { /* the database is what failed */ }
   }
 }
 
@@ -100,7 +140,7 @@ export function draftSql(store: Store, commandId: string): AppSql {
   const all = store.appSqlDeps(commandId);
   const names = (kind: AppSqlDep['kind']) => [...new Set(all.filter(d => d.kind === kind).map(d => d.name))].sort();
   const gaps = names('gap');
-  return { queries: store.appSqlOf(commandId), tables: names('table'), unresolved: names('unresolved'), deps: all.filter(d => d.kind !== 'gap'), complete: !gaps.length, refused: gaps.filter(g => g.startsWith('refused:')).length };
+  return { queries: store.appSqlOf(commandId), tables: names('table'), unresolved: names('unresolved'), deps: all.filter(d => d.kind !== 'gap'), complete: !gaps.length && !unwritten.has(commandId), refused: gaps.filter(g => g.startsWith('refused:')).length };
 }
 
 /** What was kept for this version, or undefined when nothing was: approved before Amber kept SQL, or no trial sent

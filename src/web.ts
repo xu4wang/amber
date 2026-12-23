@@ -158,7 +158,7 @@ async function target(store: Store, deps: WebDeps, unionId: string, scope: strin
   return { cmd, chatId: m[1], chatType: 'group' };
 }
 
-/** The warehouse SQL kept for this version: only admins see it. Creators are not told about it (杨泽民, 12-23), and
+/** The warehouse SQL kept for this version: only admins see it. Creators are not told about it, and
  *  it can carry merchant numbers and the like. `sql: null` = the app queries the warehouse but nothing was kept. */
 function sqlView(store: Store, c: CommandRow, unionId: string, deps: WebDeps): object {
   if (!Object.keys(c.script.services ?? {}).some(recordsSql) || !deps.isAdmin(unionId)) return {};

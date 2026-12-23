@@ -3,7 +3,7 @@ import { computeSpecHash } from './db.ts';
 import { serviceDef, serviceNames, validateScript, type Script, type ScriptInput } from './runner.ts';
 import type { Signer } from './identity.ts';
 import { redact, type SecretVault } from './secrets.ts';
-import { maskValues } from './app-sql.ts';
+import { closeSql, maskValues } from './app-sql.ts';
 import type { ExecutorHub, CallGrant } from './executors.ts';
 import { newTicket, SERVICE_TOKEN_TTL_SEC } from './identity.ts';
 import { getLimits, effectiveTimeoutMs, SLOTS, localEgress, getGlobalAllowHosts, FEISHU_HOSTS } from './limits.ts';
@@ -309,6 +309,7 @@ export async function runCommand(store: Store, cmd: CommandRow, rawArgs: Record<
       : script.env ? await HUB.run(script, { name: cmd.name, params: cmd.params, script: cmd.script, options: cmd.options }, cmd.specHash, input, { allowHosts: getGlobalAllowHosts(store), grant, ...(opts.trial && opts.envProof ? { envProof: opts.envProof } : {}) })
       // A run with a Feishu user token reaches Feishu and nothing else (D54), whatever Amber's own allow list says.
       : await HUB.runLocal(script, input, { egress: larkUser ? FEISHU_HOSTS : localEgress(store), grant });
+    if (opts.trial) closeSql(store, runId, cmd.id);
     // A secret (or the user token) that ends up in the output or the error message is masked before it is stored or shown.
     const masked = { ...(secrets ?? {}), ...(larkUser ? { '': larkUser.accessToken } : {}) };
     const r = Object.keys(masked).length ? { ...raw, content: redact(raw.content, masked), ...(raw.error ? { error: redact(raw.error, masked) } : {}) } : raw;

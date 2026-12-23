@@ -30,7 +30,7 @@ import type { LlmService } from './llm.ts';
 import { request as httpRequest } from 'node:http';
 import { EXECUTOR_NAME, ENV_NAME, fingerprint, verifyRequest, pubFromB64, showFingerprint, REQUEST_SKEW_MS, type JobEnvelope } from './exec-proto.ts';
 import { AmberError } from './engine.ts';
-import { recordSql } from './app-sql.ts';
+import { openSql, recordSql } from './app-sql.ts';
 
 export const POLL_WAIT_MS = 25_000;
 /** Seen within this long (or polling right now) = online. */
@@ -359,6 +359,7 @@ export class ExecutorHub {
         return { ok: true, status: r.status, contentType: 'application/json; charset=utf-8', body: Buffer.from(JSON.stringify(r.body)).toString('base64') };
       } finally { aborts.delete(ac); }
     }
+    openSql(this.store, j.runId, name, method, path);
     const answer: Relayed = await new Promise(resolve => {
       const req = httpRequest({ ...(d.unixSocket ? { socketPath: d.unixSocket } : { host: '127.0.0.1', port: d.tcpPort }), method, path, headers: { ...headers, 'content-length': String(body.length) }, timeout: RELAY_TIMEOUT_MS }, res => {
         const chunks: Buffer[] = [];

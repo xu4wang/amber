@@ -41,6 +41,12 @@ function tokens(sql: string): Tok[] {
       out.push(c === "'" ? { t: 'str', v, s, e: i } : { t: 'id', v, quoted: true, s, e: i });
       continue;
     }
+    // Heredoc: $tag$ any text $tag$ is a string.
+    const h = c === '$' ? /^\$[\p{L}\p{N}_]*\$/u.exec(sql.slice(i, i + 256)) : null;
+    if (h) {
+      const end = sql.indexOf(h[0], i + h[0].length);
+      if (end >= 0) { i = end + h[0].length; out.push({ t: 'str', v: sql.slice(s + h[0].length, end), s, e: i }); continue; }
+    }
     // Database and table names may be Chinese; a name may start with a digit only after a dot.
     let m = /^[\p{L}_$][\p{L}\p{N}_$]*/u.exec(sql.slice(i, i + 256));
     if (!m && out.at(-1)?.v === '.' && out.at(-1)?.t === 'op') m = /^[\p{L}\p{N}_$]+/u.exec(sql.slice(i, i + 256));
@@ -63,25 +69,32 @@ const AFTER_TABLE = new Set(['final', 'sample', 'prewhere', 'where', 'group', 'o
 const ENDS_FROM = new Set(['prewhere', 'where', 'group', 'order', 'limit', 'having', 'union', 'intersect', 'except', 'settings', 'format', 'window', 'qualify', 'fetch', 'into', 'select']);
 /** Table functions that take an address, an account or a key. */
 const OUTSIDE = /^(remote|remotesecure|cluster|clusterallreplicas|mysql|postgresql|mongodb|redis|jdbc|odbc|sqlite|s3|s3cluster|gcs|oss|cosn|url|urlcluster|hdfs|hdfscluster|azureblobstorage\w*|deltalake\w*|iceberg\w*|hudi\w*|paimon\w*|file|filecluster|executable|input|ytsaurus|arrowflight|encrypt|decrypt|aes_\w+|trydecrypt|hmac)$/i;
-/** Text that is a key by its looks: JWT, private key block, cloud and API key prefixes, long mixed strings. */
-const KEY_SHAPE = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)|\beyJ[\w-]{8,}\.[\w-]+(\.[\w-]*)?|\b(AKIA|AKID|LTAI|ghp_|gho_|github_pat_|glpat-|sk-|xox[abp]-)[\w-]{12,}|(?<![\w+/=-])(?=[\w+/-]*[A-Za-z])(?=[\w+/-]*\d)[A-Za-z0-9+/_-]{40,}={0,2}(?![\w+/=-])/g;
+/** A key by its prefix or frame: JWT, private key block, cloud, Git and API keys, what follows Bearer. */
+const KEY_MARKED = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)|\beyJ[\w-]{8,}\.[\w-]+(\.[\w-]*)?|(?<![A-Za-z0-9])(AKIA|AKID|LTAI|gh[pousr]_|github_pat_|glpat-|sk-|xox[abps]-)[\w-]{12,}|(?<=\bbearer\s+)[^\s'"]{8,}/gi;
+/** A key by its looks only: long, letters and digits mixed. Searched for in text and comments, not in names. */
+const KEY_LOOSE = /(?<![\w+/=-])(?=[\w+/-]*[A-Za-z])(?=[\w+/-]*\d)[A-Za-z0-9+/_-]{32,}={0,2}(?![\w+/=-])/g;
 
 /** The SQL without what may be a credential: text arguments of functions that reach outside systems or encrypt, and key-like text. */
 export function hideCredentials(sql: string): string {
   const T = tokens(sql);
+  const text = (s: string) => s.replace(KEY_MARKED, '***').replace(KEY_LOOSE, '***');
   let out = '', at = 0, inside = 0;
   for (let i = 0; i < T.length; i++) {
     const open = T[i].t === 'op' && T[i].v === '(', close = T[i].t === 'op' && T[i].v === ')';
-    if (inside) { if (open) inside++; else if (close) inside--; else if (T[i].t === 'str') { out += sql.slice(at, T[i].s) + "'***'"; at = T[i].e; } }
+    out += text(sql.slice(at, T[i].s));   // between two tokens: blanks and comments
+    const own = sql.slice(T[i].s, T[i].e);
+    out += T[i].t !== 'str' ? own : inside ? "'***'" : text(own);
+    at = T[i].e;
+    if (inside) { if (open) inside++; else if (close) inside--; }
     else if (open && T[i - 1]?.t === 'id' && OUTSIDE.test(T[i - 1].v)) inside = 1;
   }
-  // A long name (quoted or not) is a name, not a key: only text and comments are searched for the last, loose shape.
-  const rest = out + sql.slice(at);
-  return rest.replace(KEY_SHAPE, (m, ...a) => {
-    const pos = a.at(-2) as number;
-    return /^[\p{L}\p{N}_]+$/u.test(m) && m.includes('_') && rest[pos - 1] !== "'" ? m : '***';
-  });
+  return (out + text(sql.slice(at))).replace(KEY_MARKED, '***');
 }
+
+/** IN written as a function: in(x, db.table). */
+const IN_CALL = /^(global)?(not)?(null)?in(ignoreset)?$/i;
+/** Words an operand never ends with: `WHERE in(…)` is a call, `x in (…)` is the operator. */
+const NOT_OPERAND = new Set(['select', 'distinct', 'where', 'prewhere', 'having', 'qualify', 'and', 'or', 'not', 'xor', 'on', 'when', 'then', 'else', 'case', 'by', 'if', 'as', 'global', 'with', 'like', 'ilike', 'between', 'using']);
 
 export function sqlTables(sql: string): SqlTables {
   const T = tokens(sql);
@@ -178,7 +191,14 @@ export function sqlTables(sql: string): SqlTables {
       const name = op(i + 2, '.') && T[i + 3]?.t === 'id' ? `${T[i + 1].v}.${T[i + 3].v}` : T[i + 1].v;
       unresolved.add(`IN ${name}`);
     } else if (w === 'in' && T[i + 1]?.t === 'id' && op(i + 2, '(') && OUTSIDE.test(T[i + 1].v)) unresolved.add(`${T[i + 1].v}(…)`);
-    else if (LOOKUP.test(w) && op(i + 1, '(')) unresolved.add(`${T[i].v}(${T[i + 2]?.t === 'str' ? `'${T[i + 2].v.slice(0, 80)}'` : '…'})`);
+    else if (IN_CALL.test(w) && op(i + 1, '(') && (w !== 'in' || i === 0 || (T[i - 1].t === 'op' ? !/^[)\]}]$/.test(T[i - 1].v) : T[i - 1].t === 'id' && !T[i - 1].quoted && NOT_OPERAND.has(T[i - 1].v.toLowerCase())))) {
+      // The last argument, when it is a bare name, is a table (or, rarely, a column).
+      const end = past(i + 1) - 1;
+      let k = end - 1;
+      const name: string[] = [];
+      while (T[k]?.t === 'id' && k > i + 1) { name.unshift(T[k].v); if (op(k - 1, '.')) k -= 2; else { k--; break; } }
+      if (name.length && op(k, ',') && !(name.length === 1 && isCte(name[0], end - 1))) unresolved.add(`IN ${name.join('.')}`);
+    } else if (LOOKUP.test(w) && op(i + 1, '(')) unresolved.add(`${T[i].v}(${T[i + 2]?.t === 'str' ? `'${T[i + 2].v.slice(0, 80)}'` : '…'})`);
   }
   // DESCRIBE, SHOW, EXISTS … name tables in ways not read here.
   const first = T.find(t => t.t !== 'op' || t.v !== '(');

@@ -647,6 +647,12 @@ export class Store {
     return r?.id;
   }
 
+  /** All of it or nothing. Not to be nested. */
+  atomically<T>(f: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try { const r = f(); this.db.exec('COMMIT'); return r; } catch (e) { try { this.db.exec('ROLLBACK'); } catch { /* already rolled back */ } throw e; }
+  }
+
   addAppSql(r: Omit<AppSqlRow, 'firstAt' | 'lastAt'>): void {
     const now = Date.now();
     // The same query again: one that worked once stays "worked".

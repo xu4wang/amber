@@ -6,7 +6,7 @@ import { makeEnv, activate, script, urlButton, GROUP } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
 import { secretVault } from '../src/engine.ts';
 import { hideCredentials, sqlTables } from '../src/sql-tables.ts';
-import { MAX_KEPT, MAX_DEPS, recordSql, draftSql, savedSql, maskValues } from '../src/app-sql.ts';
+import { MAX_KEPT, MAX_DEPS, openSql, closeSql, recordSql, draftSql, savedSql, maskValues } from '../src/app-sql.ts';
 
 const T = (sql: string) => sqlTables(sql).tables;
 const U = (sql: string) => sqlTables(sql).unresolved;
@@ -63,11 +63,17 @@ test('tables: nothing after SAMPLE, JOIN, ON, USING or ARRAY JOIN is lost', () =
     ['SELECT 1 FROM demo.a GROUP BY x, demo.y SETTINGS a = 1, b = 2', 'demo.a'],
   ]) { const r = sqlTables(sql); assert.deepEqual([r.tables.sort().join(' '), r.unresolved], [want, []], sql); }
   assert.deepEqual(U('DESCRIBE TABLE dw.a'), ['DESCRIBE']);
+  assert.deepEqual(sqlTables("SELECT $q$it's from dw.no$q$, $$'$$ FROM demo.a"), { tables: ['demo.a'], unresolved: [] });
+  for (const f of ['in(id, demo.b)', 'NOT in(id, demo.b)', 'x = 1 AND notIn((a, b), demo.b)', 'globalIn(id, demo.b)']) assert.deepEqual(sqlTables(`SELECT * FROM demo.a WHERE ${f}`), { tables: ['demo.a'], unresolved: ['IN demo.b'] }, f);
+  for (const f of ['id IN (a, b)', "t.id NOT IN ('x', 'y')", 'in(id, (1, 2))', '(a, b) IN (c, d)', 'in(id, [1])']) assert.deepEqual(U(`SELECT * FROM demo.a WHERE ${f}`), [], f);
 });
 
 test('credentials in the SQL are hidden, the rest stays word for word', () => {
   assert.equal(hideCredentials("SELECT 1 FROM remote('h:9000', dw.a, 'u', concat('p', 'w')) WHERE x = '曼谷'"), "SELECT 1 FROM remote('***', dw.a, '***', concat('***', '***')) WHERE x = '曼谷'");
   assert.doesNotMatch(hideCredentials(`SELECT '${'eyJhbGciOiJI' + 'UzI1NiJ9.eyJzdWIi.abc'}', 'sk-${'a1'.repeat(12)}' -- ${'Ab3'.repeat(15)}`), /eyJ|sk-|Ab3/);
+  const ghp = 'ghp_' + 'aB3'.repeat(12);
+  for (const s of [`SELECT 'Bearer ${ghp}'`, `SELECT 1 -- Bearer ${ghp}`, `SELECT 1 /* ${ghp} */`, `SELECT $x$${ghp}$x$`, `SELECT "${ghp}"`]) assert.ok(!hideCredentials(s).includes('aB3'), s);
+  assert.equal(hideCredentials('SELECT 1 FROM remote($q$h$q$, dw.a, $q$SYNTHETIC_PASS$q$)'), "SELECT 1 FROM remote('***', dw.a, '***')");
   const plain = "SELECT m FROM dw.a_rather_long_made_up_table_name_for_this_test_2024 WHERE ds = '2020-01-01' AND id IN ('id12345', '曼谷')";
   assert.equal(hideCredentials(plain), plain);
   const m = maskValues(["it's\\me", 'abc']);
@@ -237,10 +243,19 @@ test('hundreds of near-identical queries: capped, but a new table is still kept'
     assert.equal(draftSql(store, c.id).complete, false);
     store.dropAppSql(c.id);
     const add = store.addAppSql;
-    store.addAppSql = () => { throw new Error('disk'); };
     send('SELECT 1 FROM dw.a');
+    openSql(store, run, 'data-mcp', 'POST', '/amber/query');
+    assert.equal(draftSql(store, c.id).complete, false, 'a trial under way');
+    closeSql(store, run, c.id);
+    assert.equal(draftSql(store, c.id).complete, true);
+    openSql(store, run, 'data-mcp', 'POST', '/amber/query');
+    store.addAppSql = () => { throw new Error('disk'); };
+    send('SELECT 1 FROM dw.b');
     store.addAppSql = add;
-    assert.equal(draftSql(store, c.id).complete, false);
+    closeSql(store, run, c.id);
+    s = draftSql(store, c.id);
+    assert.deepEqual([s.tables, s.complete], [['dw.a'], false], 'all of a query or nothing, and the gap stays');
+    assert.ok(store.appSqlDeps(c.id).some(d => d.name === `open:${run}`), 'in the database too, so a restart does not forget it');
     // Recording stays quick with large texts kept.
     store.dropAppSql(c.id);
     for (let i = 0; i < MAX_KEPT; i++) store.addAppSql({ commandId: c.id, specHash: c.specHash, sqlHash: `h${i}`, service: 'data-mcp', datasource: null, sql: 'x'.repeat(400_000), tables: [], unresolved: [], ok: true, ranBy: 'u', savedAt: null });
@@ -388,5 +403,40 @@ test('the run itself says which values are secret: one read from the vault is ma
     const r = await env.submit({ ...draft('用密钥'), script: script(leaky, { services: { 'data-mcp': {} }, secrets: ['API_TOKEN'] }) });
     await trial(env, env.bob, r, 'a');
     assert.deepEqual(store.appSqlOf(r.id).map(q => q.sql), ['SELECT 1 FROM dw.a', "SELECT 1 FROM dw.s WHERE k = '***'"]);
+  } finally { await env.close(); w.close(); }
+});
+
+test('masking hides a secret without mixing up queries or tables', async () => {
+  const env = await makeEnv();
+  try {
+    const store = env.amber.store;
+    const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '指纹', params: [], script: script('print(1)') });
+    const c = store.getCommand(r.id)!;
+    const run = store.startRun({ commandId: c.id, specHash: c.specHash, channel: 'bot.trial', callerUnionId: env.bob.unionId, chatId: GROUP, args: {} });
+    const send = (sql: string, status: string) => recordSql(store, run, 'data-mcp', 'POST', '/amber/query', Buffer.from(JSON.stringify({ sql })), { ok: true, status: 200, body: Buffer.from(JSON.stringify({ status })).toString('base64') }, maskValues(['secret-one', 'secret-two', 'synthetic']));
+    send("SELECT 1 FROM demo.a WHERE k = 'secret-one'", 'forbidden');
+    send("SELECT 1 FROM demo.a WHERE k = 'secret-two'", 'success');
+    let s = draftSql(store, c.id);
+    assert.deepEqual([s.complete, s.refused, s.queries.length], [false, 1, 2]);
+    assert.ok(s.queries.every(q => q.sql === "SELECT 1 FROM demo.a WHERE k = '***'"));
+    send('SELECT 1 FROM demo.synthetic_table', 'success');
+    s = draftSql(store, c.id);
+    assert.deepEqual([s.tables, s.unresolved], [['demo.a'], ['demo.***_table']]);
+  } finally { await env.close(); }
+});
+
+test('a draft whose SQL cannot be kept stays a draft', async () => {
+  const w = await warehouse();
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    const r = await env.submit(draft('存不下'));
+    await trial(env, env.bob, r, 'x');
+    const save = store.saveAppSql;
+    store.saveAppSql = () => { throw new Error('disk'); };
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
+    store.saveAppSql = save;
+    assert.equal(store.getCommand(r.id)!.status, 'draft');
+    assert.ok(!store.appSqlDeps(r.id).some(d => d.name.startsWith('open:')), 'the trial closed its gap');
   } finally { await env.close(); w.close(); }
 });

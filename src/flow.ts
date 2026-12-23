@@ -561,8 +561,8 @@ export class Flow {
         if (this.reviewerOpenIds.length !== this.reviewers.length) throw new AmberError('no_reviewers', '审核人名单无法解析成飞书账号，暂时不能提交审核');
       }
       this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
-      this.store.setStatus(c.id, 'pending');
-      const kept = this.store.saveAppSql(c.id, true);
+      // Together: a draft whose SQL could not be kept stays a draft.
+      const kept = this.store.atomically(() => { this.store.setStatus(c.id, 'pending'); return this.store.saveAppSql(c.id, true); });
       if (kept) this.store.audit(caller.unionId, 'sql.save', { id: c.id, specHash: c.specHash, queries: kept, tables: draftSql(this.store, c.id).tables });
       this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash });
       const fresh = this.store.getCommand(c.id)!;
