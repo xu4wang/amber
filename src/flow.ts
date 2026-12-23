@@ -9,7 +9,7 @@ import type { Store, CommandRow, ParamDef, Script, CommandOptions } from './db.t
 import { normalizeOptions } from './db.ts';
 import { computeSpecHash } from './db.ts';
 import { draftSql, reviewNote } from './app-sql.ts';
-import { settled } from './app-sql-log.ts';
+import { lookingUp, settled } from './app-sql-log.ts';
 import { validateScript, describeServices, parseEnv } from './runner.ts';
 import { getLimits, fmtDuration, LONG_RUN_MS } from './limits.ts';
 import { describeSecrets } from './secrets.ts';
@@ -212,7 +212,8 @@ export function reviewPassed(policy: 'all' | 'any', reviewers: string[], approve
   return reviewers.length > 0 && (policy === 'any' ? reviewers.some(has) : reviewers.every(has));
 }
 
-const SQL_LOG_WAIT_MS = 25_000;
+/** How long a submission waits for ClickHouse's log. */
+export const SQL_LOG_WAIT = { ms: 25_000 };
 
 export class Flow {
   private client: lark.Client;
@@ -386,6 +387,15 @@ export class Flow {
     }
     log('draft submitted', row.id, row.name, d.chatType, d.chatId, superseded.length ? `supersedes ${superseded.join(',')}` : '');
     return { id: row.id, claimMessageId };
+  }
+
+  /** ClickHouse's log took longer than the submission waited: the final list goes to the end of the review doc. */
+  private async appendTables(c: CommandRow, docId: string): Promise<void> {
+    try {
+      await settled(c.id, 30 * 60_000);
+      const note = reviewNote(this.store, c, '查 CK 用到的表和字段：核对结果（以这里为准）');
+      if (note) await this.review!.appendMarkdown(docId, note.section);
+    } catch (e) { log('tables not appended', c.id, (e as Error).message); }
   }
 
   /** Feishu approval status changed. Re-reads the instance from the API; never trusts the event body. */
@@ -575,11 +585,12 @@ export class Flow {
           const creator = (await this.nameOf(caller.unionId)) ?? '认领人';
           const prevC = this.prevOf(c.id);
           // Submitted right after the trial: ClickHouse's log may be a few seconds behind.
-          await settled(c.id, SQL_LOG_WAIT_MS);
+          await settled(c.id, SQL_LOG_WAIT.ms);
           const note = reviewNote(this.store, fresh);
           const doc = await this.review.createDoc(fresh, { tables: note?.section, creator, submittedBy: meta.submittedBy, trial: this.store.lastTrialResult(c.id), prev: prevC, listed: !!prevC && this.isListed(prevC) });
           const instance = await this.review.startApproval(fresh, caller.openId!, this.reviewerOpenIds, doc.url, creator, this.prevOf(c.id), false, note?.warning);
           this.store.setReview(c.id, { instance, docUrl: doc.url, docId: doc.docId });
+          if (note && lookingUp(c.id)) void this.appendTables(fresh, doc.docId);
           this.store.audit(caller.unionId, 'review.feishu_started', { id: c.id, instance, doc: doc.url });
           log('feishu review started', c.id, instance);
           emitEvent('app.review_started', appEvent(fresh, { newVersion: !!prevC }));
@@ -594,7 +605,7 @@ export class Flow {
           throw new AmberError('feishu_review_failed', `发起飞书审批失败：${(e as Error).message.slice(0, 200)}`);
         }
       }
-      await settled(c.id, SQL_LOG_WAIT_MS);
+      await settled(c.id, SQL_LOG_WAIT.ms);
       const warning = reviewNote(this.store, fresh)?.warning;
       for (const r of this.reviewers) {
         try { await this.send({ unionId: r }, reviewCard(fresh, caller.openId, { warning, approved: 0, total: this.reviewers.length, policy: this.policy })); }

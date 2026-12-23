@@ -74,6 +74,9 @@ const KEY_MARKED = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*P
 /** A key by its looks only: long, letters and digits mixed. Searched for in text and comments, not in names. */
 const KEY_LOOSE = /(?<![\w+/=-])(?=[\w+/-]*[A-Za-z])(?=[\w+/-]*\d)[A-Za-z0-9+/_-]{32,}={0,2}(?![\w+/=-])/g;
 
+/** Is there a key in this name? Only marked ones: long names with digits are common. */
+export const namesKey = (name: string): boolean => name.search(KEY_MARKED) >= 0;
+
 /** The SQL without what may be a credential: text arguments of functions that reach outside systems or encrypt, and key-like text. */
 export function hideCredentials(sql: string): string {
   const T = tokens(sql);

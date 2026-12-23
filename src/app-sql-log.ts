@@ -7,7 +7,7 @@
 //   - Each query has a gap "log:…" until its row was found. Never found: the gap stays and the columns are not complete.
 //   - Along with it: which words in the code are names of tables. Those no trial read are pointed out to the reviewers.
 import type { AppSqlDep, Store } from './db.ts';
-import { logGap, usable, type Sent } from './app-sql.ts';
+import { cleanName, logGap, usable, type Sent } from './app-sql.ts';
 
 /** Sends one query to the service as the person who ran the trial; the answer's JSON. */
 export type Ask = (sql: string, datasource: string | null) => Promise<{ status?: unknown; rows?: unknown }>;
@@ -21,6 +21,9 @@ const log = (...a: unknown[]) => console.log(new Date().toISOString(), '[app-sql
 const str = (s: string) => `'${s.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
 const names = (v: unknown): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 
+/** `whole`: the log's row could be read. */
+interface Row { tables: string[]; columns: string[]; whole: boolean }
+
 const running = new Map<string, Set<Promise<void>>>();
 
 /** Looks up what these queries read. Never throws; `settled` waits for it. */
@@ -32,6 +35,8 @@ export function readLog(store: Store, commandId: string, sent: Sent[], ask: Ask,
   });
   running.set(commandId, (running.get(commandId) ?? new Set()).add(p));
 }
+
+export const lookingUp = (commandId: string): boolean => !!running.get(commandId)?.size;
 
 /** Waits until the lookups under way for this app are done, at most `ms`. */
 export async function settled(commandId: string, ms: number): Promise<void> {
@@ -46,21 +51,27 @@ async function rows(ask: Ask, sql: string, datasource: string | null): Promise<R
 }
 
 async function lookUp(store: Store, commandId: string, sent: Sent[], ask: Ask, mask: (s: string) => string): Promise<void> {
-  await codeTables(store, commandId, sent[0]?.source ?? null, ask, mask).catch(e => log('code not checked', commandId, (e as Error).message));
+  const gap = { kind: 'gap' as const, datasource: null, name: 'code' };
+  try { if (await codeTables(store, commandId, sent[0]?.source ?? null, ask, mask)) store.dropAppSqlGap(commandId, 'code'); else if (usable(store, commandId)) store.addAppSqlDep(commandId, gap); }
+  catch (e) { log('code not checked', commandId, (e as Error).message); if (usable(store, commandId)) store.addAppSqlDep(commandId, gap); }
   let left = sent.filter(q => q.queryId);
   let errors = 0;
+  // A query sent several times is settled only when every one of them was found.
+  const open = new Map<string, number>();
+  for (const q of sent) open.set(q.sqlHash, (open.get(q.sqlHash) ?? 0) + 1);
   for (const wait of LOG_WAITS.list) {
     if (!left.length || errors >= 3) break;
     await new Promise(r => setTimeout(r, wait * 1000));
     if (!usable(store, commandId)) return;
-    const found = new Map<string, { tables: string[]; columns: string[] }>();
+    const found = new Map<string, Row>();
     for (const source of new Set(left.map(q => q.source))) {
       const ids = left.filter(q => q.source === source).map(q => q.queryId!);
       for (let i = 0; i < ids.length; i += BATCH) {
         const some = ids.slice(i, i + BATCH);
         try {
           for (const r of await rows(ask, `SELECT query_id, tables, columns FROM system.query_log WHERE event_date >= today() - 1 AND type = 'QueryFinish' AND query_id IN (${some.map(str).join(', ')}) LIMIT ${BATCH * 4}`, source)) {
-            const f = found.get(String(r.query_id)) ?? { tables: [], columns: [] };
+            const f = found.get(String(r.query_id)) ?? { tables: [], columns: [], whole: true };
+            if (!Array.isArray(r.tables) || !Array.isArray(r.columns)) f.whole = false;
             f.tables.push(...names(r.tables));
             f.columns.push(...names(r.columns));
             found.set(String(r.query_id), f);
@@ -69,41 +80,48 @@ async function lookUp(store: Store, commandId: string, sent: Sent[], ask: Ask, m
       }
     }
     if (!usable(store, commandId)) return;
-    for (const q of left) { const f = found.get(q.queryId!); if (f) keep(store, commandId, q, f, mask); }
+    for (const q of left) {
+      const f = found.get(q.queryId!);
+      if (!f || !keep(store, commandId, q, f, mask)) continue;
+      open.set(q.sqlHash, open.get(q.sqlHash)! - 1);
+      if (!open.get(q.sqlHash)) store.dropAppSqlGap(commandId, logGap(q.sqlHash));
+    }
     left = left.filter(q => !found.has(q.queryId!));
   }
   if (left.length) log('not found', commandId, left.length);
 }
 
-/** db.t_local is where db.t keeps its rows: one table to whoever asks for access. */
-const base = (t: string, all: Set<string>) => t.endsWith('_local') && all.has(t.slice(0, -6)) ? t.slice(0, -6) : t;
-
-function keep(store: Store, commandId: string, q: Sent, f: { tables: string[]; columns: string[] }, mask: (s: string) => string): void {
-  const all = new Set(f.tables);
-  const real = [...new Set(f.tables.map(t => base(t, all)))].filter(t => !SYSTEM.has(t.split('.')[0]) && mask(t) === t);
-  const deps: AppSqlDep[] = real.filter(t => !t.startsWith('_table_function.')).map(name => ({ kind: 'table', datasource: q.datasource, name }));
-  for (const t of real) if (t.startsWith('_table_function.')) deps.push({ kind: 'unresolved', datasource: q.datasource, name: `${t.slice(16)}(…)` });
-  for (const c of f.columns) {
-    const t = f.tables.filter(x => c.startsWith(`${x}.`)).sort((a, b) => b.length - a.length)[0];
-    if (t && !SYSTEM.has(t.split('.')[0]) && !t.startsWith('_table_function.') && mask(c) === c) deps.push({ kind: 'column', datasource: q.datasource, name: `${base(t, all)}${c.slice(t.length)}` });
+/** True when everything the log says was kept. Names stay as the log has them, db.t_local next to db.t: both need access. */
+function keep(store: Store, commandId: string, q: Sent, f: Row, mask: (s: string) => string): boolean {
+  const own = (t: string) => !SYSTEM.has(t.split('.')[0]);
+  let whole = f.whole;
+  const deps: AppSqlDep[] = [];
+  for (const t of new Set(f.tables.filter(own))) {
+    if (!cleanName(t, mask)) { whole = false; deps.push({ kind: 'unresolved', datasource: q.datasource, name: '***' }); }
+    else if (t.startsWith('_table_function.')) deps.push({ kind: 'unresolved', datasource: q.datasource, name: `${t.slice(16)}(…)` });
+    else deps.push({ kind: 'table', datasource: q.datasource, name: t });
+  }
+  for (const c of new Set(f.columns.filter(own))) {
+    if (c.startsWith('_table_function.')) continue;
+    if (cleanName(c, mask)) deps.push({ kind: 'column', datasource: q.datasource, name: c }); else whole = false;
   }
   // A table read from the SQL that the log does not have: one of the two is wrong about it.
-  const missing = q.tables.filter(t => !all.has(t) && !SYSTEM.has(t.split('.')[0]));
+  const missing = q.tables.filter(t => own(t) && !f.tables.includes(t));
   store.atomically(() => {
-    store.addAppSqlDeps(commandId, deps);
-    for (const t of missing) store.addAppSqlDep(commandId, { kind: 'gap', datasource: null, name: `differs:${t}` });
-    store.dropAppSqlGap(commandId, logGap(q.sqlHash));
+    if (!store.addAppSqlDeps(commandId, deps)) whole = false;
+    for (const t of missing) store.addAppSqlDep(commandId, { kind: 'gap', datasource: null, name: `differs:${cleanName(t, mask) ? t : '***'}` });
   });
+  return whole;
 }
 
-/** Words of the code that are names of tables this person can see. */
-async function codeTables(store: Store, commandId: string, source: string | null, ask: Ask, mask: (s: string) => string): Promise<void> {
+/** Words of the code that are names of tables this person can see. True: all words were compared. */
+async function codeTables(store: Store, commandId: string, source: string | null, ask: Ask, mask: (s: string) => string): Promise<boolean> {
   const c = store.getCommand(commandId);
-  if (!c) return;
-  const words = [...new Set(c.script.code.match(/[\p{L}_][\p{L}\p{N}_]{2,}/gu) ?? [])].filter(w => w.length <= 200 && mask(w) === w).slice(0, MAX_WORDS);
-  if (!words.length) return;
+  if (!c) return false;
+  const all = [...new Set(c.script.code.match(/[\p{L}_][\p{L}\p{N}_]{2,}/gu) ?? [])].filter(w => w.length <= 200 && cleanName(w, mask)), words = all.slice(0, MAX_WORDS);
+  if (!words.length) return true;
   const got = await rows(ask, `SELECT database, name FROM system.tables WHERE database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA') AND name IN (${words.map(str).join(', ')}) LIMIT 1000`, source);
-  if (!usable(store, commandId)) return;
+  if (!usable(store, commandId)) return false;
   const known = new Set(store.appSqlDeps(commandId).filter(d => d.kind === 'table').map(d => d.name.split('.')[0]));
   const byName = new Map<string, string[]>();
   for (const r of got) byName.set(String(r.name), [...byName.get(String(r.name)) ?? [], String(r.database)]);
@@ -113,5 +131,5 @@ async function codeTables(store: Store, commandId: string, source: string | null
     const near = dbs.filter(d => known.has(d) || words.includes(d));
     for (const d of near.length ? near : dbs) deps.push({ kind: 'in_code', datasource: null, name: `${d}.${name}` });
   }
-  store.atomically(() => store.addAppSqlDeps(commandId, deps));
+  return store.atomically(() => store.addAppSqlDeps(commandId, deps)) && all.length === words.length && got.length < 1000;
 }

@@ -164,7 +164,8 @@ function sqlView(store: Store, c: CommandRow, unionId: string, deps: WebDeps): o
   if (!Object.keys(c.script.services ?? {}).some(recordsSql) || !deps.isAdmin(unionId)) return {};
   const s = savedSql(store, c);
   if (!s) return { sql: null };
-  const ran = s.queries.filter(q => q.ok);
+  const seen = new Set<string>();
+  const ran = s.queries.filter(q => q.ok && !seen.has(q.sql) && seen.add(q.sql));
   return { sql: { tables: s.tables, unresolved: s.unresolved, columns: s.columns, columnsComplete: s.columnsComplete, maybe: s.maybe, complete: s.complete, refused: s.refused, savedAt: s.queries[0]?.savedAt ?? null, total: ran.length, queries: ran.slice(0, 50).map(q => ({ sql: q.sql.slice(0, 20_000), datasource: q.datasource, tables: q.tables })) } };
 }
 
