@@ -65,6 +65,7 @@ payload {
   "channel": "bot",           bot / web / agent / schedule；试运行时加 .trial，例如 bot.trial；页面应用里的调用是 web
   "call_index": 1,            这是本次执行的第几张凭证（从 1 开始）
   "call_count": 2,            本次执行对这个服务一共签了几张（data-mcp 由 Amber 自动定，其他服务等于声明的 calls）
+  "requires": ["demo.orders"], 应用声明它需要这个服务里的哪些内容，原样照抄；应用没有声明时没有这个字段
   "iat": 1791389686, "exp": 1791389986,
   "jti": "uuid"
 }
@@ -154,11 +155,20 @@ def verify_amber(token, audience):
 
 私钥在 `~/.config/amber/signing-key.pem`（0600），首次启动时自动生成。轮换时让 `/v1/keys` 同时发布新旧两把公钥，用 `kid` 区分；等旧凭证全部过期后再撤掉旧的。目前只有一把固定密钥，轮换功能还没实现。
 
-### 3.6 已接入的服务：data-mcp
+### 3.6 应用声明需要什么（requires）
+
+应用可以声明它需要服务里的哪些内容，例如 `"services": {"data-mcp": {"requires": ["demo.orders", "demo.shops"]}}`。
+
+- **Amber 只保存、展示、转交，不理解内容**：随代码一起审核、计入版本哈希，审核文档和网站上能看到，每次调用原样写进凭证的 `requires`。
+- **由服务核对**：应用用到了没声明的内容，服务应当拒绝，并说明缺哪一项。凭证里没有 `requires` 表示应用没有声明（比如这个功能上线前的应用），空数组表示声明了「什么都不需要」，两者不同。
+- 最多 100 项、合计 8000 字节，每项 1–200 个字符，不能有空格、换行和 `` ` `` `<` `>` `|` `*` `[` `]` `\`；重复的会去掉。
+- 在 `config.json` 里给服务写上 `"requires": "要声明什么、怎么写"`，新提交的应用和新版本就必须声明，没写会被拒绝并看到这段文字。已经生效的应用不受影响。
+
+### 3.7 已接入的服务：data-mcp
 
 data-mcp 是企业内部的数仓应用（只读查数），Amber 把它作为可信服务、按上面的规则接入。它的 Amber 入口是一个单独的进程，只监听 `127.0.0.1`，默认端口 8766，部署时以 `config.json` 里 `services.data-mcp` 登记的端口为准，脚本一律读输入里的 `tcpPort`。
 
-**请求**：只有一个接口，一次请求里先校验 SQL、再执行，所以每次查询只消耗一张凭证，应用声明 `"services": {"data-mcp": {}}` 即可，次数由 Amber 自动给。
+**请求**：只有一个接口，一次请求里先校验 SQL、再执行，所以每次查询只消耗一张凭证，应用声明 `"services": {"data-mcp": {"requires": ["库名.表名"]}}` 即可，次数由 Amber 自动给。`requires` 写应用会查的全部表；凭证里带了 `requires` 时，SQL 查到没声明的表会被拒绝，`issues[].code` 是 `undeclared_table`。
 
 ```
 POST /amber/query

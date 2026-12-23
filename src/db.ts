@@ -245,6 +245,14 @@ export class Store {
       updated_at INTEGER NOT NULL,
       PRIMARY KEY (chat_id, cmd_name, name)
     )`);
+    // Who submitted a version for review: the account, and the name it had then (people leave, names change).
+    // Taken back when the submission did not go through.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS submissions (
+      command_id TEXT PRIMARY KEY,
+      union_id TEXT NOT NULL,
+      name TEXT,
+      at INTEGER NOT NULL
+    )`);
     // Amber Store (#4): listed apps, their versions (each one an approved command spec), and listing requests.
     this.db.exec(`CREATE TABLE IF NOT EXISTS apps (
       id TEXT PRIMARY KEY,
@@ -609,6 +617,27 @@ export class Store {
   commandByApprovalInstance(instance: string): string | undefined {
     const r = this.db.prepare('SELECT id FROM commands WHERE approval_instance = ?').get(instance) as { id?: string } | undefined;
     return r?.id;
+  }
+
+  /** All of it or nothing. Not to be nested. */
+  atomically<T>(f: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try { const r = f(); this.db.exec('COMMIT'); return r; } catch (e) { try { this.db.exec('ROLLBACK'); } catch { /* already rolled back */ } throw e; }
+  }
+
+  /** `by`: the account; null takes the submission back. */
+  setSubmission(commandId: string, by: string | null): void {
+    if (!by) this.db.prepare('DELETE FROM submissions WHERE command_id = ?').run(commandId);
+    else this.db.prepare('INSERT OR REPLACE INTO submissions (command_id, union_id, at) VALUES (?,?,?)').run(commandId, by, Date.now());
+  }
+
+  nameSubmission(commandId: string, name: string): void {
+    this.db.prepare('UPDATE submissions SET name = ? WHERE command_id = ?').run(name, commandId);
+  }
+
+  getSubmission(commandId: string): { unionId: string; name: string | null; at: number } | undefined {
+    const r = this.db.prepare('SELECT * FROM submissions WHERE command_id = ?').get(commandId) as { union_id: string; name: string | null; at: number } | undefined;
+    return r && { unionId: r.union_id, name: r.name, at: Number(r.at) };
   }
 
   lastTrialResult(commandId: string): string | undefined {

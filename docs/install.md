@@ -96,7 +96,7 @@ AMBER_LARK_APP_SECRET=xxxxxxxxxxxxxxxx
 | `machines` | 允许访问接口的机器，格式是 IP → 机器名。机器名只记在审计日志里，不给用户看：用户只知道是自己的 agent 提交或发起的（卡片上显示 agent 的 `--label`） |
 | `approval` | 飞书审批配置，取值方法见 [feishu-setup.md](feishu-setup.md#4-审批定义)。不配就退回到用卡片按钮审核 |
 | `wiki` | 放审核文档的知识库位置。要和 `approval` 一起配置 |
-| `services` | 脚本可以调用的本机服务，Amber 会为它们签发执行身份凭证，见 [identity.md](identity.md)。例子里的 `data-mcp` 是企业内部的数仓应用，Amber 把它作为可信服务访问。`"executor": true` 表示允许在执行端上运行的应用调用它：请求由执行端转给 Amber，Amber 核对后转给这个服务（见 [执行端](executor.md#调用-amber-上登记的服务)）；默认不允许 |
+| `services` | 脚本可以调用的本机服务，Amber 会为它们签发执行身份凭证，见 [identity.md](identity.md)。例子里的 `data-mcp` 是企业内部的数仓应用，Amber 把它作为可信服务访问。`"executor": true` 表示允许在执行端上运行的应用调用它：请求由执行端转给 Amber，Amber 核对后转给这个服务（见 [执行端](executor.md#调用-amber-上登记的服务)）；默认不允许。`"requires": "要声明什么、怎么写"` 表示新提交的应用必须声明需要这个服务里的哪些内容（见 [identity.md](identity.md#36-应用声明需要什么requires)）；不写则可以不声明 |
 | `executorLinks` | 可选。[链接模式的执行端](executor.md#linux-与链接模式amber-主动连过来)：公司网络外、Amber 能用 HTTPS 访问到的机器。每项 `{"name": "执行端名", "url": "https://…"}`，可加 `connectTo`（直连的 IP）、`tlsFingerprint`（固定证书的 SHA-256）、`parallel`（默认 4）。Amber 启动时连过去，执行端照常申请登记、等管理员批准。这类执行端默认不能调用 `services` 里的服务，服务配置里加 `"links": true` 才行 |
 | `apiLinks` | 可选。[外网网关](gateway.md)：让公司网络外的调用方经网关使用 Amber 的接口。每项 `{"name": "网关名", "url": "https://…", "clients": {"客户端名": {"paths": […], "users": […], "chats": […]}}}`，连接相关的字段和 `executorLinks` 相同。每个客户端能调用的接口、能代表的人、能指定的会话都要写明，`users`、`chats` 不写就是没有；读取密钥、执行端、发布页面不管怎么配都不开放 |
 | `pagesBaseUrl` | 可选。[页面应用](pages.md)的文件从这个地址提供，必须是和 `webBaseUrl` 不同的域名（页面拿不到 Amber 网站的登录，也调用不了网站的接口）。指向同一个 Amber 网站端口即可，Amber 按域名区分。配成同一个域名时 Amber 拒绝启动。不配就不能发布页面 |

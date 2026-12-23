@@ -105,6 +105,7 @@ export class AmberBot {
     this.flow.signer = this.signer;
     this.flow.review = new FeishuReview(this.client, { approval: cfg.approval, wiki: cfg.wiki });
     this.flow.nameOf = (u: string) => this.nameOf(u);
+    this.flow.nameNow = (u: string) => this.nameNow(u);
     this.flow.isAdmin = (u: string) => this.isAdmin(u);
     const deps: Deps = {
       send: (to, card) => this.flow.send(to, card),
@@ -1074,7 +1075,15 @@ export class AmberBot {
   private nameCache = new Map<string, string>();
 
   async nameOf(unionId: string): Promise<string | undefined> {
-    if (this.nameCache.has(unionId)) return this.nameCache.get(unionId);
+    return this.nameCache.get(unionId) ?? this.nameNow(unionId);
+  }
+
+  /** Asks Feishu, whatever name is remembered. Undefined when it does not answer within 3 seconds. */
+  nameNow(unionId: string): Promise<string | undefined> {
+    return Promise.race([this.askName(unionId), new Promise<undefined>(r => setTimeout(() => r(undefined), 3000).unref())]);
+  }
+
+  private async askName(unionId: string): Promise<string | undefined> {
     try {
       const r = await this.client.contact.v3.user.get({ path: { user_id: unionId }, params: { user_id_type: 'union_id' } }) as any;
       const n = r?.data?.user?.name;

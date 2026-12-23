@@ -69,10 +69,10 @@ export class Signer {
   }
 
   /** `ttlSec`: services accept at most 300 (data-mcp's DATA_MCP_AMBER_MAX_TOKEN_LIFETIME_SECONDS default). */
-  issue(c: { aud: string; sub: string; cmd: string; rev: string; run: string; chat: string; channel: string; callIndex: number; callCount: number; ttlSec?: number }): string {
+  issue(c: { aud: string; sub: string; cmd: string; rev: string; run: string; chat: string; channel: string; callIndex: number; callCount: number; requires?: string[]; ttlSec?: number }): string {
     const now = Math.floor(Date.now() / 1000);
     const header = { alg: 'EdDSA', typ: 'JWT', kid: this.kid };
-    const payload = { iss: 'amber', aud: c.aud, sub: c.sub, cmd: c.cmd, rev: c.rev, run: c.run, chat: c.chat, channel: c.channel, call_index: c.callIndex, call_count: c.callCount, iat: now, exp: now + (c.ttlSec ?? 300), jti: randomUUID() };
+    const payload = { iss: 'amber', aud: c.aud, sub: c.sub, cmd: c.cmd, rev: c.rev, run: c.run, chat: c.chat, channel: c.channel, call_index: c.callIndex, call_count: c.callCount, ...(c.requires ? { requires: c.requires } : {}), iat: now, exp: now + (c.ttlSec ?? 300), jti: randomUUID() };
     const input = `${b64u(JSON.stringify(header))}.${b64u(JSON.stringify(payload))}`;
     return `${input}.${b64u(sign(null, Buffer.from(input), this.key))}`;
   }

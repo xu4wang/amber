@@ -1408,10 +1408,13 @@ async function loadSource() {
       <dt>解释器</dt><dd>${esc(sc.interpreter)}</dd>` : ''}${sc.env ? `
       <dt>执行位置</dt><dd>执行端 ${esc(sc.env)}</dd>` : ''}${(sc.secrets || []).length ? `
       <dt>密钥</dt><dd>${esc(sc.secrets.join('、'))}（值不在代码里，运行时由 Amber 交给脚本${sc.secretsOptional ? '；可以只设置一部分，脚本只拿到已设置的' : ''}）</dd>` : ''}
+${Object.entries(sc.services).filter(([, u]) => u.requires).map(([n, u]) => `
+      <dt>${esc(n)} 声明</dt><dd>${u.requires.length ? u.requires.map(t => `<code>${esc(t)}</code>`).join('、') : '无'}</dd>`).join('')}
       <dt>语言</dt><dd>${esc(sc.lang)}</dd>
       <dt>版本</dt><dd>第 ${x.history.length + 1} 版 · <code>${esc(x.specHash)}</code></dd>
       <dt>生效时间</dt><dd>${fmtTime(x.createdAt)}</dd>
-      ${x.reviewDocUrl ? `<dt>审核文档</dt><dd><a href="${esc(x.reviewDocUrl)}" target="_blank" rel="noopener noreferrer">在飞书知识库查看</a></dd>` : ''}
+      ${x.reviewDocUrl ? `<dt>审核文档</dt><dd><a href="${esc(x.reviewDocUrl)}" target="_blank" rel="noopener noreferrer">在飞书知识库查看</a></dd>` : ''}${x.submission ? `
+      <dt>提交审核</dt><dd>${esc(x.submission.name ?? '姓名没有取到')}（<code>${esc(x.submission.unionId)}</code>），${fmtTime(x.submission.at)}</dd>` : ''}
     </dl>
     ${codeBlock(sc.code, sc.lang)}
     ${x.history.length ? `<p class="note">历史版本：${x.history.map((v, i) => `第 ${x.history.length - i} 版 <code>${esc(v.specHash.slice(0, 8))}</code>（${fmtTime(v.createdAt)}${v.reviewDocUrl ? `，<a href="${esc(v.reviewDocUrl)}" target="_blank" rel="noopener noreferrer">审核文档</a>` : ''}）`).join('；')}</p>` : ''}
