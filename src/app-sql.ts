@@ -41,13 +41,10 @@ const fingerprint = (...parts: unknown[]) => createHmac('sha256', KEY).update(JS
 
 /** Trials under way with a query that could not be recorded. */
 const failed = new Set<string>();
-/** A query that worked, for the lookup in ClickHouse's own log (app-sql-log.ts). `source`: the data source as sent. */
-export interface Sent { gap: string; person: string; queryId: string | null; source: string | null; datasource: string | null; tables: string[] }
+/** A query that worked, for the lookup in ClickHouse's own log (app-sql-log.ts). `gap`: stands for this one execution until it was found. `source`: the data source as sent. */
+export interface Sent { gap: string; queryId: string | null; source: string | null; datasource: string | null; tables: string[] }
 const sentBy = new Map<string, Sent[]>();
 const MAX_LOOKUPS = 1000;
-/** One execution still to be found in ClickHouse's log. It names the query, so that a later trial by the same person can try again. */
-export const logGap = (person: string, queryId: string | null): string => `log:${person}:${queryId ?? `-${randomUUID()}`}`;
-
 /** A name fit to be kept: without a secret of the run or a key in it. */
 export const cleanName = (name: string, mask: (s: string) => string): boolean => mask(name) === name && !namesKey(name);
 
@@ -95,7 +92,7 @@ export function recordSql(store: Store, runId: string | undefined, service: stri
     const { ok, queryId } = answered(answer);
     if (before && !ok) return;   // this person's very same query already worked: what it reads is known
     const sql = hideCredentials(mask(hideValues(q.sql, !ok)));
-    const gap = logGap(run.callerUnionId, queryId), refused = `refused:${sqlHash.slice(0, 16)}`;
+    const gap = `log:${randomUUID()}`, refused = `refused:${sqlHash.slice(0, 16)}`;
     const found = sqlTables(q.sql);
     // A name with a secret in it is not kept as it is, and what is left of it names no table.
     const tables = found.tables.filter(t => cleanName(t, mask));
@@ -118,7 +115,7 @@ export function recordSql(store: Store, runId: string | undefined, service: stri
     // Every execution is looked up in ClickHouse's log, also of a query seen before.
     if (ok) {
       const list = sentBy.get(runId) ?? [];
-      if (list.length < MAX_LOOKUPS) sentBy.set(runId, [...list, { gap, person: run.callerUnionId, queryId, source, datasource, tables: found.tables }]);
+      if (list.length < MAX_LOOKUPS) sentBy.set(runId, [...list, { gap, queryId, source, datasource, tables: found.tables }]);
       else store.addAppSqlDep(c.id, { kind: 'gap', datasource: null, name: 'log:too_many' });
     }
   } catch (e) {

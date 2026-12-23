@@ -506,7 +506,7 @@ test('columns come from ClickHouse\'s log, as the person who tried it; tables on
   } finally { await env.close(); w.close(); }
 });
 
-test('everything tried: no warning. Log out of reach: columns not complete, a later trial makes up for it', async () => {
+test('everything tried: no warning. Log out of reach: columns not complete, and a later trial does not hide that', async () => {
   const opts = { log: billLog, exists: ['dw.bill_detail', 'dw.refund_detail'], refuseLog: true };
   const w = await warehouseWithLog(opts);
   const env = await makeEnv({ services: w.services });
@@ -526,8 +526,17 @@ test('everything tried: no warning. Log out of reach: columns not complete, a la
     await go(BILL);
     await go({ ...BILL, table: '退款' });
     s = draftSql(store, r.id);
-    assert.deepEqual([s.tables, s.columns.length, s.columnsComplete, s.maybe], [['dw.bill_detail', 'dw.bill_detail_local', 'dw.refund_detail', 'dw.refund_detail_local'], 8, true, []]);
-    assert.equal(reviewNote(store, store.getCommand(r.id)!)!.warning, undefined);
+    assert.deepEqual([s.tables, s.columns.length, s.columnsComplete, s.maybe], [['dw.bill_detail', 'dw.bill_detail_local', 'dw.refund_detail', 'dw.refund_detail_local'], 8, false, []]);
+    assert.match(reviewNote(store, store.getCommand(r.id)!)!.warning!, /有的查询在 CK 日志里没有找到/);
+    const r2 = await env.submit(billDraft('全试二'));
+    for (const table of ['上账', '退款']) {
+      store.setMeta(r2.id, { trialBy: null });
+      await env.click(env.bob, r2.claimMessageId, { a: 'claim_try', c: r2.id }, { ...BILL, table: table === '退款' ? table : BILL.table });
+      await env.waitFor(() => store.getMeta(r2.id).trialBy);
+      await settled(r2.id, 5000);
+    }
+    assert.equal(draftSql(store, r2.id).columnsComplete, true);
+    assert.equal(reviewNote(store, store.getCommand(r2.id)!)!.warning, undefined);
     await env.click(env.bob, r.claimMessageId, { a: 'claim_drop', c: r.id });
     assert.equal(store.appSqlDeps(r.id).length, 0);
   } finally { await env.close(); w.close(); }
@@ -655,22 +664,28 @@ test('keys do not come back through the names found in the code', async () => {
   } finally { await env.close(); }
 });
 
-test('each execution is settled by itself; one not found is tried again by the next trial', async () => {
+test('each execution is settled by itself: neither a later trial nor another data source settles it', async () => {
   const env = await makeEnv();
   try {
     const d = await direct(env, '逐次');
-    const log = () => ({ tables: ['demo.a'], columns: ['demo.a.x'] });
-    let s = await d.trial(env.bob, ['SELECT * FROM demo.a'], () => null);
+    const old = 'SYNTHETIC_OLD_VALUE';
+    let late = false;
+    // The first query's row appears only after its trial gave up, when its secret is no longer known.
+    const log = (sql: string) => sql.includes(old) ? (late ? { tables: [`demo.${old}`], columns: [`demo.${old}.x`] } : null) : { tables: ['demo.b'], columns: ['demo.b.x'] };
+    await d.trial(env.bob, [`SELECT * FROM demo.${old}`], log, maskValues([old]));
+    late = true;
+    const s = await d.trial(env.bob, ['SELECT * FROM demo.b'], log, maskValues(['SYNTHETIC_NEW_VALUE']));
     assert.equal(s.columnsComplete, false);
-    s = await d.trial(env.bob, ['SELECT * FROM demo.a'], log);
-    assert.equal(s.columnsComplete, false, 'the second one says nothing about the first');
-    // The log has the first one after all.
-    const gap = d.store.appSqlDeps(d.c.id).find(x => x.name.startsWith('log:'))!;
-    const id = gap.name.split(':').at(-1)!;
-    readLog(d.store, d.c.id, [{ gap: 'log:x', person: env.bob.unionId, queryId: null, source: null, datasource: null, tables: [] }], async sql => ({ status: 'success', rows: sql.includes(`'${id}'`) ? [{ query_id: id, tables: ['demo.a'], columns: ['demo.a.y'] }] : [] }), s => s);
-    await settled(d.c.id, 5000);
-    s = draftSql(d.store, d.c.id);
-    assert.deepEqual([s.columns, s.columnsComplete], [['demo.a.x', 'demo.a.y'], true]);
+    assert.deepEqual(s.columns, ['demo.b.x']);
+    assert.doesNotMatch(JSON.stringify([s, d.store.appSqlDeps(d.c.id)]), /SYNTHETIC_OLD/);
+
+    // The same id from two data sources, found in one of them.
+    const e = await direct(env, '两源');
+    await e.trial(env.bob, ['SELECT * FROM demo.a'], () => ({ tables: ['demo.a'], columns: [] }));
+    for (const datasource of ['A', 'B']) e.store.addAppSqlDep(e.c.id, { kind: 'gap', datasource, name: `log:${datasource}` });
+    readLog(e.store, e.c.id, ['A', 'B'].map(x => ({ gap: `log:${x}`, queryId: 'same', source: x, datasource: x, tables: [] })), async (sql, source) => ({ status: 'success', rows: source === 'A' && sql.includes("'same'") ? [{ query_id: 'same', tables: ['demo.a'], columns: ['demo.a.x'] }] : [] }), x => x);
+    await settled(e.c.id, 5000);
+    assert.deepEqual(e.store.appSqlDeps(e.c.id).filter(x => x.kind === 'column' || x.name.startsWith('log:')).map(x => [x.kind, x.datasource, x.name]), [['column', 'A', 'demo.a.x'], ['gap', 'B', 'log:B']]);
   } finally { await env.close(); }
 });
 

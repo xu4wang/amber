@@ -4,7 +4,8 @@
 //   - After the trial, in the background, as the person who ran it: Amber signs one more token for the same run.
 //     An ordinary account sees its own rows of the log, which is all that is needed.
 //   - The row is written some seconds after the query, and each replica logs only what it ran itself: hence several tries.
-//   - Each query has a gap "log:…" until its row was found. Never found: the gap stays and the columns are not complete.
+//   - Each execution has a gap "log:…" until its row was found. Never found: the gap stays and the columns are not complete.
+//     A later trial does not try again: the secrets to hide in that row, and what that query should have read, are gone by then.
 //   - Along with it: which words in the code are names of tables. Those no trial read are pointed out to the reviewers.
 import type { AppSqlDep, Store } from './db.ts';
 import { cleanName, usable, type Sent } from './app-sql.ts';
@@ -54,39 +55,35 @@ async function lookUp(store: Store, commandId: string, sent: Sent[], ask: Ask, m
   const gap = { kind: 'gap' as const, datasource: null, name: 'code' };
   try { if (await codeTables(store, commandId, sent[0]?.source ?? null, ask, mask)) store.dropAppSqlGap(commandId, 'code'); else if (usable(store, commandId)) store.addAppSqlDep(commandId, gap); }
   catch (e) { log('code not checked', commandId, (e as Error).message); if (usable(store, commandId)) store.addAppSqlDep(commandId, gap); }
-  // Queries this person's earlier trials did not find are tried again.
-  const prefix = `log:${sent[0]?.person}:`;
-  const earlier: Sent[] = store.appSqlDeps(commandId).filter(d => d.kind === 'gap' && d.name.startsWith(prefix) && /^[\w-]+$/.test(d.name.slice(prefix.length)) && !d.name.startsWith(`${prefix}-`) && d.datasource !== '***' && !sent.some(q => q.gap === d.name))
-    .slice(0, 500).map(d => ({ gap: d.name, person: sent[0].person, queryId: d.name.slice(prefix.length), source: d.datasource, datasource: d.datasource, tables: [] }));
-  let left = [...sent.filter(q => q.queryId), ...earlier];
+  let left = sent.filter(q => q.queryId);
   let errors = 0;
   for (const wait of LOG_WAITS.list) {
     if (!left.length || errors >= 3) break;
     await new Promise(r => setTimeout(r, wait * 1000));
     if (!usable(store, commandId)) return;
-    const found = new Map<string, Row>();
+    const found = new Map<string, Row>(), key = (source: string | null, id: string) => JSON.stringify([source, id]);
     for (const source of new Set(left.map(q => q.source))) {
       const ids = left.filter(q => q.source === source).map(q => q.queryId!);
       for (let i = 0; i < ids.length; i += BATCH) {
         const some = ids.slice(i, i + BATCH);
         try {
-          for (const r of (await rows(ask, `SELECT query_id, tables, columns FROM system.query_log WHERE event_date >= today() - 7 AND type = 'QueryFinish' AND query_id IN (${some.map(str).join(', ')}) LIMIT ${BATCH * 4}`, source)).rows) {
-            const f = found.get(String(r.query_id)) ?? { tables: [], columns: [], whole: true };
+          for (const r of (await rows(ask, `SELECT query_id, tables, columns FROM system.query_log WHERE event_date >= today() - 1 AND type = 'QueryFinish' AND query_id IN (${some.map(str).join(', ')}) LIMIT ${BATCH * 4}`, source)).rows) {
+            const f = found.get(key(source, String(r.query_id))) ?? { tables: [], columns: [], whole: true };
             if (!Array.isArray(r.tables) || !Array.isArray(r.columns)) f.whole = false;
             f.tables.push(...names(r.tables));
             f.columns.push(...names(r.columns));
-            found.set(String(r.query_id), f);
+            found.set(key(source, String(r.query_id)), f);
           }
         } catch (e) { errors++; log('try failed', commandId, (e as Error).message); }
       }
     }
     if (!usable(store, commandId)) return;
     for (const q of left) {
-      const f = found.get(q.queryId!);
+      const f = found.get(key(q.source, q.queryId!));
       if (!f || !keep(store, commandId, q, f, mask)) continue;
       store.dropAppSqlGap(commandId, q.gap);
     }
-    left = left.filter(q => !found.has(q.queryId!));
+    left = left.filter(q => !found.has(key(q.source, q.queryId!)));
   }
   if (left.length) log('not found', commandId, left.length);
 }
