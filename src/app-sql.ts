@@ -4,7 +4,8 @@
 //   - Kept for good when the creator submits the draft for review. An app that goes live for its creator only
 //     (self-use) needs nobody else's access, so its SQL is dropped, as is that of a dropped or replaced draft.
 //   - It belongs to the command row that was tried out. A copy or a Store installation points to that row (sql_from).
-//   - Only the query: never the rows it returned. Values of the run's secrets, and what looks like a credential, are masked first.
+//   - Only the query: never the rows it returned, nor the values in it (names, numbers, dates become ***). Values of the run's
+//     secrets, and what looks like a credential, are masked everywhere else too.
 //   - What was read (app_sql_dep) is kept apart from the texts (app_sql): texts are capped, what they read is not.
 //     When something could not be recorded there is a "gap" and the result is not `complete`: whoever compares it
 //     with a person's access must not take "nothing found" for "nothing needed".
@@ -15,7 +16,7 @@
 // Recording must never get in the way of the query itself: any error here is logged, and that run is never "done".
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { AppSqlDep, AppSqlRow, Store } from './db.ts';
-import { hideCredentials, namesKey, sqlTables } from './sql-tables.ts';
+import { hideCredentials, hideValues, namesKey, sqlTables } from './sql-tables.ts';
 
 /** Services whose request is `POST /amber/query {"sql": …, "datasource"?: …}`. */
 const SQL_SERVICES = new Set(['data-mcp']);
@@ -93,7 +94,7 @@ export function recordSql(store: Store, runId: string | undefined, service: stri
     const before = store.appSqlOk(c.id, sqlHash);
     const { ok, queryId } = answered(answer);
     if (before && !ok) return;   // this person's very same query already worked: what it reads is known
-    const sql = hideCredentials(mask(q.sql));
+    const sql = hideCredentials(mask(hideValues(q.sql, !ok)));
     const gap = logGap(run.callerUnionId, queryId), refused = `refused:${sqlHash.slice(0, 16)}`;
     const found = sqlTables(q.sql);
     // A name with a secret in it is not kept as it is, and what is left of it names no table.

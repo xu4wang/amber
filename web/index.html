@@ -1405,7 +1405,7 @@ function sqlPanel(s) {
     </dl>
     <details><summary>查 CK 的 SQL（${s.total} 条${s.total > s.queries.length ? `，显示前 ${s.queries.length} 条` : ''}）</summary>
       ${s.queries.map(q => codeBlock(q.sql, 'sql')).join('')}</details>
-    <p class="note">提交审核前试运行时实际发出的 SQL，只有管理员能看到。试运行没走到的查询不在里面。</p>`;
+    <p class="note">提交审核前试运行时发出的 SQL，条件里的值已换成 ***，只有管理员能看到。试运行没走到的查询不在里面。</p>`;
 }
 
 async function loadSource() {

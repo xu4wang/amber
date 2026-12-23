@@ -94,6 +94,20 @@ export function hideCredentials(sql: string): string {
   return (out + text(sql.slice(at))).replace(KEY_MARKED, '***');
 }
 
+/** The SQL without the values in it: every text, every number of more than three digits (merchant numbers, dates,
+ *  amounts) and every comment. Tables, columns and the shape of the query stay. `failed`: the query did not run, so
+ *  what stands in double quotes may be a value written the wrong way, not a name. */
+export function hideValues(sql: string, failed = false): string {
+  const gap = (s: string) => s.trim() ? ' /* *** */\n' : s;   // between two tokens: blanks and comments
+  let out = '', at = 0;
+  for (const t of tokens(sql)) {
+    const own = sql.slice(t.s, t.e);
+    out += gap(sql.slice(at, t.s)) + (t.t === 'str' || (failed && own[0] === '"') ? "'***'" : t.t === 'num' && !/^\d{1,3}$/.test(own) ? '***' : own);
+    at = t.e;
+  }
+  return out + gap(sql.slice(at));
+}
+
 /** IN written as a function: in(x, db.table). */
 const IN_CALL = /^(global)?(not)?(null)?in(ignoreset)?$/i;
 /** Words an operand never ends with: `WHERE in(…)` is a call, `x in (…)` is the operator. */
@@ -134,7 +148,7 @@ export function sqlTables(sql: string): SqlTables {
       else if (!is(i + 1, 'select') && !is(i + 1, 'with') && !is(i + 1, 'from')) list(i + 1, depth + 1);
       return past(i);
     }
-    if (T[i]?.t !== 'id') { if (T[i]) unresolved.add(T[i].v.slice(0, 80)); return i + 1; }
+    if (T[i]?.t !== 'id') { if (T[i]) unresolved.add(T[i].t === 'op' ? T[i].v : '***'); return i + 1; }
     const parts = [T[i].v];
     let k = i + 1;
     while (op(k, '.') && T[k + 1]?.t === 'id') { parts.push(T[k + 1].v); k += 2; }
@@ -205,6 +219,6 @@ export function sqlTables(sql: string): SqlTables {
   }
   // DESCRIBE, SHOW, EXISTS … name tables in ways not read here.
   const first = T.find(t => t.t !== 'op' || t.v !== '(');
-  if (first && !(first.t === 'id' && /^(select|with|from)$/i.test(first.v))) unresolved.add(first.v.slice(0, 80));
+  if (first && !(first.t === 'id' && /^(select|with|from)$/i.test(first.v))) unresolved.add(first.t === 'id' || first.t === 'op' ? first.v.slice(0, 80) : '***');
   return { tables: [...tables], unresolved: [...unresolved] };
 }

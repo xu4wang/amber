@@ -7,7 +7,7 @@ import { FakeFeishu } from './fake-feishu.ts';
 import { secretVault } from '../src/engine.ts';
 import { LOG_WAITS, readLog, settled } from '../src/app-sql-log.ts';
 import { SQL_LOG_WAIT } from '../src/flow.ts';
-import { hideCredentials, sqlTables } from '../src/sql-tables.ts';
+import { hideCredentials, hideValues, sqlTables } from '../src/sql-tables.ts';
 import { MAX_KEPT, MAX_DEPS, closeSql, recordSql, draftSql, savedSql, reviewNote, tablesInCode, maskValues } from '../src/app-sql.ts';
 
 LOG_WAITS.list = [0.02, 0.02, 0.02];
@@ -299,7 +299,7 @@ print("完成 " + p["who"])`;
     const first = draftSql(store, r.id);
     assert.deepEqual(first.tables, ['dw.merchant', 'dw.orders', 'dw.日汇总表'], 'text typed by a person is not read as a table');
     assert.deepEqual(first.unresolved, []);
-    assert.equal(first.queries[0].sql, "WITH base AS (SELECT profit, mch FROM dw.日汇总表) SELECT * FROM base b JOIN dw.merchant m ON b.mch = m.id WHERE m.name LIKE '%曼谷 from dw.假表 商户%'", 'the final SQL, word for word');
+    assert.equal(first.queries[0].sql, "WITH base AS (SELECT profit, mch FROM dw.日汇总表) SELECT * FROM base b JOIN dw.merchant m ON b.mch = m.id WHERE m.name LIKE '***'", 'the final SQL, without what the person typed');
     // Another choice, and the branch the first run did not take: both add to what is there.
     await go({ period: '按月', metric: '交易额', who: '清迈', refund: '是' }, 4);
     assert.deepEqual(draftSql(store, r.id).tables, ['dw.merchant', 'dw.monthly', 'dw.orders', 'dw.refund', 'dw.日汇总表']);
@@ -698,4 +698,17 @@ print("ok")`;
     const s = draftSql(store, r.id);
     assert.deepEqual([s.complete, s.columnsComplete], [false, false]);
   } finally { await env.close(); srv.close(); srv.closeAllConnections?.(); }
+});
+
+test('values are not kept: texts, longer numbers and comments; names and the shape of the query are', () => {
+  assert.equal(hideValues("SELECT round(a, 2) AS `金额` FROM dw.商户 WHERE name = '曼谷''s 店' AND mch_id IN (12345, 7) AND ds >= '20261201' LIMIT 100"),
+    "SELECT round(a, 2) AS `金额` FROM dw.商户 WHERE name = '***' AND mch_id IN (***, 7) AND ds >= '***' LIMIT 100");
+  assert.equal(hideValues('SELECT 1 FROM dw.a -- 曼谷店\nWHERE x = $q$曼谷店$q$ /* 曼谷店 */ AND y > 12.5'), "SELECT 1 FROM dw.a /* *** */\nWHERE x = '***' /* *** */\nAND y > ***");
+  for (const s of ["SELECT 1 FROM dw.a WHERE x = '曼谷店", 'SELECT 1 FROM dw.a -- 曼谷店', 'SELECT 1 FROM dw.a /* 曼谷店', "SELECT 1 FROM dw.a WHERE x = 'a\\'曼谷店'"]) assert.doesNotMatch(hideValues(s), /曼谷/, s);
+  assert.match(hideValues('SELECT 1 AS "店" FROM dw.a'), /"店"/);
+  assert.doesNotMatch(hideValues('SELECT 1 FROM dw.a WHERE x = "曼谷店"', true), /曼谷/);
+  assert.deepEqual(sqlTables("SELECT 1 FROM dw.a, '曼谷店'").unresolved, ['***']);
+  // What it reads is the same with and without the values.
+  const q = "WITH b AS (SELECT * FROM dw.a WHERE x = 'from dw.z') SELECT * FROM b JOIN dw.c USING (k) WHERE d IN dw.e";
+  assert.deepEqual(sqlTables(hideValues(q)), sqlTables(q));
 });
