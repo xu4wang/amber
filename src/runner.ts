@@ -15,8 +15,10 @@ import { EXECUTOR_NAME, ENV_NAME } from './exec-proto.ts';
 import { autoQuota, QUOTA_CEILING } from './quota.ts';
 
 export type ScriptKind = 'script';
-/** Per-service declaration: how many calls one run may make (D41). One token is issued per call. */
-export interface ServiceUse { calls: number }
+/** Per-service declaration: how many calls one run may make (D41). One token is issued per call.
+ *  `requires`: what the app needs from the service, in the service's own words. Amber keeps it with the version, shows it
+ *  to the reviewers and puts it in every token; what it means, and holding the app to it, is the service's business. */
+export interface ServiceUse { calls: number; requires?: string[] }
 export interface Script {
   kind: ScriptKind; lang: 'python'; code: string; network?: boolean; services?: Record<string, ServiceUse>; timeoutMs?: number;
   /** Names of the command secrets this script needs (D48). Reviewed with the code; values are set separately. */
@@ -52,10 +54,44 @@ export function describeServices(s: Pick<Script, 'services'>): string {
   return Object.entries(s.services ?? {}).map(([n, u]) => n === 'llm' ? `大模型 llm（把文字交给 Amber 的大模型处理，文字会发给大模型服务商；每次执行最多 ${u.calls} 次）` : autoQuota(n) ? n : `${n}（每次执行最多 ${u.calls} 次调用）`).join('、');
 }
 
+export const MAX_REQUIRES = 100;
+/** Goes into a request header and onto a review page: one word each, nothing a page would read as markup. */
+const REQUIRES_ITEM = /^[^\s\p{C}`<>|*[\]\\]{1,200}$/u;
+const MAX_REQUIRES_BYTES = 8000;
+function requiresOf(name: string, v: unknown): string[] {
+  if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) throw new Error(`服务 ${name} 的 requires 要写成文字的数组`);
+  const list = [...new Set(v as string[])];
+  const bad = list.find(x => !REQUIRES_ITEM.test(x));
+  if (bad !== undefined) throw new Error(`服务 ${name} 的 requires 里「${bad.slice(0, 40)}」不对：每项 1–200 个字符，不能有空格、换行和 \` < > | * [ ] \\`);
+  if (list.length > MAX_REQUIRES || Buffer.byteLength(JSON.stringify(list)) > MAX_REQUIRES_BYTES) throw new Error(`服务 ${name} 的 requires 太长：最多 ${MAX_REQUIRES} 项，合计最多 ${MAX_REQUIRES_BYTES} 字节`);
+  return list;
+}
+
+/** What a submission must still declare: services that ask for `requires` (config) and did not get it. Asked of drafts
+ *  only, when they come in and again when they are claimed: apps already live keep running as they are. */
+export function missingRequires(s: Pick<Script, 'services'>): string | undefined {
+  for (const [n, u] of Object.entries(s.services ?? {})) {
+    const what = SERVICES[n]?.requires;
+    if (what && !u.requires) return `服务 ${n} 要先声明：${what}。写在 script.services 里：{"${n}": {"requires": ["…"]}}；用不到就写 []`;
+  }
+  return undefined;
+}
+
+/** For reviewers: what the app declares it needs, per service. Against `prev`: marks what is new and names what is gone,
+ *  also for a service the new version no longer uses or no longer declares for (`dropped`). */
+export function describeRequires(s: Pick<Script, 'services'>, prev?: Pick<Script, 'services'>): { service: string; what?: string; items: { name: string; added: boolean }[]; removed: string[]; dropped: boolean }[] {
+  return [...new Set([...serviceNames(s), ...serviceNames(prev ?? {})])].flatMap(service => {
+    const now = s.services?.[service]?.requires, was = prev?.services?.[service]?.requires;
+    if (!now && !was) return [];
+    return [{ service, what: SERVICES[service]?.requires, items: (now ?? []).map(name => ({ name, added: !!was && !was.includes(name) })), removed: (was ?? []).filter(x => !now?.includes(x)), dropped: !now }];
+  });
+}
+
 /** Local services a script may call (config: services). Only these addresses are reachable from the sandbox. */
 /** executor: may be called from scripts on executors, through Amber's relay (D52). */
 /** builtin: answered by Amber itself (the llm service), not forwarded anywhere. */
-export interface ServiceDef { audience: string; tcpPort?: number; unixSocket?: string; executor?: boolean; links?: boolean; builtin?: boolean }
+/** requires: new submissions must declare what they need from it (ServiceUse.requires); the text says what to write. */
+export interface ServiceDef { audience: string; tcpPort?: number; unixSocket?: string; executor?: boolean; links?: boolean; builtin?: boolean; requires?: string }
 let SERVICES: Record<string, ServiceDef> = {};
 export function setServices(s: Record<string, ServiceDef>): void { SERVICES = s; }
 export function knownServices(): string[] { return Object.keys(SERVICES); }
@@ -99,7 +135,7 @@ export function validateScript(s: unknown): Script {
     if (Buffer.byteLength(x.code) > MAX_CODE_BYTES) throw new Error('代码不能超过 64KB');
     // The hard bound (limits.ts TIMEOUT_BOUNDS). What a run really gets is capped again by the admin's maximum at run time.
     const timeoutMs = x.timeoutMs === undefined ? undefined : Math.min(Math.max(Number(x.timeoutMs) || 0, 1000), 1_800_000);
-    if (Array.isArray(x.services)) throw new Error(`services 要写成 {"服务名": {"calls": 次数}}（data-mcp 写 {} 即可，次数由 Amber 自动调整）`);
+    if (Array.isArray(x.services)) throw new Error(`services 要写成 {"服务名": {"calls": 次数}}（data-mcp 不用写次数，由 Amber 自动调整）`);
     const services: Record<string, ServiceUse> = {};
     if (x.services !== undefined) {
       if (!x.services || typeof x.services !== 'object') throw new Error('services 格式不对');
@@ -110,7 +146,8 @@ export function validateScript(s: unknown): Script {
         const calls = given === undefined && autoQuota(name) ? 1 : given;
         const max = autoQuota(name) ? QUOTA_CEILING : MAX_SERVICE_CALLS;
         if (!Number.isInteger(calls) || (calls as number) < 1 || (calls as number) > max) throw new Error(`服务 ${name} 的 calls 必须是 1–${max} 的整数`);
-        services[name] = { calls: calls as number };
+        const requires = (u as { requires?: unknown })?.requires;
+        services[name] = { calls: calls as number, ...(requires === undefined ? {} : { requires: requiresOf(name, requires) }) };
       }
     }
     const declared = Object.keys(services).length > 0;

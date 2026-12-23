@@ -297,7 +297,7 @@ export async function runCommand(store: Store, cmd: CommandRow, rawArgs: Record<
         const d = serviceDef(name)!;
         store.audit(caller.unionId, 'identity.issue', { runId, service: name, aud: d.audience, callIndex });
         used[name] = (used[name] ?? 0) + 1;
-        return signer.issue({ aud: d.audience, sub: caller.unionId, cmd: cmd.id, rev: cmd.specHash, run: runId, chat: caller.chatId, channel, callIndex, callCount: quota[name], ttlSec: SERVICE_TOKEN_TTL_SEC });
+        return signer.issue({ aud: d.audience, sub: caller.unionId, cmd: cmd.id, rev: cmd.specHash, run: runId, chat: caller.chatId, channel, callIndex, callCount: quota[name], requires: script.services?.[name]?.requires, ttlSec: SERVICE_TOKEN_TTL_SEC });
       },
     } : undefined;
     if (larkUser) store.audit(caller.unionId, 'larkuser.issue', { runId, commandId: cmd.id, channel });

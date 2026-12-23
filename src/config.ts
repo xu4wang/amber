@@ -21,8 +21,9 @@ export interface AmberConfig {
   admins: string[];
   /** Local services scripts may call with an execution identity token (D27). */
   /** executor: scripts running on an executor may call it through Amber's relay (D52). Off unless set.
-   *  links: also from link-mode executors (D58), whose machines are outside the network. Off unless set. */
-  services: Record<string, { audience: string; tcpPort?: number; unixSocket?: string; executor?: boolean; links?: boolean }>;
+   *  links: also from link-mode executors (D58), whose machines are outside the network. Off unless set.
+   *  requires: new submissions must declare what they need from the service; the text tells them what to write. Off unless set. */
+  services: Record<string, { audience: string; tcpPort?: number; unixSocket?: string; executor?: boolean; links?: boolean; requires?: string }>;
   configDir: string;
   /** IP → machine name. Only these addresses may submit drafts (D31). */
   machines: Record<string, string>;
@@ -74,7 +75,7 @@ export function loadConfig(): AmberConfig {
     reviewPolicy: reviewPolicyOf(fileCfg.reviewPolicy),
     ...(fileCfg.selfUse !== undefined ? { selfUse: selfUseOf(fileCfg.selfUse) } : {}),
     admins: Array.isArray(fileCfg.admins) ? fileCfg.admins : [],
-    services: fileCfg.services && typeof fileCfg.services === 'object' ? fileCfg.services : {},
+    services: servicesOf(fileCfg.services),
     configDir,
     machines: fileCfg.machines && typeof fileCfg.machines === 'object' ? fileCfg.machines : { '127.0.0.1': 'local' },
     approval: fileCfg.approval,
@@ -87,6 +88,12 @@ export function loadConfig(): AmberConfig {
     ...(fileCfg.executorLinks ? { executorLinks: validateLinks(fileCfg.executorLinks) } : {}),
     ...(fileCfg.apiLinks ? { apiLinks: validateApiLinks(fileCfg.apiLinks) } : {}),
   };
+}
+
+function servicesOf(v: unknown): AmberConfig['services'] {
+  if (!v || typeof v !== 'object') return {};
+  for (const [n, d] of Object.entries(v as AmberConfig['services'])) if (d?.requires !== undefined && (typeof d.requires !== 'string' || !d.requires.trim())) throw new Error(`config.json: services.${n}.requires must be a text saying what to declare`);
+  return v as AmberConfig['services'];
 }
 
 function selfUseOf(v: unknown): { services: string[] } {

@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { Store, CommandRow, ParamDef, Script, CommandOptions } from './db.ts';
 import { normalizeOptions } from './db.ts';
 import { computeSpecHash } from './db.ts';
-import { validateScript, describeServices, parseEnv } from './runner.ts';
+import { validateScript, describeServices, describeRequires, missingRequires, parseEnv } from './runner.ts';
 import { getLimits, fmtDuration, LONG_RUN_MS } from './limits.ts';
 import { describeSecrets } from './secrets.ts';
 import type { FeishuReview } from './feishu-review.ts';
@@ -179,6 +179,7 @@ export function reviewCard(c: CommandRow, creatorOpenIdForReviewer: string | und
   const els: unknown[] = [
     { tag: 'markdown', content: `请审核这个应用。需要 **${reviewRuleText(state.policy ?? 'all', state.total)}**通过才生效，目前已通过 ${state.approved} 位。` },
     { tag: 'markdown', content: specSummary(c) },
+    ...describeRequires(c.script).map(r => ({ tag: 'markdown', content: `**${r.service} 声明**：${r.items.length ? sanitizeMarkdown(r.items.map(i => i.name).join('、'), 1500) : '无'}` })),
     ...codePanels(c),
     { tag: 'markdown', content: `**创建人**：${person(creatorOpenIdForReviewer)}　**spec**：\`${c.specHash.slice(0, 12)}\`` },
   ];
@@ -221,6 +222,8 @@ export class Flow {
   review?: FeishuReview;
   reviewerOpenIds: string[] = [];
   nameOf: (unionId: string) => Promise<string | undefined> = async () => undefined;
+  /** The name as it is now, not a remembered one. */
+  nameNow: (unionId: string) => Promise<string | undefined> = async () => undefined;
 
   constructor(client: lark.Client, store: Store, reviewerEmails: string[]) {
     this.client = client;
@@ -299,6 +302,8 @@ export class Flow {
     if (!d.name || d.name.length > 40 || /\s/.test(d.name)) throw new AmberError('bad_name', '名称不能为空、不能有空格、最多 40 个字');
     if ((d as any).steps !== undefined) throw new AmberError('bad_script', '应用不再有「步骤」：请提交一段 script（参数 + 一段脚本）');
     try { d.script = validateScript(d.script); } catch (e) { throw new AmberError('bad_script', (e as Error).message); }
+    const undeclared = missingRequires(d.script);
+    if (undeclared) throw new AmberError('requires_missing', undeclared);
     // An app may ask for at most the maximum run time the admin set (it would be cut short anyway).
     const lim = getLimits(this.store);
     if (d.script.timeoutMs !== undefined && d.script.timeoutMs > lim.maxTimeoutSec * 1000) throw new AmberError('bad_script', `timeoutMs 最多 ${lim.maxTimeoutSec * 1000}（管理员设置的最长运行时间是 ${fmtDuration(lim.maxTimeoutSec)}）`);
@@ -428,6 +433,19 @@ export class Flow {
     this.checkOwnerForNewVersion(c, caller);
   }
 
+  /** A draft from before a service began to ask for `requires`: it is not live yet, so it has to declare like a new one. */
+  checkDeclared(c: CommandRow): void {
+    const undeclared = missingRequires(c.script);
+    if (undeclared) throw new AmberError('requires_missing', `这个草稿缺少声明，请先点「丢弃」，再让 agent 补上后重新提交。${undeclared}`);
+  }
+
+  /** Claim card for a trial run that was refused before it could run: the buttons stay, so the draft can still be dropped. */
+  trialRefusedCard(id: string, error: string): object {
+    const c = this.store.getCommand(id);
+    if (!c || c.status !== 'draft') return shell('Amber', 'grey', [{ tag: 'markdown', content: error }]);
+    return claimCard(c, { error }, this.store.getMeta(c.id).submittedBy, this.prevOf(c.id));
+  }
+
   /** Claim card for a trial run whose result card Feishu refused to show: keeps the buttons, drops the results. */
   trialUnshownCard(id: string, caller: Caller): object {
     const c = this.store.getCommand(id);
@@ -514,6 +532,7 @@ export class Flow {
       return shell(`已丢弃：${c.name}`, 'grey', [{ tag: 'markdown', content: `由 ${person(caller.openId)} 丢弃。` }]);
     }
     if (action !== 'claim_drop') this.checkOwnerForNewVersion(c, caller);
+    this.checkDeclared(c);
     if (action === 'claim_try') {
       // Only the latest trial counts: a failed one takes back an earlier success, so the submit button
       // (and the fallback card when Feishu refuses the result card) follow the current attempt.
@@ -544,18 +563,28 @@ export class Flow {
       if (meta.trialBy !== caller.unionId) throw new AmberError('trial_first', '请先由你本人试运行成功，再提交审核');
       if (computeSpecHash(c) !== c.specHash) throw new AmberError('spec_mismatch', '定义已变化，请重新提交');
       if (this.reviewers.length === 0) throw new AmberError('no_reviewers', '审核人名单未配置或无法解析，暂时不能提交审核');
-      this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
-      this.store.setStatus(c.id, 'pending');
-      this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash });
-      const fresh = this.store.getCommand(c.id)!;
+      // Checked before anything changes: a draft that cannot be submitted stays a draft.
       if (this.review?.enabled) {
         if (!caller.openId) throw new AmberError('no_open_id', '无法识别认领人');
         if (this.reviewerOpenIds.length !== this.reviewers.length) throw new AmberError('no_reviewers', '审核人名单无法解析成飞书账号，暂时不能提交审核');
-        const creator = (await this.nameOf(caller.unionId)) ?? '认领人';
+      }
+      // All or nothing: a draft whose submission could not be recorded in full stays a draft.
+      this.store.atomically(() => {
+        this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
+        this.store.setStatus(c.id, 'pending');
+        this.store.setSubmission(c.id, caller.unionId);
+        this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash });
+      });
+      // Asked only now: before the status changed, another trial could have started meanwhile.
+      const name = await this.nameNow(caller.unionId).catch(() => undefined);
+      if (name) try { this.store.nameSubmission(c.id, name); } catch (e) { log('submitter not named', c.id, (e as Error).message); }
+      const fresh = this.store.getCommand(c.id)!;
+      if (this.review?.enabled) {
         try {
+          const creator = name ?? (await this.nameOf(caller.unionId)) ?? '认领人';
           const prevC = this.prevOf(c.id);
           const doc = await this.review.createDoc(fresh, { creator, submittedBy: meta.submittedBy, trial: this.store.lastTrialResult(c.id), prev: prevC, listed: !!prevC && this.isListed(prevC) });
-          const instance = await this.review.startApproval(fresh, caller.openId, this.reviewerOpenIds, doc.url, creator, this.prevOf(c.id));
+          const instance = await this.review.startApproval(fresh, caller.openId!, this.reviewerOpenIds, doc.url, creator, this.prevOf(c.id));
           this.store.setReview(c.id, { instance, docUrl: doc.url, docId: doc.docId });
           this.store.audit(caller.unionId, 'review.feishu_started', { id: c.id, instance, doc: doc.url });
           log('feishu review started', c.id, instance);
@@ -565,7 +594,7 @@ export class Flow {
           ]);
         } catch (e) {
           // Roll back to draft so the claimer can retry.
-          this.store.setStatus(c.id, 'draft');
+          this.store.atomically(() => { this.store.setStatus(c.id, 'draft'); this.store.setSubmission(c.id, null); });
           log('feishu review failed', (e as Error).message);
           throw new AmberError('feishu_review_failed', `发起飞书审批失败：${(e as Error).message.slice(0, 200)}`);
         }

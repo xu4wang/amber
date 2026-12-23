@@ -157,6 +157,11 @@ async function target(store: Store, deps: WebDeps, unionId: string, scope: strin
   return { cmd, chatId: m[1], chatType: 'group' };
 }
 
+/** Who submitted this version for review: only admins see it. */
+function submissionView(store: Store, c: CommandRow, unionId: string, deps: WebDeps): object {
+  return deps.isAdmin(unionId) ? { submission: store.getSubmission(c.id) ?? null } : {};
+}
+
 const runTimes = new Map<string, number[]>();
 function rateLimit(unionId: string): void {
   const now = Date.now();
@@ -499,7 +504,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           const review = store.getReview(c.id);
           return json(res, 200, { ok: true, id: c.id, name: c.name, specHash: c.specHash, createdAt: c.createdAt,
             script: { kind: c.script.kind, lang: c.script.lang, network: !!c.script.network, services: c.script.services ?? {}, secrets: c.script.secrets ?? [], secretsOptional: !!c.script.secretsOptional, interpreter: c.script.interpreter ?? null, env: c.script.env ?? null, larkUser: !!c.script.larkUser, toAgent: !!c.script.toAgent, timeoutMs: c.script.timeoutMs ?? null, timeoutLabel: timeoutLabel(c.script.timeoutMs, getLimits(store)), code: c.script.code },
-            params: c.params, options: c.options, reviewDocUrl: review.docUrl ?? null,
+            params: c.params, options: c.options, reviewDocUrl: review.docUrl ?? null, ...submissionView(store, c, who.unionId, deps),
             history: store.versionsOf(c.id).map(v => ({ id: v.id, specHash: v.specHash, createdAt: v.createdAt, reviewDocUrl: store.getReview(v.id).docUrl ?? null })) });
         }
         if (req.method !== 'POST') return json(res, 404, { ok: false, error: 'not_found' });
