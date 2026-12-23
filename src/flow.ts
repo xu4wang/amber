@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { Store, CommandRow, ParamDef, Script, CommandOptions } from './db.ts';
 import { normalizeOptions } from './db.ts';
 import { computeSpecHash } from './db.ts';
+import { draftSql } from './app-sql.ts';
 import { validateScript, describeServices, parseEnv } from './runner.ts';
 import { getLimits, fmtDuration, LONG_RUN_MS } from './limits.ts';
 import { describeSecrets } from './secrets.ts';
@@ -214,6 +215,8 @@ export class Flow {
   private store: Store;
   private reviewerEmails: string[];
   reviewers: string[] = [];
+  /** Drafts being replaced while the new claim card is on its way: they come back if it cannot be delivered. */
+  private replacing = new Set<string>();
   /** all: every reviewer must approve; any: one approval is enough. */
   policy: 'all' | 'any' = 'all';
   isAdmin: (unionId: string) => boolean = () => false;
@@ -347,6 +350,7 @@ export class Flow {
     // Replace them now, in the same tick as the name checks above: a claim click handled while the claim
     // card is being sent must not find them still claimable next to the new draft.
     const superseded = supersedes.filter(id => this.store.supersedeDraft(id));
+    for (const id of superseded) this.replacing.add(id);
     const row = this.store.insertCommand({
       scopeType: d.chatType, chatId: d.chatId, ownerUnionId: expectedClaimer ?? '', name: d.name, description: d.description ?? '',
       params: d.params ?? [], script: d.script, options, status: 'draft', line,
@@ -366,9 +370,10 @@ export class Flow {
     } catch (e: any) {
       const code = e?.response?.data?.code;
       this.store.setStatus(row.id, 'rejected');
-      for (const id of superseded) this.store.restoreDraft(id);
+      for (const id of superseded) { this.store.restoreDraft(id); this.replacing.delete(id); }
       throw new AmberError('claim_card_failed', code === 230002 || code === 232011 ? 'Amber 机器人不在这个群里，请先把 Amber 拉进群' : `认领卡发送失败：${code ?? e?.message}`);
     }
+    for (const id of superseded) { this.store.dropAppSql(id); this.replacing.delete(id); }
     if (claimMessageId) this.store.setMeta(row.id, { claimMessageId });
     for (const id of superseded) {
       this.store.audit(null, 'draft.superseded', { id, by: row.id, submittedBy: d.submittedBy });
@@ -509,6 +514,7 @@ export class Flow {
     if (c.scopeType === 'group' && caller.chatId !== c.chatId) throw new AmberError('wrong_chat', '只能在草稿所属的群里认领');
     if (action === 'claim_drop') {
       this.store.setStatus(c.id, 'rejected');
+      this.store.dropAppSql(c.id);
       this.store.audit(caller.unionId, 'draft.drop', { id: c.id });
       dropOrphanSettings(this.store, c.chatId, c.line, caller.unionId);
       return shell(`已丢弃：${c.name}`, 'grey', [{ tag: 'markdown', content: `由 ${person(caller.openId)} 丢弃。` }]);
@@ -525,6 +531,10 @@ export class Flow {
         return claimCard(c, { by: caller.openId, blocks: r.blocks, selfUse: this.selfUseAllowed(c) }, meta.submittedBy, this.prevOf(c.id));
       } catch (e) {
         return claimCard(c, { error: e instanceof AmberError ? e.message : (e as Error).message }, meta.submittedBy, this.prevOf(c.id));
+      } finally {
+        // Dropped or replaced while this trial ran: what it added goes too.
+        const now = this.store.getCommand(c.id);
+        if (now?.status === 'rejected' && !this.replacing.has(c.id) && !this.store.appSqlOf(c.id).some(q => q.savedAt)) this.store.dropAppSql(c.id);
       }
     }
     if (action === 'claim_self') {
@@ -535,6 +545,7 @@ export class Flow {
       this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash, selfUse: true });
       this.store.setSelfApproved(c.id, true);
       await this.activate(c, { via: 'self_use', by: caller.unionId });
+      this.store.dropAppSql(c.id);
       const where = c.scopeType === 'p2p' ? '在你和 Amber 的私聊里' : '在本群 @Amber';
       return shell(`已生效（仅自己用）：${c.name}`, 'green', [
         { tag: 'markdown', content: `✅ ${person(caller.openId)} 已认领，应用「${sanitizeMarkdown(c.name, 40)}」已生效，**只有你本人能执行**（未经审核）。${where}发「${sanitizeMarkdown(c.name, 40)}」即可使用。\n<font color="grey">要设为全局、上架、复制或转给别人，请让 agent 重新提交并选「提交审核」。</font>` },
@@ -544,18 +555,23 @@ export class Flow {
       if (meta.trialBy !== caller.unionId) throw new AmberError('trial_first', '请先由你本人试运行成功，再提交审核');
       if (computeSpecHash(c) !== c.specHash) throw new AmberError('spec_mismatch', '定义已变化，请重新提交');
       if (this.reviewers.length === 0) throw new AmberError('no_reviewers', '审核人名单未配置或无法解析，暂时不能提交审核');
-      this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
-      this.store.setStatus(c.id, 'pending');
-      this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash });
-      const fresh = this.store.getCommand(c.id)!;
+      // Checked before anything changes: a draft that cannot be submitted stays a draft.
       if (this.review?.enabled) {
         if (!caller.openId) throw new AmberError('no_open_id', '无法识别认领人');
         if (this.reviewerOpenIds.length !== this.reviewers.length) throw new AmberError('no_reviewers', '审核人名单无法解析成飞书账号，暂时不能提交审核');
-        const creator = (await this.nameOf(caller.unionId)) ?? '认领人';
+      }
+      this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
+      this.store.setStatus(c.id, 'pending');
+      const kept = this.store.saveAppSql(c.id, true);
+      if (kept) this.store.audit(caller.unionId, 'sql.save', { id: c.id, specHash: c.specHash, queries: kept, tables: draftSql(this.store, c.id).tables });
+      this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash });
+      const fresh = this.store.getCommand(c.id)!;
+      if (this.review?.enabled) {
         try {
+          const creator = (await this.nameOf(caller.unionId)) ?? '认领人';
           const prevC = this.prevOf(c.id);
           const doc = await this.review.createDoc(fresh, { creator, submittedBy: meta.submittedBy, trial: this.store.lastTrialResult(c.id), prev: prevC, listed: !!prevC && this.isListed(prevC) });
-          const instance = await this.review.startApproval(fresh, caller.openId, this.reviewerOpenIds, doc.url, creator, this.prevOf(c.id));
+          const instance = await this.review.startApproval(fresh, caller.openId!, this.reviewerOpenIds, doc.url, creator, this.prevOf(c.id));
           this.store.setReview(c.id, { instance, docUrl: doc.url, docId: doc.docId });
           this.store.audit(caller.unionId, 'review.feishu_started', { id: c.id, instance, doc: doc.url });
           log('feishu review started', c.id, instance);
@@ -566,6 +582,7 @@ export class Flow {
         } catch (e) {
           // Roll back to draft so the claimer can retry.
           this.store.setStatus(c.id, 'draft');
+          this.store.saveAppSql(c.id, false);
           log('feishu review failed', (e as Error).message);
           throw new AmberError('feishu_review_failed', `发起飞书审批失败：${(e as Error).message.slice(0, 200)}`);
         }

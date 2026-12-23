@@ -3,6 +3,7 @@ import { computeSpecHash } from './db.ts';
 import { serviceDef, serviceNames, validateScript, type Script, type ScriptInput } from './runner.ts';
 import type { Signer } from './identity.ts';
 import { redact, type SecretVault } from './secrets.ts';
+import { maskValues } from './app-sql.ts';
 import type { ExecutorHub, CallGrant } from './executors.ts';
 import { newTicket, SERVICE_TOKEN_TTL_SEC } from './identity.ts';
 import { getLimits, effectiveTimeoutMs, SLOTS, localEgress, getGlobalAllowHosts, FEISHU_HOSTS } from './limits.ts';
@@ -292,6 +293,7 @@ export async function runCommand(store: Store, cmd: CommandRow, rawArgs: Record<
     const signer = facts.signer;
     const used: Record<string, number> = {};
     const grant: CallGrant | undefined = signer && Object.keys(services).length ? {
+      mask: maskValues([...Object.values(secrets ?? {}), ...(larkUser ? [larkUser.accessToken] : [])]),
       tickets: Object.fromEntries(Object.entries(services).map(([n, s]) => [n, s.tokens])),
       issue: (name, callIndex) => {
         const d = serviceDef(name)!;

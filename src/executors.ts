@@ -30,6 +30,7 @@ import type { LlmService } from './llm.ts';
 import { request as httpRequest } from 'node:http';
 import { EXECUTOR_NAME, ENV_NAME, fingerprint, verifyRequest, pubFromB64, showFingerprint, REQUEST_SKEW_MS, type JobEnvelope } from './exec-proto.ts';
 import { AmberError } from './engine.ts';
+import { recordSql } from './app-sql.ts';
 
 export const POLL_WAIT_MS = 25_000;
 /** Seen within this long (or polling right now) = online. */
@@ -97,11 +98,14 @@ export function followDiff(prev: Record<string, ExecutorEnv>, next: Record<strin
 
 export const envsHash = (name: string, envs: Record<string, ExecutorEnv>) => createHash('sha256').update(JSON.stringify({ name, envs })).digest('hex').slice(0, 16);
 
+interface Relayed { ok: boolean; status?: number; contentType?: string; body?: string; error?: string; message?: string }
 interface Waiter { resolve: (jobs: JobEnvelope[]) => void; timer: NodeJS.Timeout }
 /** A run's identity for its service calls (D27/D41). The script holds `tickets` (one per declared call); when a call
  *  passes forward(), Amber takes the ticket out of its Authorization header and puts in a token signed right then by
  *  `issue` — so a token's lifetime is one call's, not the run's. */
-export interface CallGrant { tickets: Record<string, string[]>; issue(service: string, callIndex: number): string }
+export interface CallGrant { tickets: Record<string, string[]>; issue(service: string, callIndex: number): string;
+  /** Hides the values of the run's secrets, in what is kept of its requests. */
+  mask?: (s: string) => string }
 
 /** executorId null: a job on Amber's own machine (runLocal), never dispatched to an executor. */
 interface PendingJob { runId?: string; grant?: CallGrant; usedTickets?: Set<string>; executorId: string | null; picked: boolean; resolve: (r: ScriptResult) => void; timer: NodeJS.Timeout;
@@ -294,7 +298,7 @@ export class ExecutorHub {
   }
 
   /** A script's call to a registered service, relayed by the executor running its job (D52).
-   *  Amber does not read the request body or the response; it only swaps the ticket in Authorization for a token signed now (CallGrant). */
+   *  Amber does not read the request body or the response (except to keep the SQL of a trial run, app-sql.ts); it only swaps the ticket in Authorization for a token signed now (CallGrant). */
   async relay(e: ExecutorRow, raw: string): Promise<{ ok: boolean; status?: number; contentType?: string; body?: string; error?: string; message?: string; sig?: string }> {
     let b: any;
     try { b = JSON.parse(raw); } catch { throw new AmberError('bad_json', '请求不是合法的 JSON'); }
@@ -355,7 +359,7 @@ export class ExecutorHub {
         return { ok: true, status: r.status, contentType: 'application/json; charset=utf-8', body: Buffer.from(JSON.stringify(r.body)).toString('base64') };
       } finally { aborts.delete(ac); }
     }
-    return await new Promise(resolve => {
+    const answer: Relayed = await new Promise(resolve => {
       const req = httpRequest({ ...(d.unixSocket ? { socketPath: d.unixSocket } : { host: '127.0.0.1', port: d.tcpPort }), method, path, headers: { ...headers, 'content-length': String(body.length) }, timeout: RELAY_TIMEOUT_MS }, res => {
         const chunks: Buffer[] = [];
         let n = 0;
@@ -368,6 +372,8 @@ export class ExecutorHub {
       req.on('error', err => resolve({ ok: false, error: 'service_unavailable', message: `服务 ${name} 不可用：${err.message}` }));
       req.end(body);
     });
+    recordSql(this.store, j.runId, name, method, path, body, answer, j.grant?.mask);
+    return answer;
   }
 
   private finish(jobId: string, r: ScriptResult): void {

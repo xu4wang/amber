@@ -1391,6 +1391,21 @@ function codeBlock(src, lang) {
   return `<div class="code"><pre class="gutter">${gutter}</pre><pre class="src"><code>${body}</code></pre></div>`;
 }
 
+// The SQL this version sent to the warehouse on its trial runs, kept when it was submitted for review.
+function sqlPanel(s) {
+  if (!s) return '<p class="note">查 CK 的 SQL：这个版本没有保存（功能上线前提交的，或试运行时没有查 CK）。</p>';
+  const list = l => l.map(t => `<code>${esc(t)}</code>`).join('、');
+  return `<dl class="kv">
+      <dt>用到的表</dt><dd>${s.tables.length ? list(s.tables) : '无'}</dd>${s.unresolved.length ? `
+      <dt>认不出的表</dt><dd>${list(s.unresolved)}</dd>` : ''}
+      ${s.complete ? '' : `<dt>可能不全</dt><dd>${s.refused ? `有 ${s.refused} 条查询没有成功，没算进上面的表` : '有的查询没有记下来'}</dd>`}
+      <dt>保存时间</dt><dd>${s.savedAt ? fmtTime(s.savedAt) : ''}</dd>
+    </dl>
+    <details><summary>查 CK 的 SQL（${s.total} 条${s.total > s.queries.length ? `，显示前 ${s.queries.length} 条` : ''}）</summary>
+      ${s.queries.map(q => codeBlock(q.sql, 'sql')).join('')}</details>
+    <p class="note">提交审核前试运行时实际发出的 SQL，只有管理员能看到。试运行没走到的查询不在里面。</p>`;
+}
+
 async function loadSource() {
   const el = document.getElementById('src');
   const it = ITEMS.get(SEL);
@@ -1414,6 +1429,7 @@ async function loadSource() {
       ${x.reviewDocUrl ? `<dt>审核文档</dt><dd><a href="${esc(x.reviewDocUrl)}" target="_blank" rel="noopener noreferrer">在飞书知识库查看</a></dd>` : ''}
     </dl>
     ${codeBlock(sc.code, sc.lang)}
+    ${x.sql === undefined ? '' : sqlPanel(x.sql)}
     ${x.history.length ? `<p class="note">历史版本：${x.history.map((v, i) => `第 ${x.history.length - i} 版 <code>${esc(v.specHash.slice(0, 8))}</code>（${fmtTime(v.createdAt)}${v.reviewDocUrl ? `，<a href="${esc(v.reviewDocUrl)}" target="_blank" rel="noopener noreferrer">审核文档</a>` : ''}）`).join('；')}</p>` : ''}
     <p class="note">这就是审核通过、实际运行的代码。版本是应用定义（名称、参数、代码、选项）的哈希，每次执行前都会重新核对。</p>`;
 }

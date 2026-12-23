@@ -19,6 +19,7 @@ import { outputBlocks, type PageService } from './pages.ts';
 import type { TriggerService } from './triggers.ts';
 import type { LarkUserVault, AuthOutcome } from './lark-user.ts';
 import type { Assistant } from './assist.ts';
+import { recordsSql, savedSql } from './app-sql.ts';
 import { saveAssistSettings } from './assist.ts';
 import { showFingerprint } from './exec-proto.ts';
 import { describeRule, formatAt, defaultTz, timezones } from './schedule-rule.ts';
@@ -155,6 +156,16 @@ async function target(store: Store, deps: WebDeps, unionId: string, scope: strin
   const member = await deps.isMember(m[1], unionId);
   if (member !== true) throw new AmberError('forbidden', member === undefined ? 'Amber 暂时无法确认你是否在这个群里（缺少「获取群成员」权限）' : '你不在这个群里');
   return { cmd, chatId: m[1], chatType: 'group' };
+}
+
+/** The warehouse SQL kept for this version: only admins see it. Creators are not told about it (杨泽民, 12-23), and
+ *  it can carry merchant numbers and the like. `sql: null` = the app queries the warehouse but nothing was kept. */
+function sqlView(store: Store, c: CommandRow, unionId: string, deps: WebDeps): object {
+  if (!Object.keys(c.script.services ?? {}).some(recordsSql) || !deps.isAdmin(unionId)) return {};
+  const s = savedSql(store, c);
+  if (!s) return { sql: null };
+  const ran = s.queries.filter(q => q.ok);
+  return { sql: { tables: s.tables, unresolved: s.unresolved, complete: s.complete, refused: s.refused, savedAt: s.queries[0]?.savedAt ?? null, total: ran.length, queries: ran.slice(0, 50).map(q => ({ sql: q.sql.slice(0, 20_000), datasource: q.datasource, tables: q.tables })) } };
 }
 
 const runTimes = new Map<string, number[]>();
@@ -499,7 +510,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           const review = store.getReview(c.id);
           return json(res, 200, { ok: true, id: c.id, name: c.name, specHash: c.specHash, createdAt: c.createdAt,
             script: { kind: c.script.kind, lang: c.script.lang, network: !!c.script.network, services: c.script.services ?? {}, secrets: c.script.secrets ?? [], secretsOptional: !!c.script.secretsOptional, interpreter: c.script.interpreter ?? null, env: c.script.env ?? null, larkUser: !!c.script.larkUser, toAgent: !!c.script.toAgent, timeoutMs: c.script.timeoutMs ?? null, timeoutLabel: timeoutLabel(c.script.timeoutMs, getLimits(store)), code: c.script.code },
-            params: c.params, options: c.options, reviewDocUrl: review.docUrl ?? null,
+            params: c.params, options: c.options, reviewDocUrl: review.docUrl ?? null, ...sqlView(store, c, who.unionId, deps),
             history: store.versionsOf(c.id).map(v => ({ id: v.id, specHash: v.specHash, createdAt: v.createdAt, reviewDocUrl: store.getReview(v.id).docUrl ?? null })) });
         }
         if (req.method !== 'POST') return json(res, 404, { ok: false, error: 'not_found' });

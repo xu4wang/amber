@@ -67,6 +67,15 @@ export function computeSpecHash(c: Pick<CommandRow, 'name' | 'params' | 'script'
   return createHash('sha256').update(canonical).digest('hex');
 }
 
+/** One query an app sent to the warehouse on a trial run. `ok`: the service answered it. */
+export interface AppSqlRow {
+  commandId: string; specHash: string; sqlHash: string; service: string; datasource: string | null; sql: string;
+  tables: string[]; unresolved: string[]; ok: boolean; ranBy: string; firstAt: number; lastAt: number; savedAt: number | null;
+}
+
+/** Something those queries read, or (gap) a sign that the list is not complete. */
+export interface AppSqlDep { kind: 'table' | 'unresolved' | 'gap'; datasource: string | null; name: string }
+
 /** Something that happened in Amber (src/triggers.ts lists the types); data holds who and what, never run output. */
 export interface EventRow { id: number; type: string; at: number; data: Record<string, unknown> }
 export type TriggerStatus = 'pending' | 'active' | 'paused';
@@ -223,6 +232,7 @@ export class Store {
       ['review_doc_url', 'TEXT'],        // wiki doc with the full code of the pending revision
       ['review_doc_id', 'TEXT'],
       ['replaces', 'TEXT'],              // id of the active command this draft is a new version of (D38)
+      ['sql_from', 'TEXT'],              // a copy or installation: the command row whose trial runs its warehouse SQL comes from
       ['line', 'TEXT'],                  // the command's line (#4); NULL = its name
       ['app_id', 'TEXT'],                // a Store installation: the app and version it was installed from (#4)
       ['app_version', 'INTEGER'],
@@ -245,6 +255,31 @@ export class Store {
       updated_at INTEGER NOT NULL,
       PRIMARY KEY (chat_id, cmd_name, name)
     )`);
+    // The warehouse SQL an app sent on its trial runs (src/app-sql.ts). saved_at is set when it is submitted for review;
+    // rows without it belong to a draft and go with it. The SQL only, never what it returned.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS app_sql (
+      command_id TEXT NOT NULL,
+      spec_hash TEXT NOT NULL,
+      sql_hash TEXT NOT NULL,
+      service TEXT NOT NULL,
+      datasource TEXT,
+      sql TEXT NOT NULL,
+      tables_json TEXT NOT NULL,
+      unresolved_json TEXT NOT NULL,
+      ok INTEGER NOT NULL,
+      ran_by TEXT NOT NULL,
+      first_at INTEGER NOT NULL,
+      last_at INTEGER NOT NULL,
+      saved_at INTEGER,
+      PRIMARY KEY (command_id, sql_hash)
+    )`);
+    this.db.exec(`CREATE TABLE IF NOT EXISTS app_sql_dep (
+      command_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      datasource TEXT NOT NULL,
+      name TEXT NOT NULL,
+      PRIMARY KEY (command_id, kind, datasource, name)
+    ) WITHOUT ROWID`);
     // Amber Store (#4): listed apps, their versions (each one an approved command spec), and listing requests.
     this.db.exec(`CREATE TABLE IF NOT EXISTS apps (
       id TEXT PRIMARY KEY,
@@ -568,9 +603,10 @@ export class Store {
     return (this.db.prepare('SELECT * FROM commands ORDER BY created_at').all() as Record<string, unknown>[]).map(r => this.toRow(r));
   }
 
-  getMeta(id: string): { expectedClaimer?: string; trialBy?: string; claimMessageId?: string; originMessageId?: string; ownerOpenId?: string; submittedBy?: string; replaces?: string; envProof?: string; envProven?: string } {
-    const r = this.db.prepare('SELECT expected_claimer, trial_by, claim_message_id, origin_message_id, owner_open_id, submitted_by, replaces, env_proof, env_proven FROM commands WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  getMeta(id: string): { expectedClaimer?: string; trialBy?: string; claimMessageId?: string; originMessageId?: string; ownerOpenId?: string; submittedBy?: string; replaces?: string; envProof?: string; envProven?: string; sqlFrom?: string } {
+    const r = this.db.prepare('SELECT expected_claimer, trial_by, claim_message_id, origin_message_id, owner_open_id, submitted_by, replaces, env_proof, env_proven, sql_from FROM commands WHERE id = ?').get(id) as Record<string, unknown> | undefined;
     return {
+      sqlFrom: (r?.sql_from as string) || undefined,
       envProof: (r?.env_proof as string) || undefined,
       envProven: (r?.env_proven as string) || undefined,
       replaces: (r?.replaces as string) || undefined,
@@ -583,8 +619,8 @@ export class Store {
     };
   }
 
-  setMeta(id: string, m: { expectedClaimer?: string | null; trialBy?: string | null; claimMessageId?: string | null; originMessageId?: string | null; submittedBy?: string | null; ownerUnionId?: string; ownerOpenId?: string | null; replaces?: string | null; envProof?: string | null; envProven?: string | null }): void {
-    const map: Record<string, string> = { envProof: 'env_proof', envProven: 'env_proven', replaces: 'replaces', expectedClaimer: 'expected_claimer', trialBy: 'trial_by', claimMessageId: 'claim_message_id', originMessageId: 'origin_message_id', submittedBy: 'submitted_by', ownerUnionId: 'owner_union_id', ownerOpenId: 'owner_open_id' };
+  setMeta(id: string, m: { expectedClaimer?: string | null; trialBy?: string | null; claimMessageId?: string | null; originMessageId?: string | null; submittedBy?: string | null; ownerUnionId?: string; ownerOpenId?: string | null; replaces?: string | null; envProof?: string | null; envProven?: string | null; sqlFrom?: string | null }): void {
+    const map: Record<string, string> = { sqlFrom: 'sql_from', envProof: 'env_proof', envProven: 'env_proven', replaces: 'replaces', expectedClaimer: 'expected_claimer', trialBy: 'trial_by', claimMessageId: 'claim_message_id', originMessageId: 'origin_message_id', submittedBy: 'submitted_by', ownerUnionId: 'owner_union_id', ownerOpenId: 'owner_open_id' };
     for (const [k, v] of Object.entries(m)) {
       if (v === undefined) continue;
       this.db.prepare(`UPDATE commands SET ${map[k]} = ? WHERE id = ?`).run(v, id);
@@ -609,6 +645,62 @@ export class Store {
   commandByApprovalInstance(instance: string): string | undefined {
     const r = this.db.prepare('SELECT id FROM commands WHERE approval_instance = ?').get(instance) as { id?: string } | undefined;
     return r?.id;
+  }
+
+  addAppSql(r: Omit<AppSqlRow, 'firstAt' | 'lastAt'>): void {
+    const now = Date.now();
+    // The same query again: one that worked once stays "worked".
+    this.db.prepare(`INSERT INTO app_sql (command_id, spec_hash, sql_hash, service, datasource, sql, tables_json, unresolved_json, ok, ran_by, first_at, last_at, saved_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(command_id, sql_hash) DO UPDATE SET ok = MAX(ok, excluded.ok), last_at = excluded.last_at`)
+      .run(r.commandId, r.specHash, r.sqlHash, r.service, r.datasource, r.sql, JSON.stringify(r.tables), JSON.stringify(r.unresolved), r.ok ? 1 : 0, r.ranBy, now, now, r.savedAt);
+  }
+
+  private toAppSql(r: Record<string, unknown>): AppSqlRow {
+    return { commandId: r.command_id as string, specHash: r.spec_hash as string, sqlHash: r.sql_hash as string, service: r.service as string, datasource: (r.datasource as string) ?? null, sql: r.sql as string,
+      tables: JSON.parse(r.tables_json as string), unresolved: JSON.parse(r.unresolved_json as string), ok: Number(r.ok) === 1, ranBy: r.ran_by as string,
+      firstAt: Number(r.first_at), lastAt: Number(r.last_at), savedAt: r.saved_at === null ? null : Number(r.saved_at) };
+  }
+
+  appSqlOf(commandId: string): AppSqlRow[] {
+    return (this.db.prepare('SELECT * FROM app_sql WHERE command_id = ? ORDER BY first_at, rowid').all(commandId) as Record<string, unknown>[]).map(r => this.toAppSql(r));
+  }
+
+  appSqlCount(commandId: string): number {
+    return Number((this.db.prepare('SELECT COUNT(*) AS n FROM app_sql WHERE command_id = ?').get(commandId) as { n: number }).n);
+  }
+
+  /** Did this query work before? undefined: its text is not there. */
+  appSqlOk(commandId: string, sqlHash: string): boolean | undefined {
+    const r = this.db.prepare('SELECT ok FROM app_sql WHERE command_id = ? AND sql_hash = ?').get(commandId, sqlHash) as { ok: number } | undefined;
+    return r && Number(r.ok) === 1;
+  }
+
+  /** True when it was not there yet. */
+  addAppSqlDep(commandId: string, d: AppSqlDep): boolean {
+    return this.db.prepare('INSERT OR IGNORE INTO app_sql_dep (command_id, kind, datasource, name) VALUES (?,?,?,?)').run(commandId, d.kind, d.datasource ?? '', d.name).changes > 0;
+  }
+
+  appSqlDepCount(commandId: string): number {
+    return Number((this.db.prepare('SELECT COUNT(*) AS n FROM app_sql_dep WHERE command_id = ?').get(commandId) as { n: number }).n);
+  }
+
+  appSqlDeps(commandId: string): AppSqlDep[] {
+    return (this.db.prepare('SELECT kind, datasource, name FROM app_sql_dep WHERE command_id = ? ORDER BY kind, name, datasource').all(commandId) as { kind: AppSqlDep['kind']; datasource: string; name: string }[]).map(d => ({ kind: d.kind, datasource: d.datasource || null, name: d.name }));
+  }
+
+  dropAppSqlGap(commandId: string, name: string): void {
+    this.db.prepare(`DELETE FROM app_sql_dep WHERE command_id = ? AND kind = 'gap' AND name = ?`).run(commandId, name);
+  }
+
+  /** Submitted for review (or, with false, the submission did not go through). */
+  saveAppSql(commandId: string, saved: boolean): number {
+    return Number(this.db.prepare('UPDATE app_sql SET saved_at = ? WHERE command_id = ?').run(saved ? Date.now() : null, commandId).changes);
+  }
+
+  /** This draft was dropped, replaced for good, or went live for its creator only: its SQL is not kept. */
+  dropAppSql(commandId: string): void {
+    this.db.prepare('DELETE FROM app_sql WHERE command_id = ?').run(commandId);
+    this.db.prepare('DELETE FROM app_sql_dep WHERE command_id = ?').run(commandId);
   }
 
   lastTrialResult(commandId: string): string | undefined {

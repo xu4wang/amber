@@ -1,0 +1,392 @@
+// The SQL an app sends to the warehouse: recorded on trial runs, kept when the draft is submitted for review.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { makeEnv, activate, script, urlButton, GROUP } from './env.ts';
+import { FakeFeishu } from './fake-feishu.ts';
+import { secretVault } from '../src/engine.ts';
+import { hideCredentials, sqlTables } from '../src/sql-tables.ts';
+import { MAX_KEPT, MAX_DEPS, recordSql, draftSql, savedSql, maskValues } from '../src/app-sql.ts';
+
+const T = (sql: string) => sqlTables(sql).tables;
+const U = (sql: string) => sqlTables(sql).unresolved;
+
+test('tables: joins, comma lists, subqueries, unions, quotes, aliases, comments', () => {
+  assert.deepEqual(T('SELECT a FROM dw.orders'), ['dw.orders']);
+  assert.deepEqual(T('select * from dw.a x join `dw`.`b` as y on x.i=y.i LEFT ANY JOIN "dw"."c" FINAL USING (i)'), ['dw.a', 'dw.b', 'dw.c']);
+  assert.deepEqual(T('SELECT 1 FROM dw.a AS x, dw.b y, (SELECT 1 FROM dw.c) z, dw.d WHERE 1'), ['dw.a', 'dw.b', 'dw.d', 'dw.c']);
+  assert.deepEqual(T('SELECT 1 FROM dw.a FINAL UNION ALL SELECT 2 FROM dw.b PREWHERE x=1'), ['dw.a', 'dw.b']);
+  assert.deepEqual(T("SELECT 'from dw.no' -- from dw.no2\n/* from dw.no3 /* join dw.no4 */ from dw.no5 */ FROM dw.yes"), ['dw.yes']);
+  assert.deepEqual(T("SELECT 'it''s \\' from dw.no' FROM dw.yes"), ['dw.yes']);
+  assert.deepEqual(T('SELECT 1 FROM dw.a WHERE id IN (SELECT id FROM dw.b) AND (SELECT max(d) FROM dw.c) > 1'), ['dw.a', 'dw.b', 'dw.c']);
+  assert.deepEqual(T('SELECT 1 FROM ((SELECT 1 FROM dw.a) UNION ALL (SELECT 1 FROM dw.b))'), ['dw.a', 'dw.b']);
+  assert.deepEqual(T('SELECT 1 FROM (dw.a AS x INNER JOIN dw.b AS y ON x.i = y.i)'), ['dw.a', 'dw.b']);
+  assert.deepEqual(T('SELECT 1 FROM 数仓.交易表 t GLOBAL LEFT JOIN dw.2024_x ON 1'), ['数仓.交易表', 'dw.2024_x']);
+  assert.deepEqual(T('FROM dw.a SELECT x'), ['dw.a']);
+  assert.deepEqual(U('SELECT 1 FROM dw.a'), []);
+});
+
+test('tables: what looks like a table and is not', () => {
+  for (const sql of [
+    'SELECT extract(day FROM d), trim(BOTH \' \' FROM s), substring(s FROM 2) FROM dw.a',
+    'WITH t AS (SELECT * FROM dw.a), u AS (SELECT * FROM t) SELECT * FROM u JOIN t ON 1',
+    'WITH a AS (SELECT * FROM dw.a) SELECT * FROM a',
+    'WITH (SELECT 1) AS n, 5 AS m SELECT n FROM dw.a',
+    'SELECT x FROM dw.a ARRAY JOIN arr AS x LEFT ARRAY JOIN b.c AS y',
+    'SELECT number FROM numbers(10) n, dw.a',
+    'SELECT a.from, t.join FROM dw.a t',
+  ]) assert.deepEqual(sqlTables(sql), { tables: ['dw.a'], unresolved: [] }, sql);
+});
+
+test('tables: what cannot be tied to a table is reported, not dropped', () => {
+  assert.deepEqual(sqlTables('SELECT 1 FROM orders'), { tables: [], unresolved: ['orders'] });
+  assert.deepEqual(U("SELECT 1 FROM remote('h', dw.a)"), ['remote(…)']);
+  assert.deepEqual(U("SELECT dictGet('dw.d', 'n', id) FROM dw.a"), ["dictGet('dw.d')"]);
+  assert.deepEqual(U('SELECT 1 FROM dw.a WHERE id IN dw.ids'), ['IN dw.ids']);
+  assert.deepEqual(U('SELECT 1 FROM {t:Identifier}'), ['{']);
+  // A CTE's name means the CTE only where the CTE can be seen.
+  assert.deepEqual(U('SELECT 1 FROM (WITH t AS (SELECT 1 FROM dw.a) SELECT 1 FROM t) JOIN t ON 1'), ['t']);
+});
+
+test('tables: nothing after SAMPLE, JOIN, ON, USING or ARRAY JOIN is lost', () => {
+  for (const [sql, want] of [
+    ['SELECT * FROM demo.a SAMPLE 1/2, demo.b', 'demo.a demo.b'],
+    ['SELECT * FROM demo.a t FINAL SAMPLE 1/2 OFFSET 1/4, demo.b', 'demo.a demo.b'],
+    ['SELECT * FROM demo.a CROSS JOIN demo.b, demo.c', 'demo.a demo.b demo.c'],
+    ['SELECT * FROM demo.a x JOIN demo.b y ON x.i = y.i AND has([1,2], x.j), demo.c z JOIN demo.d USING (i, j), demo.e WHERE 1', 'demo.a demo.b demo.c demo.d demo.e'],
+    ['SELECT * FROM demo.a x JOIN demo.b y ON x.format = y.window AND format = 1 AND x.k IN [1, 2], demo.c', 'demo.a demo.b demo.c'],
+    ['SELECT * FROM demo.a JOIN demo.b USING i, j LEFT JOIN demo.c USING i', 'demo.a demo.b demo.c'],
+    ['SELECT * FROM demo.a ARRAY JOIN x, y.z AS q JOIN demo.b ON 1', 'demo.a demo.b'],
+    ['SELECT * FROM ((demo.a CROSS JOIN demo.b), demo.c) JOIN demo.d ON 1, demo.e', 'demo.a demo.b demo.c demo.d demo.e'],
+    ['SELECT * FROM demo.a, (SELECT 1 FROM demo.b SAMPLE 0.1, demo.c) s, demo.d', 'demo.a demo.b demo.c demo.d'],
+    ['SELECT 1 FROM demo.a ORDER BY x, y LIMIT 1, 2 UNION ALL SELECT 1 FROM demo.b', 'demo.a demo.b'],
+    ['SELECT 1 FROM demo.a GROUP BY x, demo.y SETTINGS a = 1, b = 2', 'demo.a'],
+  ]) { const r = sqlTables(sql); assert.deepEqual([r.tables.sort().join(' '), r.unresolved], [want, []], sql); }
+  assert.deepEqual(U('DESCRIBE TABLE dw.a'), ['DESCRIBE']);
+});
+
+test('credentials in the SQL are hidden, the rest stays word for word', () => {
+  assert.equal(hideCredentials("SELECT 1 FROM remote('h:9000', dw.a, 'u', concat('p', 'w')) WHERE x = '曼谷'"), "SELECT 1 FROM remote('***', dw.a, '***', concat('***', '***')) WHERE x = '曼谷'");
+  assert.doesNotMatch(hideCredentials(`SELECT '${'eyJhbGciOiJI' + 'UzI1NiJ9.eyJzdWIi.abc'}', 'sk-${'a1'.repeat(12)}' -- ${'Ab3'.repeat(15)}`), /eyJ|sk-|Ab3/);
+  const plain = "SELECT m FROM dw.a_rather_long_made_up_table_name_for_this_test_2024 WHERE ds = '2020-01-01' AND id IN ('id12345', '曼谷')";
+  assert.equal(hideCredentials(plain), plain);
+  const m = maskValues(["it's\\me", 'abc']);
+  assert.equal(m("a = 'it''s\\\\me' or 'it\\'s\\\\me' or 'abc'"), "a = '***' or '***' or 'abc'", 'as escaped in SQL too; very short values are left');
+});
+
+test('tables: broken SQL does not hang or throw', () => {
+  for (const sql of ['', '(', "'", 'FROM', 'SELECT 1 FROM', 'SELECT 1 FROM dw.', 'JOIN', '/*', 'FROM a,', '((((', ')))) FROM dw.a']) sqlTables(sql);
+  const t0 = Date.now();
+  sqlTables('SELECT ' + '('.repeat(20000) + ' FROM dw.a' + ', dw.b'.repeat(20000));
+  assert.ok(Date.now() - t0 < 5000);
+});
+
+/** Stands in for data-mcp: refuses SQL with "bad", answers the rest. */
+async function warehouse() {
+  const srv = createServer((req, res) => {
+    let b = '';
+    req.on('data', c => b += c).on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(b.includes('bad') ? { status: 'validation_error' } : { status: 'success', rows: [{ secret: 'ROWDATA' }] }));
+    });
+  });
+  const port = await new Promise<number>(r => srv.listen(0, '127.0.0.1', () => r((srv.address() as { port: number }).port)));
+  return { services: { 'data-mcp': { audience: 'data-mcp', tcpPort: port } }, close: () => { srv.close(); srv.closeAllConnections?.(); } };
+}
+
+/** Queries the table named by the parameter `t`, built at run time. */
+const code = `import json,sys,urllib.request
+i=json.load(sys.stdin); s=i["services"]["data-mcp"]; toks=iter(s["tokens"])
+op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def q(sql):
+    op.open(urllib.request.Request("http://127.0.0.1:%d/amber/query" % s["tcpPort"], data=json.dumps({"sql":sql,"datasource":"tchouse-c"}).encode(), headers={"Authorization":"Amber "+next(toks),"Content-Type":"application/json"}), timeout=10).read()
+q("SELECT 1 FROM dw." + i["params"]["t"])
+q("SELECT 1 FROM dw.bad")
+print("ok")`;
+const draft = (name: string) => ({ chatId: GROUP, chatType: 'group', name, params: [{ name: 't', required: true }], script: script(code, { services: { 'data-mcp': {} } }) });
+
+/** One trial run, waited for to its end (a trial clears trialBy when it starts and sets it when it succeeds). */
+async function trial(env: any, u: any, r: any, t: string) {
+  await env.click(u, r.claimMessageId, { a: 'claim_try', c: r.id }, { t });
+  await env.waitFor(() => draftSql(env.amber.store, r.id).tables.includes(`dw.${t}`) && env.amber.store.getMeta(r.id).trialBy);
+  return FakeFeishu.text(env.fake.cardOf(r.claimMessageId));
+}
+
+async function login(env: any, u: any): Promise<string> {
+  await env.dm(u, '登录');
+  const r = await fetch(urlButton(env.fake.sent.at(-1)!.card)!, { redirect: 'manual' });
+  return r.headers.get('set-cookie')!.split(';')[0];
+}
+
+test('SQL of every trial is recorded without telling anyone, and kept on submission', async () => {
+  const w = await warehouse();
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    const r = await env.submit(draft('查数'));
+    await trial(env, env.bob, r, 'orders');
+    const card = await trial(env, env.bob, r, 'refunds');
+    assert.doesNotMatch(card, /记下|用到的表|dw\.orders/, 'nothing about it on the card');
+    assert.deepEqual(draftSql(store, r.id).tables, ['dw.orders', 'dw.refunds'], 'a refused query is not counted');
+    assert.ok(store.appSqlOf(r.id).every(q => q.savedAt === null), 'not kept before submission');
+    assert.equal(savedSql(store, { id: r.id }), undefined);
+    assert.equal(draftSql(store, r.id).complete, false, 'a refused query leaves the list incomplete');
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
+    await env.approveLatest();
+    const kept = store.appSqlOf(r.id);
+    assert.deepEqual(kept.filter(q => q.ok).map(q => q.sql), ['SELECT 1 FROM dw.orders', 'SELECT 1 FROM dw.refunds']);
+    assert.ok(kept.every(q => q.savedAt && q.datasource === 'tchouse-c' && q.ranBy === env.bob.unionId));
+    assert.doesNotMatch(JSON.stringify(kept), /ROWDATA|Amber ey/, 'no rows, no credentials');
+    // A formal run records nothing.
+    const run = await env.api('POST', '/v1/runs', { chatId: GROUP, chatType: 'group', label: 'TestBot', user: env.bob.email, command: '查数', args: { t: 'later' } });
+    assert.equal(run.body.ok, true, JSON.stringify(run.body));
+    assert.equal(store.appSqlOf(r.id).length, kept.length);
+    // Website: only an admin sees it.
+    const see = async (u: any, scope: string) => (await fetch(`http://127.0.0.1:${env.webPort}/web/api/commands/${r.id}/source?scope=${encodeURIComponent(scope)}`, { headers: { cookie: await login(env, u) } })).json() as any;
+    const s = (await see(env.alice, `group:${GROUP}`)).sql;
+    assert.deepEqual(s.tables, ['dw.orders', 'dw.refunds']);
+    assert.deepEqual(s.queries.map((q: any) => q.sql), ['SELECT 1 FROM dw.orders', 'SELECT 1 FROM dw.refunds']);
+    const own = await see(env.bob, `group:${GROUP}`);
+    assert.equal(own.ok, true);
+    assert.equal('sql' in own, false);
+  } finally { await env.close(); w.close(); }
+});
+
+test('a new version keeps its own SQL; the old one stays', async () => {
+  const w = await warehouse();
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    const v1 = await activate(env, draft('换表'), env.bob, { t: 'a' });
+    const v2 = await activate(env, { ...draft('换表'), script: script(code + '\n#v2', { services: { 'data-mcp': {} } }) }, env.bob, { t: 'b' });
+    assert.deepEqual(draftSql(store, v1).tables, ['dw.a']);
+    assert.deepEqual(draftSql(store, v2).tables, ['dw.b']);
+  } finally { await env.close(); w.close(); }
+});
+
+test('dropped, replaced and self-use drafts leave no SQL behind', async () => {
+  const w = await warehouse();
+  const env = await makeEnv({ services: w.services, selfUse: { services: ['data-mcp'] } } as any);
+  try {
+    const store = env.amber.store;
+    const a = await env.submit(draft('丢弃'));
+    await trial(env, env.bob, a, 'x');
+    await env.click(env.bob, a.claimMessageId, { a: 'claim_drop', c: a.id });
+    assert.equal(store.appSqlOf(a.id).length, 0);
+    const b = await env.submit(draft('自用'));
+    await trial(env, env.bob, b, 'y');
+    await env.click(env.bob, b.claimMessageId, { a: 'claim_self', c: b.id });
+    assert.equal(store.getCommand(b.id)!.status, 'active');
+    assert.equal(store.appSqlOf(b.id).length, 0);
+  } finally { await env.close(); w.close(); }
+});
+
+test('a submission Feishu refuses goes back to a draft with its SQL not yet kept', async () => {
+  const w = await warehouse();
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    const r = await env.submit(draft('退回'));
+    await trial(env, env.bob, r, 'x');
+    const flow = (env.amber.bot as any).flow ?? (env.amber as any).flow;
+    const review = flow.review, start = review.startApproval;
+    review.startApproval = async () => { throw new Error('down'); };
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
+    assert.equal(store.getCommand(r.id)!.status, 'draft');
+    assert.ok(store.appSqlOf(r.id).length && store.appSqlOf(r.id).every(q => q.savedAt === null));
+    review.startApproval = start;
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
+    assert.ok(store.appSqlOf(r.id).every(q => q.savedAt));
+  } finally { await env.close(); w.close(); }
+});
+
+test('hundreds of near-identical queries: capped, but a new table is still kept', async () => {
+  const env = await makeEnv();
+  try {
+    const store = env.amber.store;
+    const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '很多', params: [], script: script('print(1)') });
+    const c = store.getCommand(r.id)!;
+    const run = store.startRun({ commandId: c.id, specHash: c.specHash, channel: 'bot.trial', callerUnionId: env.bob.unionId, chatId: GROUP, args: {} });
+    const ok = { ok: true, status: 200, body: Buffer.from('{"status":"success"}').toString('base64') };
+    const send = (sql: string) => recordSql(store, run, 'data-mcp', 'POST', '/amber/query', Buffer.from(JSON.stringify({ sql })), ok);
+    for (let i = 0; i < MAX_KEPT + 50; i++) send(`SELECT ${i} FROM dw.a`);
+    assert.equal(store.appSqlOf(c.id).length, MAX_KEPT);
+    send('SELECT 1 FROM dw.z');
+    assert.deepEqual(draftSql(store, c.id).tables, ['dw.a', 'dw.z']);
+    // Not JSON, no SQL, another service: ignored, never an error.
+    recordSql(store, run, 'data-mcp', 'POST', '/amber/query', Buffer.from('x'), ok);
+    recordSql(store, run, 'llm', 'POST', '/amber/query', Buffer.from('{"sql":"SELECT 1"}'), ok);
+    assert.equal(store.appSqlOf(c.id).length, MAX_KEPT + 1);
+    // Same table, another data source: a dependency of its own.
+    const from = (sql: string, datasource?: string, a: any = ok) => recordSql(store, run, 'data-mcp', 'POST', '/amber/query', Buffer.from(JSON.stringify({ sql, datasource })), a);
+    from('SELECT 2 FROM dw.a', 'other');
+    assert.ok(draftSql(store, c.id).deps.some(d => d.name === 'dw.a' && d.datasource === 'other'));
+    // Far past every cap on texts, what is read is still known.
+    for (let i = 0; i < 1000; i++) send(`SELECT 1 FROM dw.t${i}`);
+    send('SELECT 1 FROM demo.new_table, remote(\'h\')');
+    let s = draftSql(store, c.id);
+    assert.equal(s.queries.length, 1000);
+    assert.ok(s.tables.includes('demo.new_table') && s.unresolved.includes('remote(…)') && s.complete);
+    // Refused: incomplete, until the same query works.
+    from('SELECT 1 FROM dw.late', undefined, { ok: true, status: 200, body: Buffer.from('{"status":"forbidden"}').toString('base64') });
+    assert.deepEqual([draftSql(store, c.id).complete, draftSql(store, c.id).refused], [false, 1]);
+    from('SELECT 1 FROM dw.late');
+    assert.equal(draftSql(store, c.id).complete, true);
+    // More than can be listed, or a failure to record: said so, never silent.
+    send('SELECT 1 FROM ' + Array.from({ length: MAX_DEPS }, (_, i) => `dw.x${i}`).join(', '));
+    assert.equal(draftSql(store, c.id).complete, false);
+    store.dropAppSql(c.id);
+    const add = store.addAppSql;
+    store.addAppSql = () => { throw new Error('disk'); };
+    send('SELECT 1 FROM dw.a');
+    store.addAppSql = add;
+    assert.equal(draftSql(store, c.id).complete, false);
+    // Recording stays quick with large texts kept.
+    store.dropAppSql(c.id);
+    for (let i = 0; i < MAX_KEPT; i++) store.addAppSql({ commandId: c.id, specHash: c.specHash, sqlHash: `h${i}`, service: 'data-mcp', datasource: null, sql: 'x'.repeat(400_000), tables: [], unresolved: [], ok: true, ranBy: 'u', savedAt: null });
+    const t0 = performance.now();
+    send('SELECT 1 FROM dw.quick');
+    assert.ok(performance.now() - t0 < 50, `${performance.now() - t0} ms`);
+  } finally { await env.close(); }
+});
+
+test('scenes where the code alone does not show the table: Chinese inputs, names in variables, SQL in pieces', async () => {
+  const w = await warehouse();
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    // 粒度 / 指标 are Chinese words a person types; the script turns them into a table and a column. No full SQL text anywhere in it.
+    const py = `import json,sys,urllib.request
+i=json.load(sys.stdin); p=i["params"]; s=i["services"]["data-mcp"]; toks=iter(s["tokens"])
+op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def q(sql):
+    op.open(urllib.request.Request("http://127.0.0.1:%d/amber/query" % s["tcpPort"], data=json.dumps({"sql":sql}).encode(), headers={"Authorization":"Amber "+next(toks),"Content-Type":"application/json"}), timeout=10).read()
+表={"按天":"dw.日汇总表","按月":"dw.monthly"}[p["period"]]
+列={"交易额":"amt","毛利":"profit"}[p["metric"]]
+头="WITH base AS (SELECT " + 列 + ", mch FROM " + 表 + ")"
+尾=" WHERE m.name LIKE '%" + p["who"] + "%'"
+q(头 + " SELECT * FROM base b JOIN dw.merchant m ON b.mch = m.id" + 尾)
+q("SELECT * FROM dw." + "ord" + "ers")
+if p.get("refund") == "是": q("SELECT 1 FROM dw.refund")
+print("完成 " + p["who"])`;
+    const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '中文入参', script: script(py, { services: { 'data-mcp': {} } }), params: ['period', 'metric', 'who', 'refund'].map(name => ({ name, required: name !== 'refund' })) });
+    const go = async (form: Record<string, string>, n: number) => {
+      await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id }, form);
+      await env.waitFor(() => draftSql(store, r.id).queries.length === n && store.getMeta(r.id).trialBy);
+    };
+    await go({ period: '按天', metric: '毛利', who: '曼谷 from dw.假表 商户' }, 2);
+    const first = draftSql(store, r.id);
+    assert.deepEqual(first.tables, ['dw.merchant', 'dw.orders', 'dw.日汇总表'], 'text typed by a person is not read as a table');
+    assert.deepEqual(first.unresolved, []);
+    assert.equal(first.queries[0].sql, "WITH base AS (SELECT profit, mch FROM dw.日汇总表) SELECT * FROM base b JOIN dw.merchant m ON b.mch = m.id WHERE m.name LIKE '%曼谷 from dw.假表 商户%'", 'the final SQL, word for word');
+    // Another choice, and the branch the first run did not take: both add to what is there.
+    await go({ period: '按月', metric: '交易额', who: '清迈', refund: '是' }, 4);
+    assert.deepEqual(draftSql(store, r.id).tables, ['dw.merchant', 'dw.monthly', 'dw.orders', 'dw.refund', 'dw.日汇总表']);
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
+    assert.equal(store.appSqlOf(r.id).filter(q => q.savedAt).length, 4);
+  } finally { await env.close(); w.close(); }
+});
+
+test('same app in two chats: each keeps its own SQL; a rejected one changes nothing for the other', async () => {
+  const w = await warehouse();
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    const a = await activate(env, draft('同名'), env.bob, { t: 'a' });
+    const ca = store.getCommand(a)!;
+    const b = store.insertCommand({ ...ca, chatId: 'oc_other', ownerUnionId: env.carol.unionId, status: 'draft' });
+    assert.equal(b.specHash, ca.specHash);
+    const run = store.startRun({ commandId: b.id, specHash: b.specHash, channel: 'bot.trial', callerUnionId: env.carol.unionId, chatId: 'oc_other', args: {} });
+    recordSql(store, run, 'data-mcp', 'POST', '/amber/query', Buffer.from('{"sql":"SELECT 1 FROM dw.b"}'), { ok: true, status: 200, body: Buffer.from('{"status":"success"}').toString('base64') });
+    store.setStatus(b.id, 'pending');
+    store.saveAppSql(b.id, true);
+    assert.deepEqual([savedSql(store, ca)!.tables, savedSql(store, b)!.tables], [['dw.a'], ['dw.b']]);
+    // A copy under another name (another spec hash) leads to the version it was copied from.
+    const copy = store.insertCommand({ ...ca, name: '改名', line: '改名#1', status: 'active' });
+    assert.equal(savedSql(store, copy), undefined);
+    store.setMeta(copy.id, { sqlFrom: a });
+    assert.deepEqual(savedSql(store, copy)!.tables, ['dw.a']);
+  } finally { await env.close(); w.close(); }
+});
+
+test('a replacement that cannot be delivered gives the old draft back with its SQL, whatever else was dropped meanwhile', async () => {
+  const w = await warehouse();
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    const dm = 'oc_dmbobagent';
+    env.fake.chats.set(dm, { mode: 'p2p', name: '', members: new Set(['BOT', env.bob.unionId]) });
+    const mine = { ...draft('被替换'), chatId: dm, chatType: 'p2p', claimer: env.bob.email };
+    const a = await env.submit(mine);
+    assert.ok(a.id, JSON.stringify(a));
+    await trial(env, env.bob, a, 'x');
+    const other = await env.submit(draft('无关'));
+    const flow = (env.amber.bot as any).flow ?? (env.amber as any).flow;
+    const send = flow.send;
+    let failed = 0;
+    flow.send = async () => {
+      failed++;
+      assert.equal(store.getCommand(a.id)!.status, 'rejected');
+      await env.click(env.bob, other.claimMessageId, { a: 'claim_drop', c: other.id });
+      throw new Error('down');
+    };
+    const again = { ...mine, script: script(code + '\n#2', { services: { 'data-mcp': {} } }) };
+    await env.submit(again).catch(() => {});
+    flow.send = send;
+    assert.equal(failed, 1);
+    assert.equal(store.getCommand(other.id)!.status, 'rejected');
+    assert.equal(store.getCommand(a.id)!.status, 'draft');
+    assert.deepEqual(draftSql(store, a.id).tables, ['dw.x']);
+    await env.submit(again);
+    assert.equal(store.getCommand(a.id)!.status, 'rejected');
+    assert.equal(store.appSqlOf(a.id).length + store.appSqlDepCount(a.id), 0);
+  } finally { await env.close(); w.close(); }
+});
+
+test('reviewers that cannot be resolved: the draft stays a draft and can be submitted later', async () => {
+  const w = await warehouse();
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    const r = await env.submit(draft('审核人'));
+    await trial(env, env.bob, r, 'x');
+    const flow = (env.amber.bot as any).flow ?? (env.amber as any).flow;
+    const ids = flow.reviewerOpenIds;
+    flow.reviewerOpenIds = [];
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
+    assert.equal(store.getCommand(r.id)!.status, 'draft');
+    assert.ok(store.appSqlOf(r.id).every(q => q.savedAt === null));
+    flow.reviewerOpenIds = ids;
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
+    assert.equal(store.getCommand(r.id)!.status, 'pending');
+  } finally { await env.close(); w.close(); }
+});
+
+test('a secret the script puts into its SQL is not kept', async () => {
+  const w = await warehouse();
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    const r = await env.submit(draft('密钥'));
+    const c = store.getCommand(r.id)!;
+    const run = store.startRun({ commandId: c.id, specHash: c.specHash, channel: 'bot.trial', callerUnionId: env.bob.unionId, chatId: GROUP, args: {} });
+    for (const status of ['success', 'forbidden']) recordSql(store, run, 'data-mcp', 'POST', '/amber/query', Buffer.from(JSON.stringify({ sql: `SELECT '${status}', 1 FROM dw.a, remote('h', dw.b, 'u', 'pw-in-remote') WHERE 'SYNTHETIC_TOKEN' != ''` })), { ok: true, status: 200, body: Buffer.from(JSON.stringify({ status })).toString('base64') }, maskValues(['SYNTHETIC_TOKEN']));
+    const s = draftSql(store, r.id);
+    assert.equal(s.queries.length, 2);
+    assert.doesNotMatch(JSON.stringify(s), /SYNTHETIC_TOKEN|pw-in-remote/);
+    assert.deepEqual([s.tables, s.unresolved], [['dw.a'], ['remote(…)']]);
+  } finally { await env.close(); w.close(); }
+});
+
+test('the run itself says which values are secret: one read from the vault is masked in what is kept', async () => {
+  const w = await warehouse();
+  const env = await makeEnv({ services: w.services });
+  try {
+    const store = env.amber.store;
+    secretVault()!.set({ chatId: GROUP, name: '用密钥' }, 'API_TOKEN', 'vault-token-AAAA', env.bob.unionId);
+    const leaky = code.replace('q("SELECT 1 FROM dw.bad")', 'q("SELECT 1 FROM dw.s WHERE k = \'" + i["secrets"]["API_TOKEN"] + "\'")');
+    const r = await env.submit({ ...draft('用密钥'), script: script(leaky, { services: { 'data-mcp': {} }, secrets: ['API_TOKEN'] }) });
+    await trial(env, env.bob, r, 'a');
+    assert.deepEqual(store.appSqlOf(r.id).map(q => q.sql), ['SELECT 1 FROM dw.a', "SELECT 1 FROM dw.s WHERE k = '***'"]);
+  } finally { await env.close(); w.close(); }
+});

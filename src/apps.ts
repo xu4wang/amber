@@ -227,7 +227,7 @@ export class AppStore {
       scopeType, chatId, ownerUnionId: who.unionId, name: n, description: src.description,
       params: src.params, script: src.script, options: src.options, status: 'active', line: opts.dev ? n : `${n}#${randomUUID().slice(0, 8)}`,
     });
-    this.store.setMeta(row.id, { ownerOpenId: who.openId ?? null });
+    this.store.setMeta(row.id, { ownerOpenId: who.openId ?? null, sqlFrom: this.store.getMeta(src.id).sqlFrom ?? src.id });
     if (opts.dev) {
       this.store.setAppOrigin(app.id, chatId, n, who.unionId);
       this.store.audit(who.unionId, 'app.dev_install', { appId: app.id, version, commandId: row.id, chatId, name: n, previousOrigin: { chatId: app.originChatId, line: app.originLine }, previousMaintainer: app.maintainerUnionId });
@@ -332,7 +332,7 @@ export class AppStore {
       params: src.params, script: src.script, options: src.options, status: 'active', line: c.line,
     });
     const meta = this.store.getMeta(c.id);
-    this.store.setMeta(next.id, { replaces: c.id, ownerOpenId: meta.ownerOpenId ?? who.openId ?? null });
+    this.store.setMeta(next.id, { replaces: c.id, ownerOpenId: meta.ownerOpenId ?? who.openId ?? null, sqlFrom: this.store.getMeta(src.id).sqlFrom ?? src.id });
     this.store.setInstall(next.id, u.appId, version);
     // Its schedules move along when the new version may still be scheduled; otherwise they pause.
     for (const s of this.store.schedulesOfCommand(c.id)) {

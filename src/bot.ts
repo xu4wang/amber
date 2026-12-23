@@ -381,6 +381,7 @@ export class AmberBot {
     const declared = new Set(now.params.filter(p => p.scope === 'config').map(p => p.name));
     for (const r of this.store.configRows(now.chatId, now.line)) if (declared.has(r.name)) this.store.putConfig(copy.chatId, copy.line, r.name, r.value, caller.unionId);
     this.store.transitionRequest(req.id, 'running', 'done', { actorUnionId: caller.unionId });
+    this.store.setMeta(copy.id, { sqlFrom: this.store.getMeta(now.id).sqlFrom ?? now.id });
     this.store.audit(caller.unionId, 'command.clone', { requestId: req.id, from: now.id, fromSpec: now.specHash, to: copy.id, chatId: copy.chatId, name });
     try { await this.flow.send({ unionId: req.requestedBy }, infoCard('对方已接收', `「${now.name}」已复制给对方，现在是对方自己的应用。`)); } catch { /* best effort */ }
     const needs = now.script.secrets?.length ? `它需要密钥（${now.script.secrets.join('、')}），请先在网站上这个应用的页面里填写，填好之前不能执行。` : '';

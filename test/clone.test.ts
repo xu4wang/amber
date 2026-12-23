@@ -53,6 +53,7 @@ test('clone: the creator offers a copy to a member; the copy is theirs, with the
     assert.match(JSON.stringify(done), /现在是你自己的应用/);
     assert.ok(fake.sent.some(s => s.to.unionId === bob.unionId && /对方已接收/.test(FakeFeishu.text(s.card))));
     const copy = env.amber.store.activeByChatName(GROUP, '报表').find(c => c.ownerUnionId === carol.unionId)!;
+    assert.ok(env.amber.store.getMeta(copy.id).sqlFrom, 'its warehouse SQL is that of the version it was copied from');
     assert.ok(copy && copy.line !== '报表' && copy.id !== id);
     assert.equal(env.amber.store.installOf(copy.id), undefined, 'not an installation: a separate app');
     assert.deepEqual(env.amber.store.configRows(GROUP, copy.line).map(r => [r.name, r.value]), [['repo', 'bob/repo']]);
