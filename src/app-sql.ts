@@ -106,10 +106,13 @@ export function recordSql(store: Store, runId: string | undefined, service: stri
       if (deps.length > room) store.addAppSqlDep(c.id, { kind: 'gap', datasource: null, name: 'too_many' });
       for (const d of deps.slice(0, Math.max(0, room))) if (store.addAppSqlDep(c.id, d)) added++;
       if (ok) { store.dropAppSqlGap(c.id, refused); store.addAppSqlDep(c.id, { kind: 'gap', datasource, name: gap }); }
+      // Sent while the draft is already under review: it belongs to that submission.
+      const saved = c.status === 'pending' ? store.appSqlOf(c.id).find(x => x.savedAt) : undefined;
+      const late = { savedAt: c.status === 'pending' ? Date.now() : null, savedBy: c.status === 'pending' ? saved?.savedBy ?? c.ownerUnionId : null, savedByName: saved?.savedByName ?? null };
       const n = before === undefined ? store.appSqlCount(c.id) : 0;
       if (before) return;
       if (n < MAX_KEPT || (ok && added && n < MAX_KEPT_NEW)) {
-        store.addAppSql({ commandId: c.id, specHash: c.specHash, sqlHash, service, datasource, sql: sql.length > MAX_TEXT ? `${sql.slice(0, MAX_TEXT)}\n-- （太长，只保存了前 ${MAX_TEXT} 个字符）` : sql, tables, unresolved, ok, ranBy: run.callerUnionId, savedAt: c.status === 'pending' ? Date.now() : null });
+        store.addAppSql({ commandId: c.id, specHash: c.specHash, sqlHash, service, datasource, sql: sql.length > MAX_TEXT ? `${sql.slice(0, MAX_TEXT)}\n-- （太长，只保存了前 ${MAX_TEXT} 个字符）` : sql, tables, unresolved, ok, ranBy: run.callerUnionId, ...late });
       }
     });
     // Every execution is looked up in ClickHouse's log, also of a query seen before.

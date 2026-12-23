@@ -70,7 +70,7 @@ export function computeSpecHash(c: Pick<CommandRow, 'name' | 'params' | 'script'
 /** One query an app sent to the warehouse on a trial run. `ok`: the service answered it. */
 export interface AppSqlRow {
   commandId: string; specHash: string; sqlHash: string; service: string; datasource: string | null; sql: string;
-  tables: string[]; unresolved: string[]; ok: boolean; ranBy: string; firstAt: number; lastAt: number; savedAt: number | null;
+  tables: string[]; unresolved: string[]; ok: boolean; ranBy: string; firstAt: number; lastAt: number; savedAt: number | null; savedBy: string | null; savedByName: string | null;
 }
 
 /** Something those queries read, a table the code names (in_code), or (gap) a sign that the list is not complete. */
@@ -273,6 +273,9 @@ export class Store {
       saved_at INTEGER,
       PRIMARY KEY (command_id, sql_hash)
     )`);
+    // Who submitted it for review: the account, and the name it had then (people leave, names change).
+    const sqlCols = (this.db.prepare('PRAGMA table_info(app_sql)').all() as { name: string }[]).map(c => c.name);
+    for (const col of ['saved_by', 'saved_by_name']) if (!sqlCols.includes(col)) this.db.exec(`ALTER TABLE app_sql ADD COLUMN ${col} TEXT`);
     this.db.exec(`CREATE TABLE IF NOT EXISTS app_sql_dep (
       command_id TEXT NOT NULL,
       kind TEXT NOT NULL,
@@ -656,15 +659,16 @@ export class Store {
   addAppSql(r: Omit<AppSqlRow, 'firstAt' | 'lastAt'>): void {
     const now = Date.now();
     // The same query again: one that worked once stays "worked".
-    this.db.prepare(`INSERT INTO app_sql (command_id, spec_hash, sql_hash, service, datasource, sql, tables_json, unresolved_json, ok, ran_by, first_at, last_at, saved_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(command_id, sql_hash) DO UPDATE SET ok = MAX(ok, excluded.ok), last_at = excluded.last_at`)
-      .run(r.commandId, r.specHash, r.sqlHash, r.service, r.datasource, r.sql, JSON.stringify(r.tables), JSON.stringify(r.unresolved), r.ok ? 1 : 0, r.ranBy, now, now, r.savedAt);
+    this.db.prepare(`INSERT INTO app_sql (command_id, spec_hash, sql_hash, service, datasource, sql, tables_json, unresolved_json, ok, ran_by, first_at, last_at, saved_at, saved_by, saved_by_name)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(command_id, sql_hash) DO UPDATE SET ok = MAX(ok, excluded.ok), last_at = excluded.last_at`)
+      .run(r.commandId, r.specHash, r.sqlHash, r.service, r.datasource, r.sql, JSON.stringify(r.tables), JSON.stringify(r.unresolved), r.ok ? 1 : 0, r.ranBy, now, now, r.savedAt, r.savedBy, r.savedByName);
   }
 
   private toAppSql(r: Record<string, unknown>): AppSqlRow {
     return { commandId: r.command_id as string, specHash: r.spec_hash as string, sqlHash: r.sql_hash as string, service: r.service as string, datasource: (r.datasource as string) ?? null, sql: r.sql as string,
       tables: JSON.parse(r.tables_json as string), unresolved: JSON.parse(r.unresolved_json as string), ok: Number(r.ok) === 1, ranBy: r.ran_by as string,
-      firstAt: Number(r.first_at), lastAt: Number(r.last_at), savedAt: r.saved_at === null ? null : Number(r.saved_at) };
+      firstAt: Number(r.first_at), lastAt: Number(r.last_at), savedAt: r.saved_at === null ? null : Number(r.saved_at),
+      savedBy: (r.saved_by as string) ?? null, savedByName: (r.saved_by_name as string) ?? null };
   }
 
   appSqlOf(commandId: string): AppSqlRow[] {
@@ -714,8 +718,12 @@ export class Store {
   }
 
   /** Submitted for review (or, with false, the submission did not go through). */
-  saveAppSql(commandId: string, saved: boolean): number {
-    return Number(this.db.prepare('UPDATE app_sql SET saved_at = ? WHERE command_id = ?').run(saved ? Date.now() : null, commandId).changes);
+  saveAppSql(commandId: string, by: string | false): number {
+    return Number(this.db.prepare('UPDATE app_sql SET saved_at = ?, saved_by = ?, saved_by_name = NULL WHERE command_id = ?').run(by ? Date.now() : null, by || null, commandId).changes);
+  }
+
+  nameAppSqlSaver(commandId: string, name: string): void {
+    this.db.prepare('UPDATE app_sql SET saved_by_name = ? WHERE command_id = ? AND saved_by IS NOT NULL').run(name, commandId);
   }
 
   /** This draft was dropped, replaced for good, or went live for its creator only: its SQL is not kept. */

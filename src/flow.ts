@@ -576,13 +576,15 @@ export class Flow {
       }
       this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
       // Together: a draft whose SQL could not be kept stays a draft.
-      const kept = this.store.atomically(() => { this.store.setStatus(c.id, 'pending'); return this.store.saveAppSql(c.id, true); });
+      const kept = this.store.atomically(() => { this.store.setStatus(c.id, 'pending'); return this.store.saveAppSql(c.id, caller.unionId); });
       if (kept) this.store.audit(caller.unionId, 'sql.save', { id: c.id, specHash: c.specHash, queries: kept, tables: draftSql(this.store, c.id).tables });
       this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash });
       const fresh = this.store.getCommand(c.id)!;
+      const name = await this.nameOf(caller.unionId).catch(() => undefined);
+      if (name && kept) try { this.store.nameAppSqlSaver(c.id, name); } catch (e) { log('submitter not named', c.id, (e as Error).message); }
       if (this.review?.enabled) {
         try {
-          const creator = (await this.nameOf(caller.unionId)) ?? '认领人';
+          const creator = name ?? '认领人';
           const prevC = this.prevOf(c.id);
           // Submitted right after the trial: ClickHouse's log may be a few seconds behind.
           await settled(c.id, SQL_LOG_WAIT.ms);

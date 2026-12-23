@@ -141,11 +141,13 @@ test('SQL of every trial is recorded without telling anyone, and kept on submiss
     assert.ok(store.appSqlOf(r.id).every(q => q.savedAt === null), 'not kept before submission');
     assert.equal(savedSql(store, { id: r.id }), undefined);
     assert.equal(draftSql(store, r.id).complete, false, 'a refused query leaves the list incomplete');
+    (env.amber.bot as any).nameOf = async (u: string) => u === env.bob.unionId ? '小波' : undefined;
     await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
     await env.approveLatest();
     const kept = store.appSqlOf(r.id);
     assert.deepEqual(kept.filter(q => q.ok).map(q => q.sql), ['SELECT 1 FROM dw.orders', 'SELECT 1 FROM dw.refunds']);
     assert.ok(kept.every(q => q.savedAt && q.datasource === 'tchouse-c' && q.ranBy === env.bob.unionId));
+    assert.ok(kept.every(q => q.savedBy === env.bob.unionId && q.savedByName === '小波'), 'who submitted it');
     assert.doesNotMatch(JSON.stringify(kept), /ROWDATA|Amber ey/, 'no rows, no credentials');
     // A formal run records nothing.
     const run = await env.api('POST', '/v1/runs', { chatId: GROUP, chatType: 'group', label: 'TestBot', user: env.bob.email, command: '查数', args: { t: 'later' } });
@@ -154,6 +156,7 @@ test('SQL of every trial is recorded without telling anyone, and kept on submiss
     // Website: only an admin sees it.
     const see = async (u: any, scope: string) => (await fetch(`http://127.0.0.1:${env.webPort}/web/api/commands/${r.id}/source?scope=${encodeURIComponent(scope)}`, { headers: { cookie: await login(env, u) } })).json() as any;
     const s = (await see(env.alice, `group:${GROUP}`)).sql;
+    assert.equal(s.savedBy, '小波');
     assert.deepEqual(s.tables, ['dw.orders', 'dw.refunds']);
     assert.deepEqual(s.queries.map((q: any) => q.sql), ['SELECT 1 FROM dw.orders', 'SELECT 1 FROM dw.refunds']);
     const own = await see(env.bob, `group:${GROUP}`);
@@ -203,7 +206,7 @@ test('a submission Feishu refuses goes back to a draft with its SQL not yet kept
     review.startApproval = async () => { throw new Error('down'); };
     await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
     assert.equal(store.getCommand(r.id)!.status, 'draft');
-    assert.ok(store.appSqlOf(r.id).length && store.appSqlOf(r.id).every(q => q.savedAt === null));
+    assert.ok(store.appSqlOf(r.id).length && store.appSqlOf(r.id).every(q => q.savedAt === null && q.savedBy === null && q.savedByName === null));
     review.startApproval = start;
     await env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
     assert.ok(store.appSqlOf(r.id).every(q => q.savedAt));
@@ -264,7 +267,7 @@ test('hundreds of near-identical queries: capped, but a new table is still kept'
     assert.ok(!store.appSqlDeps(c.id).some(d => d.kind === 'done' && d.name === run2), 'from the database alone, so a restart does not forget it');
     // Recording stays quick with large texts kept.
     store.dropAppSql(c.id);
-    for (let i = 0; i < MAX_KEPT; i++) store.addAppSql({ commandId: c.id, specHash: c.specHash, sqlHash: `h${i}`, service: 'data-mcp', datasource: null, sql: 'x'.repeat(400_000), tables: [], unresolved: [], ok: true, ranBy: 'u', savedAt: null });
+    for (let i = 0; i < MAX_KEPT; i++) store.addAppSql({ commandId: c.id, specHash: c.specHash, sqlHash: `h${i}`, service: 'data-mcp', datasource: null, sql: 'x'.repeat(400_000), tables: [], unresolved: [], ok: true, ranBy: 'u', savedAt: null, savedBy: null, savedByName: null });
     const t0 = performance.now();
     send('SELECT 1 FROM dw.quick');
     assert.ok(performance.now() - t0 < 50, `${performance.now() - t0} ms`);
@@ -320,7 +323,7 @@ test('same app in two chats: each keeps its own SQL; a rejected one changes noth
     const run = store.startRun({ commandId: b.id, specHash: b.specHash, channel: 'bot.trial', callerUnionId: env.carol.unionId, chatId: 'oc_other', args: {} });
     recordSql(store, run, 'data-mcp', 'POST', '/amber/query', Buffer.from('{"sql":"SELECT 1 FROM dw.b"}'), { ok: true, status: 200, body: Buffer.from('{"status":"success"}').toString('base64') });
     store.setStatus(b.id, 'pending');
-    store.saveAppSql(b.id, true);
+    store.saveAppSql(b.id, env.bob.unionId);
     assert.deepEqual([savedSql(store, ca)!.tables, savedSql(store, b)!.tables], [['dw.a'], ['dw.b']]);
     // A copy under another name (another spec hash) leads to the version it was copied from.
     const copy = store.insertCommand({ ...ca, name: '改名', line: '改名#1', status: 'active' });

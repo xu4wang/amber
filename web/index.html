@@ -1401,7 +1401,8 @@ function sqlPanel(s) {
       <dt>用到的字段</dt><dd>${s.columns.length ? list(s.columns) : '无'}${s.columnsComplete ? '' : '（可能不全）'}</dd>${s.maybe.length ? `
       <dt>可能漏了的表</dt><dd>${list(s.maybe)}（代码里有，试运行没查到）</dd>` : ''}
       ${s.complete ? '' : `<dt>可能不全</dt><dd>${s.refused ? `有 ${s.refused} 条查询没有成功，没算进上面的表` : '有的查询没有记下来'}</dd>`}
-      <dt>保存时间</dt><dd>${s.savedAt ? fmtTime(s.savedAt) : ''}</dd>
+      <dt>提交人</dt><dd>${esc(s.savedBy ?? '没有记录')}</dd>
+      <dt>提交时间</dt><dd>${s.savedAt ? fmtTime(s.savedAt) : ''}</dd>
     </dl>
     <details><summary>查 CK 的 SQL（${s.total} 条${s.total > s.queries.length ? `，显示前 ${s.queries.length} 条` : ''}）</summary>
       ${s.queries.map(q => codeBlock(q.sql, 'sql')).join('')}</details>
