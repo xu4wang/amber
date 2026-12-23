@@ -523,8 +523,6 @@ export class Flow {
 
   /** Claim-card actions. `caller.chatId` is the chat where the card was clicked. */
   async onClaimAction(action: string, cmdId: string, caller: Caller, facts: CallerFacts, form: Record<string, string> = {}): Promise<object> {
-    // Before the draft is read: nothing may come between its checks and its new status.
-    const name = action === 'claim_submit' ? await this.nameNow(caller.unionId).catch(() => undefined) : undefined;
     const c = this.store.getCommand(cmdId);
     if (!c || c.status !== 'draft') return shell('Amber', 'grey', [{ tag: 'markdown', content: '这张认领卡已失效（草稿已提交、丢弃或不存在）。' }]);
     const meta = this.store.getMeta(c.id);
@@ -580,9 +578,12 @@ export class Flow {
       }
       this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
       // Together: a draft whose SQL or submitter could not be kept stays a draft.
-      const kept = this.store.atomically(() => { this.store.setStatus(c.id, 'pending'); this.store.setSubmission(c.id, { unionId: caller.unionId, name }); return this.store.saveAppSql(c.id, true); });
+      const kept = this.store.atomically(() => { this.store.setStatus(c.id, 'pending'); this.store.setSubmission(c.id, caller.unionId); return this.store.saveAppSql(c.id, true); });
       if (kept) this.store.audit(caller.unionId, 'sql.save', { id: c.id, specHash: c.specHash, queries: kept, tables: draftSql(this.store, c.id).tables });
       this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash });
+      // Asked only now: before the status changed, another trial could have started meanwhile.
+      const name = await this.nameNow(caller.unionId).catch(() => undefined);
+      if (name) try { this.store.nameSubmission(c.id, name); } catch (e) { log('submitter not named', c.id, (e as Error).message); }
       const fresh = this.store.getCommand(c.id)!;
       if (this.review?.enabled) {
         try {

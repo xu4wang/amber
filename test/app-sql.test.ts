@@ -2,10 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { NOT_KEPT, Store } from '../src/db.ts';
+import { NOT_KEPT } from '../src/db.ts';
 import { makeEnv, activate, script, urlButton, GROUP } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
 import { secretVault } from '../src/engine.ts';
@@ -738,6 +735,10 @@ test('values are not kept: texts, longer numbers and comments; names and the sha
   }
   assert.doesNotMatch(hideValues('SELECT 1 FROM dw.a // 曼谷店\nWHERE x = 1'), /曼谷/);
   assert.equal(hideValues('SELECT t.1, f(x).2, a[1].3 FROM dw.1号表'), 'SELECT t.1, f(x).2, a[1].3 FROM dw.1号表');
+  const tag = '$' + 'a'.repeat(300) + '$';
+  assert.equal(hideValues(`SELECT 1 FROM dw.a WHERE x = ${tag}曼谷店${tag}`), "SELECT 1 FROM dw.a WHERE x = '***'");
+  assert.doesNotMatch(hideValues('SELECT 1 FROM dw.a WHERE x = 1 AND .123456'), /1234/);
+  assert.deepEqual(sqlTables('SELECT 1 FROM demo .2024_x').tables, ['demo.2024_x']);
   assert.deepEqual(sqlTables('SELECT .5 FROM dw.1号表, “dw”.“b”').tables, ['dw.1号表', 'dw.b']);
   // What it reads is the same with and without the values.
   const q = "WITH b AS (SELECT * FROM dw.a WHERE x = 'from dw.z') SELECT * FROM b JOIN dw.c USING (k) WHERE d IN dw.e";
@@ -761,18 +762,22 @@ test('a failed query leaves no text of its own; once it works it is kept', async
   } finally { await env.close(); }
 });
 
-test('texts written before values were hidden are cleaned when the database is opened', () => {
-  const path = mkdtempSync(join(tmpdir(), 'amber-sql-'));
-  let store = new Store(path);
-  const row = { commandId: 'c', specHash: 's', service: 'data-mcp', datasource: null, tables: ['dw.a'], unresolved: ["dictGet('SYNTHETIC')"], ranBy: 'u', savedAt: 1 };
-  store.addAppSql({ ...row, sqlHash: '1', sql: "SELECT 1 FROM dw.a WHERE x = 'SYNTHETIC'", unresolved: [], ok: true });
-  store.addAppSql({ ...row, sqlHash: '2', sql: 'SELECT SYNTHETIC', ok: false });
-  store.setSetting('app_sql_values_hidden', null);
-  (store as any).db.close();
-  store = new Store(path);
-  assert.doesNotMatch(JSON.stringify(store.appSqlOf('c')), /SYNTHETIC/);
-  assert.equal(store.appSqlOf('c')[0].sql, "SELECT 1 FROM dw.a WHERE x = '***'");
-  (store as any).db.close();
+test('a trial cannot slip in while the submission is being made', async () => {
+  const env = await makeEnv();
+  try {
+    const store = env.amber.store, bot = env.amber.bot as any;
+    const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '抢', params: [], script: script('print("ok")') });
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id });
+    await env.waitFor(() => store.getMeta(r.id).trialBy);
+    let go = () => {};
+    bot.askName = () => new Promise(x => { go = () => x('小波'); });
+    const submitted = env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });
+    await env.waitFor(() => store.getSubmission(r.id));
+    assert.equal(store.getCommand(r.id)!.status, 'pending', 'the name is asked for after the status changed');
+    go();
+    await submitted;
+    await env.waitFor(() => store.getSubmission(r.id)!.name === '小波');
+  } finally { await env.close(); }
 });
 
 test('who submitted is kept also for an app that sent no query', async () => {

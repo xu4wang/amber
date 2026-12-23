@@ -133,11 +133,10 @@ export function maskValues(values: string[]): (s: string) => string {
   return s => list.reduce((t, v) => t.split(v).join('***'), s);
 }
 
-/** data-mcp answers 200 for refused queries too; only `status: success` means it ran. Too big to relay: it ran. */
+/** data-mcp answers 200 for refused queries too; only `status: success` means it ran. Too big to relay: nobody saw that it did. */
 function answered(a: Answer): { ok: boolean; queryId: string | null } {
   const no = { ok: false, queryId: null };
-  if (!a.ok) return { ok: a.error === 'too_large', queryId: null };
-  if (a.status !== 200) return no;
+  if (!a.ok || a.status !== 200) return no;
   try {
     const r = JSON.parse(Buffer.from(a.body ?? '', 'base64').toString('utf8')) as { status?: unknown; query_id?: unknown };
     return r.status === 'success' ? { ok: true, queryId: typeof r.query_id === 'string' && /^[\w-]{1,100}$/.test(r.query_id) ? r.query_id : null } : no;

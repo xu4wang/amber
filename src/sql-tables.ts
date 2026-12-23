@@ -17,6 +17,8 @@ function tokens(sql: string): Tok[] {
   const out: Tok[] = [];
   let i = 0;
   const n = sql.length;
+  /** What the (sticky) pattern matches right at i, however long. */
+  const at = (p: RegExp) => { p.lastIndex = i; return p.exec(sql); };
   while (i < n) {
     const c = sql[i], s = i;
     if (/\s/.test(c)) { i++; continue; }
@@ -50,23 +52,21 @@ function tokens(sql: string): Tok[] {
     }
     // A number, also .5, 1.5e-10 and 0x1F. After a name or a bracket, a dot and a digit are a part of it: t.1
     const prev = out.at(-1);
-    if (/\d/.test(c) && !(prev?.v === '.' && prev.t === 'op') || c === '.' && /\d/.test(sql[i + 1] ?? '') && !(prev && prev.e === i && (prev.t === 'id' || /^[)\]}]$/.test(prev.v)))) {
-      const num = /\.?\d(?:[\p{L}\p{N}_]|\.(?=\d)|(?<=[eEpP])[+-](?=\d))*/uy;
-      num.lastIndex = i;
-      const v = num.exec(sql)![0];
+    if (/\d/.test(c) && !(prev?.v === '.' && prev.t === 'op') || c === '.' && /\d/.test(sql[i + 1] ?? '') && !(prev && (prev.t === 'id' || /^[)\]}]$/.test(prev.v)))) {
+      const v = at(/\.?\d(?:[\p{L}\p{N}_]|\.(?=\d)|(?<=[eEpP])[+-](?=\d))*/uy)![0];
       i += v.length;
       out.push({ t: 'num', v, s, e: i });
       continue;
     }
     // Heredoc: $tag$ any text $tag$ is a string.
-    const h = c === '$' ? /^\$[\p{L}\p{N}_]*\$/u.exec(sql.slice(i, i + 256)) : null;
+    const h = c === '$' ? at(/\$[\p{L}\p{N}_]*\$/uy) : null;
     if (h) {
       const end = sql.indexOf(h[0], i + h[0].length);
       if (end >= 0) { i = end + h[0].length; out.push({ t: 'str', v: sql.slice(s + h[0].length, end), s, e: i }); continue; }
     }
     // Database and table names may be Chinese; a name may start with a digit only after a dot.
-    let m = /^[\p{L}_$][\p{L}\p{N}_$]*/u.exec(sql.slice(i, i + 256));
-    if (!m && out.at(-1)?.v === '.' && out.at(-1)?.t === 'op') m = /^[\p{L}\p{N}_$]+/u.exec(sql.slice(i, i + 256));
+    let m = at(/[\p{L}_$][\p{L}\p{N}_$]*/uy);
+    if (!m && out.at(-1)?.v === '.' && out.at(-1)?.t === 'op') m = at(/[\p{L}\p{N}_$]+/uy);
     if (m) { out.push({ t: 'id', v: m[0], s, e: i + m[0].length }); i += m[0].length; continue; }
     out.push({ t: 'op', v: c, s, e: i + 1 });
     i++;
@@ -117,7 +117,8 @@ export function hideValues(sql: string): string {
   let out = '', at = 0;
   for (const t of tokens(sql)) {
     const own = sql.slice(t.s, t.e);
-    out += gap(sql.slice(at, t.s)) + (t.t === 'str' ? "'***'" : t.t === 'num' && !/^\d{1,3}$/.test(own) || t.t === 'op' && !/^[!-~]$/.test(own) ? '***' : own);
+    // Digits after a dot can still be a number (`AND .12345`), so long ones go too.
+    out += gap(sql.slice(at, t.s)) + (t.t === 'str' ? "'***'" : (t.t === 'num' && !/^\d{1,3}$/.test(own)) || (t.t === 'id' && /^(\d[\d_]{3,}|\d+e\d+)$/i.test(own)) || t.t === 'op' && !/^[!-~]$/.test(own) ? '***' : own);
     at = t.e;
   }
   return out + gap(sql.slice(at));

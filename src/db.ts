@@ -2,8 +2,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
-import { hideValues } from './sql-tables.ts';
-
 /** Stands for the text of a query that failed. */
 export const NOT_KEPT = '-- （没有执行成功，不保存原文）';
 
@@ -278,7 +276,6 @@ export class Store {
       saved_at INTEGER,
       PRIMARY KEY (command_id, sql_hash)
     )`);
-    this.hideOldSqlValues();
     // Who submitted a version for review, also one that sent no query: the account, and the name it had then
     // (people leave, names change). Taken back when the submission did not go through.
     this.db.exec(`CREATE TABLE IF NOT EXISTS submissions (
@@ -734,26 +731,19 @@ export class Store {
     return Number(this.db.prepare('UPDATE app_sql SET saved_at = ? WHERE command_id = ?').run(saved ? Date.now() : null, commandId).changes);
   }
 
-  setSubmission(commandId: string, by: { unionId: string; name?: string } | null): void {
+  /** `by`: the account; null takes the submission back. */
+  setSubmission(commandId: string, by: string | null): void {
     if (!by) this.db.prepare('DELETE FROM submissions WHERE command_id = ?').run(commandId);
-    else this.db.prepare('INSERT OR REPLACE INTO submissions (command_id, union_id, name, at) VALUES (?,?,?,?)').run(commandId, by.unionId, by.name ?? null, Date.now());
+    else this.db.prepare('INSERT OR REPLACE INTO submissions (command_id, union_id, at) VALUES (?,?,?)').run(commandId, by, Date.now());
+  }
+
+  nameSubmission(commandId: string, name: string): void {
+    this.db.prepare('UPDATE submissions SET name = ? WHERE command_id = ?').run(name, commandId);
   }
 
   getSubmission(commandId: string): { unionId: string; name: string | null; at: number } | undefined {
     const r = this.db.prepare('SELECT * FROM submissions WHERE command_id = ?').get(commandId) as { union_id: string; name: string | null; at: number } | undefined;
     return r && { unionId: r.union_id, name: r.name, at: Number(r.at) };
-  }
-
-  /** Texts written before values were hidden (test installations only). Once. */
-  private hideOldSqlValues(): void {
-    const done = 'app_sql_values_hidden';
-    if (this.getSetting(done)) return;
-    this.atomically(() => {
-      const set = this.db.prepare('UPDATE app_sql SET sql = ? WHERE rowid = ?');
-      for (const r of this.db.prepare('SELECT rowid AS id, sql FROM app_sql WHERE ok = 1').all() as { id: number; sql: string }[]) set.run(hideValues(r.sql), r.id);
-      this.db.prepare(`UPDATE app_sql SET sql = ?, tables_json = '[]', unresolved_json = '[]' WHERE ok = 0`).run(NOT_KEPT);
-      this.setSetting(done, '1');
-    });
   }
 
   /** This draft was dropped, replaced for good, or went live for its creator only: its SQL is not kept. */
