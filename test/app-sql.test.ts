@@ -798,6 +798,7 @@ test('who submitted is kept also for an app that sent no query', async () => {
 
 test('a table the person cannot see is pointed out by its name alone', async () => {
   assert.deepEqual(unseenInCode('t = "demo." + "s_refund_order"; s_total = 1; dim_new = 2; x = "dwd_pay_detail_di"; y = "dwd_pay_detail_di_local"; z = "ads_a_b_"; w = "dws_seen_one"', ['demo.dws_seen_one', 'demo.dwd_pay_detail_di']), ['s_refund_order']);
+  assert.deepEqual(unseenInCode('a = "Bearer s_SYNTHETIC_NOT_A_SECRET"; t = "s_refund_order"', []), ['s_refund_order'], 'a key is known by what stands before it');
   const env = await makeEnv({ services: { 'data-mcp': { audience: 'data-mcp', tcpPort: 1 } } });
   try {
     const store = env.amber.store;
@@ -810,8 +811,11 @@ test('a table the person cannot see is pointed out by its name alone', async () 
     await look([]);
     assert.deepEqual([draftSql(store, c.id).maybe, draftSql(store, c.id).unseen], [[], ['s_refund_order']]);
     const note = reviewNote(store, c)!;
-    assert.match(note.warning!, /没有权限看，没法核对：s_refund_order/);
-    assert.match(note.section, /没法核对的表[^]*`s_refund_order`/);
+    assert.match(note.warning!, /疑似表名，尚未核对：s_refund_order/);
+    assert.match(note.section, /疑似表名，尚未核对[^]*`s_refund_order`/);
+    // A failed query is still told in the doc.
+    recordSql(store, run, 'data-mcp', 'POST', '/amber/query', Buffer.from('{"sql":"SELECT x"}'), { ok: true, status: 200, body: Buffer.from('{"status":"refused"}').toString('base64') });
+    for (const text of [reviewNote(store, c)!.section, reviewNote(store, c)!.warning!]) { assert.match(text, /有 1 条查询没有成功/); assert.match(text, /s_refund_order/); }
     // Seen by somebody who may: the ordinary warning, not both.
     await look([{ database: 'demo', name: 's_refund_order' }]);
     assert.deepEqual([draftSql(store, c.id).maybe, draftSql(store, c.id).unseen], [['demo.s_refund_order'], []]);

@@ -8,6 +8,7 @@
 //     A later trial does not try again: the secrets to hide in that row, and what that query should have read, are gone by then.
 //   - Along with it: which words in the code are names of tables. Those no trial read are pointed out to the reviewers.
 import type { AppSqlDep, Store } from './db.ts';
+import { withoutKeys } from './sql-tables.ts';
 import { cleanName, usable, type Sent } from './app-sql.ts';
 
 /** Sends one query to the service as the person who ran the trial; the answer's JSON. */
@@ -115,7 +116,7 @@ function keep(store: Store, commandId: string, q: Sent, f: Row, mask: (s: string
 async function codeTables(store: Store, commandId: string, source: string | null, ask: Ask, mask: (s: string) => string): Promise<boolean> {
   const c = store.getCommand(commandId);
   if (!c) return false;
-  const all = [...new Set(c.script.code.match(/[\p{L}_][\p{L}\p{N}_]{2,}/gu) ?? [])].filter(w => w.length <= 200 && cleanName(w, mask)), words = all.slice(0, MAX_WORDS);
+  const all = [...new Set(withoutKeys(c.script.code).match(/[\p{L}_][\p{L}\p{N}_]{2,}/gu) ?? [])].filter(w => w.length <= 200 && cleanName(w, mask)), words = all.slice(0, MAX_WORDS);
   if (!words.length) return true;
   const { rows: got, whole } = await rows(ask, `SELECT database, name FROM system.tables WHERE database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA') AND name IN (${words.map(str).join(', ')}) LIMIT ${MAX_NAMES}`, source);
   if (!usable(store, commandId)) return false;

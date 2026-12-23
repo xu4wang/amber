@@ -93,6 +93,9 @@ const KEY_LOOSE = /(?<![\w+/=-])(?=[\w+/-]*[A-Za-z])(?=[\w+/-]*\d)[A-Za-z0-9+/_-
 /** Is there a key in this name? Only marked ones: long names with digits are common. */
 export const namesKey = (name: string): boolean => name.search(KEY_MARKED) >= 0;
 
+/** Code without its keys, for looking up names in it: seen whole, a key is known by what stands before it (Bearer …). */
+export const withoutKeys = (code: string): string => code.replace(KEY_MARKED, ' *** ');
+
 /** The SQL without what may be a credential: text arguments of functions that reach outside systems or encrypt, and key-like text. */
 export function hideCredentials(sql: string): string {
   const T = tokens(sql);
