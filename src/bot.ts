@@ -1184,11 +1184,12 @@ export class AmberBot {
         this.flow.checkClaimer(id, caller);
         if (this.trialsRunning.has(id)) return { toast: { type: 'info', content: '试运行还在进行中，结果会更新在这张卡片上，不用重复点击' } };
         const draft = this.store.getCommand(id);
+        if (draft) this.flow.checkDeclared(draft); // refused as a toast: the card and its buttons stay
         this.trialsRunning.add(id);
         setTimeout(async () => {
           let card: object;
           try { card = await this.flow.onClaimAction('claim_try', id, caller, { city: () => this.cityOf(caller.unionId), signer: this.signer }, d.action?.form_value ?? {}); }
-          catch (e) { card = errorCard('Amber', e instanceof AmberError ? e.message : '试运行出错'); }
+          catch (e) { card = this.flow.trialRefusedCard(id, e instanceof AmberError ? e.message : '试运行出错'); }
           finally { this.trialsRunning.delete(id); }
           // If Feishu refuses the result card, the card would stay on "running" with no buttons and the
           // draft could be neither submitted nor dropped: put the buttons back without the results.

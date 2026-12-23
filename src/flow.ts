@@ -433,6 +433,19 @@ export class Flow {
     this.checkOwnerForNewVersion(c, caller);
   }
 
+  /** A draft from before a service began to ask for `requires`: it is not live yet, so it has to declare like a new one. */
+  checkDeclared(c: CommandRow): void {
+    const undeclared = missingRequires(c.script);
+    if (undeclared) throw new AmberError('requires_missing', `这个草稿缺少声明，请先点「丢弃」，再让 agent 补上后重新提交。${undeclared}`);
+  }
+
+  /** Claim card for a trial run that was refused before it could run: the buttons stay, so the draft can still be dropped. */
+  trialRefusedCard(id: string, error: string): object {
+    const c = this.store.getCommand(id);
+    if (!c || c.status !== 'draft') return shell('Amber', 'grey', [{ tag: 'markdown', content: error }]);
+    return claimCard(c, { error }, this.store.getMeta(c.id).submittedBy, this.prevOf(c.id));
+  }
+
   /** Claim card for a trial run whose result card Feishu refused to show: keeps the buttons, drops the results. */
   trialUnshownCard(id: string, caller: Caller): object {
     const c = this.store.getCommand(id);
@@ -519,9 +532,7 @@ export class Flow {
       return shell(`已丢弃：${c.name}`, 'grey', [{ tag: 'markdown', content: `由 ${person(caller.openId)} 丢弃。` }]);
     }
     if (action !== 'claim_drop') this.checkOwnerForNewVersion(c, caller);
-    // A draft from before a service began to ask for `requires`: it is not live yet, so it has to declare like a new one.
-    const undeclared = missingRequires(c.script);
-    if (undeclared) throw new AmberError('requires_missing', `这个草稿缺少声明，请让 agent 补上后重新提交。${undeclared}`);
+    this.checkDeclared(c);
     if (action === 'claim_try') {
       // Only the latest trial counts: a failed one takes back an earlier success, so the submit button
       // (and the fallback card when Feishu refuses the result card) follow the current attempt.

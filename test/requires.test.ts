@@ -61,16 +61,28 @@ test('requires: a draft from before the service asked for it cannot go live with
     await env.waitFor(() => store.getMeta(r.id).trialBy);
     setServices(svc(s.port, WHAT));
     // The trial from before still counts: only the declaration is missing.
-    for (const a of ['claim_submit', 'claim_self']) {
+    const buttons = () => ['claim_try', 'claim_submit', 'claim_self', 'claim_drop'].filter(a => JSON.stringify(env.fake.cardOf(r.claimMessageId)).includes(`"a":"${a}"`));
+    await env.waitFor(() => buttons().length === 4);
+    for (const a of ['claim_submit', 'claim_self', 'claim_try']) {
       const said = await env.click(env.bob, r.claimMessageId, { a, c: r.id });
       assert.equal(store.getCommand(r.id)!.status, 'draft', a);
       assert.match(JSON.stringify(said), /缺少声明/, a);
+      assert.equal(said.card, undefined, `${a}: a toast, the card is left alone`);
     }
+    await new Promise(f => setTimeout(f, 600)); // a trial would have patched the card by now
+    assert.equal(buttons().length, 4, 'every button is still on the card');
+    // Asked for between the click and the run: the card comes back with the reason and its buttons.
+    setServices(svc(s.port));
     await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id });
-    await env.waitFor(() => /缺少声明/.test(JSON.stringify([env.fake.cardOf(r.claimMessageId), env.fake.sent])));
+    setServices(svc(s.port, WHAT));
+    await env.waitFor(() => /缺少声明/.test(JSON.stringify(env.fake.cardOf(r.claimMessageId))));
+    assert.deepEqual(buttons(), ['claim_try', 'claim_drop']);
+    const declared = draft('旧草稿', { requires: ['demo.orders'] });
+    assert.equal((await env.submit(declared)).error, 'name_taken');
     assert.equal(env.fake.approvals.size, 0);
     await env.click(env.bob, r.claimMessageId, { a: 'claim_drop', c: r.id });
     assert.equal(store.getCommand(r.id)!.status, 'rejected', 'it can still be dropped');
+    assert.equal(store.getCommand((await env.submit(declared)).id)!.status, 'draft', 'and the declared one takes the name');
   } finally { await env.close(); s.close(); }
 });
 
