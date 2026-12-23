@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeEnv, activate, script, claimsService, callForClaims, urlButton, GROUP } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
-import { validateScript, setServices, missingRequires } from '../src/runner.ts';
+import { validateScript, setServices, missingRequires, describeRequires } from '../src/runner.ts';
 import { reviewCard } from '../src/flow.ts';
 import { loadConfig } from '../src/config.ts';
 
@@ -51,6 +51,40 @@ test('requires: a service that asks for it refuses new submissions without it; w
   } finally { await env.close(); s.close(); }
 });
 
+test('requires: a draft from before the service asked for it cannot go live without it, reviewed or for its creator only', async () => {
+  const s = await claimsService();
+  const env = await makeEnv({ services: svc(s.port), selfUse: { services: ['stock'] } } as any);
+  try {
+    const store = env.amber.store;
+    const r = await env.submit(draft('旧草稿', {}));
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id });
+    await env.waitFor(() => store.getMeta(r.id).trialBy);
+    setServices(svc(s.port, WHAT));
+    // The trial from before still counts: only the declaration is missing.
+    for (const a of ['claim_submit', 'claim_self']) {
+      const said = await env.click(env.bob, r.claimMessageId, { a, c: r.id });
+      assert.equal(store.getCommand(r.id)!.status, 'draft', a);
+      assert.match(JSON.stringify(said), /缺少声明/, a);
+    }
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id });
+    await env.waitFor(() => /缺少声明/.test(JSON.stringify([env.fake.cardOf(r.claimMessageId), env.fake.sent])));
+    assert.equal(env.fake.approvals.size, 0);
+    await env.click(env.bob, r.claimMessageId, { a: 'claim_drop', c: r.id });
+    assert.equal(store.getCommand(r.id)!.status, 'rejected', 'it can still be dropped');
+  } finally { await env.close(); s.close(); }
+});
+
+test('requires: what a new version no longer declares is named, also when the whole service is gone', () => {
+  setServices(svc(1, WHAT));
+  const was = { services: { stock: { calls: 1, requires: ['demo.a', 'demo.b'] } } };
+  const d = (now: object) => describeRequires(now, was).map(r => [r.service, r.items.map(i => i.name), r.removed, r.dropped]);
+  assert.deepEqual(d({}), [['stock', [], ['demo.a', 'demo.b'], true]]);
+  assert.deepEqual(d({ services: { stock: { calls: 1 } } }), [['stock', [], ['demo.a', 'demo.b'], true]]);
+  assert.deepEqual(d({ services: { stock: { calls: 1, requires: [] } } }), [['stock', [], ['demo.a', 'demo.b'], false]]);
+  assert.deepEqual(d({ services: { stock: { calls: 1, requires: ['demo.b'] } } }), [['stock', ['demo.b'], ['demo.a'], false]]);
+  assert.deepEqual(describeRequires({ services: { stock: { calls: 1 } } }), []);
+});
+
 test('requires: signed into the token on trial and formal runs; the reviewers see it, the claim card does not change', async () => {
   const s = await claimsService();
   const env = await makeEnv({ services: svc(s.port, WHAT) } as any);
@@ -74,10 +108,18 @@ test('requires: signed into the token on trial and formal runs; the reviewers se
     await env.waitFor(() => store.getMeta(v2.id).trialBy);
     await env.click(env.bob, v2.claimMessageId, { a: 'claim_submit', c: v2.id });
     const form2 = [...env.fake.approvals.values()].pop()!.form!;
-    assert.match(form2, /demo\.商户、demo\.refunds（新增）/);
+    assert.match(form2, /demo\.商户、demo\.refunds（新增）；比当前版本少了：demo\.orders/);
     assert.match(lastDoc(env), /- `demo\.refunds`（新增）[^]*比当前版本少了：`demo\.orders`/);
     assert.match(FakeFeishu.text(reviewCard(store.getCommand(v2.id)!, 'ou_x', { approved: 0, total: 1 })), /stock 声明.*demo\.refunds/);
     assert.notEqual(store.getCommand(v2.id)!.specHash, store.getCommand(r.id)!.specHash);
+    await env.approveLatest();
+    // The next one leaves the service altogether.
+    const v3 = await env.submit({ ...draft('报表', {}), script: script('print("ok")') });
+    await env.click(env.bob, v3.claimMessageId, { a: 'claim_try', c: v3.id });
+    await env.waitFor(() => store.getMeta(v3.id).trialBy);
+    await env.click(env.bob, v3.claimMessageId, { a: 'claim_submit', c: v3.id });
+    assert.match([...env.fake.approvals.values()].pop()!.form!, /stock 声明：这个版本不再声明；比当前版本少了：demo\.商户、demo\.refunds/);
+    assert.match(lastDoc(env), /这个版本不再声明。[^]*比当前版本少了：`demo\.商户`、`demo\.refunds`/);
   } finally { await env.close(); s.close(); }
 });
 
@@ -124,6 +166,11 @@ test('submission: reviewers that cannot be resolved, or a record that cannot be 
     await submit();
     assert.equal(store.getCommand(r.id)!.status, 'draft');
     store.setSubmission = set;
+    const audit = store.audit;
+    store.audit = function (this: any, by: any, what: string, ...rest: any[]) { if (what === 'draft.claim') throw new Error('disk full'); return (audit as any).call(store, by, what, ...rest); } as any;
+    await submit();
+    assert.deepEqual([store.getCommand(r.id)!.status, store.getSubmission(r.id), env.fake.approvals.size], ['draft', undefined, 0], 'no trace without its audit line');
+    store.audit = audit;
     await submit();
     assert.equal(store.getCommand(r.id)!.status, 'pending');
   } finally { await env.close(); }

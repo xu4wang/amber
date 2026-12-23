@@ -67,8 +67,8 @@ function requiresOf(name: string, v: unknown): string[] {
   return list;
 }
 
-/** What a submission must still declare: services that ask for `requires` (config) and did not get it. Asked of new
- *  submissions only: apps already live keep running as they are. */
+/** What a submission must still declare: services that ask for `requires` (config) and did not get it. Asked of drafts
+ *  only, when they come in and again when they are claimed: apps already live keep running as they are. */
 export function missingRequires(s: Pick<Script, 'services'>): string | undefined {
   for (const [n, u] of Object.entries(s.services ?? {})) {
     const what = SERVICES[n]?.requires;
@@ -77,11 +77,13 @@ export function missingRequires(s: Pick<Script, 'services'>): string | undefined
   return undefined;
 }
 
-/** For reviewers: what the app declares it needs, per service. Marks what is new, and names what is gone, against `prev`. */
-export function describeRequires(s: Pick<Script, 'services'>, prev?: Pick<Script, 'services'>): { service: string; what?: string; items: { name: string; added: boolean }[]; removed: string[] }[] {
-  return Object.entries(s.services ?? {}).filter(([, u]) => u.requires).map(([service, u]) => {
-    const was = prev?.services?.[service]?.requires;
-    return { service, what: SERVICES[service]?.requires, items: u.requires!.map(name => ({ name, added: !!was && !was.includes(name) })), removed: (was ?? []).filter(x => !u.requires!.includes(x)) };
+/** For reviewers: what the app declares it needs, per service. Against `prev`: marks what is new and names what is gone,
+ *  also for a service the new version no longer uses or no longer declares for (`dropped`). */
+export function describeRequires(s: Pick<Script, 'services'>, prev?: Pick<Script, 'services'>): { service: string; what?: string; items: { name: string; added: boolean }[]; removed: string[]; dropped: boolean }[] {
+  return [...new Set([...serviceNames(s), ...serviceNames(prev ?? {})])].flatMap(service => {
+    const now = s.services?.[service]?.requires, was = prev?.services?.[service]?.requires;
+    if (!now && !was) return [];
+    return [{ service, what: SERVICES[service]?.requires, items: (now ?? []).map(name => ({ name, added: !!was && !was.includes(name) })), removed: (was ?? []).filter(x => !now?.includes(x)), dropped: !now }];
   });
 }
 

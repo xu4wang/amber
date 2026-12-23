@@ -48,7 +48,7 @@ function docMarkdown(c: CommandRow, opts: DocOpts): string {
   }
   // #4: listing a command that is already live, so that others can install their own copy.
   if (opts.listing) change = `## 上架到 Amber Store\n\n这个应用已经审核通过、正在使用。上架后，其他人可以从 Amber Store 安装自己的一份（自己的配置项和密钥，以安装人自己的身份执行），安装不再审批。\n\n除了平常的审核，请额外检查：代码里有没有写死只适用于某个群或某个人的内容（群名、成员、特定的仓库或账号等）。这些应该改成配置项，否则别人装了也用不了。`;
-  const requires = describeRequires(s, opts.prev?.script).map(r => `**${r.service}**${r.what ? `（${r.what}）` : ''}\n\n${r.items.length ? r.items.map(i => `- \`${i.name}\`${i.added ? '（新增）' : ''}`).join('\n') : '无'}${r.removed.length ? `\n\n比当前版本少了：${r.removed.map(x => `\`${x}\``).join('、')}` : ''}`).join('\n\n');
+  const requires = describeRequires(s, opts.prev?.script).map(r => `**${r.service}**${r.what ? `（${r.what}）` : ''}\n\n${r.dropped ? '这个版本不再声明。' : r.items.length ? r.items.map(i => `- \`${i.name}\`${i.added ? '（新增）' : ''}`).join('\n') : '无'}${r.removed.length ? `\n\n比当前版本少了：${r.removed.map(x => `\`${x}\``).join('、')}` : ''}`).join('\n\n');
   return [
     `# ${c.name}${opts.listing ? '（上架）' : opts.prev ? '（新版本）' : ''}`,
     `**版本**：${c.specHash}`,
@@ -118,7 +118,7 @@ export class FeishuReview {
       c.script.secrets?.length ? `使用的密钥：${describeSecrets(c)}` : '',
       c.script.interpreter ? `解释器：${c.script.interpreter}` : '',
       c.script.env ? `执行位置：${executorHub()?.describe(c.script.env) ?? c.script.env}` : '',
-      ...describeRequires(c.script, prev?.script).map(r => { const t = r.items.map(i => `${i.name}${i.added ? '（新增）' : ''}`).join('、') || '无'; return `${r.service} 声明：${t.length > 1000 ? `${t.slice(0, 1000)}……（共 ${r.items.length} 项，完整内容见文档）` : t}`; }),
+      ...describeRequires(c.script, prev?.script).map(r => { const cut = (t: string, n: number) => t.length > 1000 ? `${t.slice(0, 1000)}……（共 ${n} 项，完整内容见文档）` : t; return `${r.service} 声明：${r.dropped ? '这个版本不再声明' : cut(r.items.map(i => `${i.name}${i.added ? '（新增）' : ''}`).join('、') || '无', r.items.length)}${r.removed.length ? `；比当前版本少了：${cut(r.removed.join('、'), r.removed.length)}` : ''}`; }),
       `创建人：${creatorLabel}`,
       `版本：${c.specHash.slice(0, 12)}`,
       `完整代码与试运行结果：${docUrl}`,

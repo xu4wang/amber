@@ -519,6 +519,9 @@ export class Flow {
       return shell(`已丢弃：${c.name}`, 'grey', [{ tag: 'markdown', content: `由 ${person(caller.openId)} 丢弃。` }]);
     }
     if (action !== 'claim_drop') this.checkOwnerForNewVersion(c, caller);
+    // A draft from before a service began to ask for `requires`: it is not live yet, so it has to declare like a new one.
+    const undeclared = missingRequires(c.script);
+    if (undeclared) throw new AmberError('requires_missing', `这个草稿缺少声明，请让 agent 补上后重新提交。${undeclared}`);
     if (action === 'claim_try') {
       // Only the latest trial counts: a failed one takes back an earlier success, so the submit button
       // (and the fallback card when Feishu refuses the result card) follow the current attempt.
@@ -554,9 +557,13 @@ export class Flow {
         if (!caller.openId) throw new AmberError('no_open_id', '无法识别认领人');
         if (this.reviewerOpenIds.length !== this.reviewers.length) throw new AmberError('no_reviewers', '审核人名单无法解析成飞书账号，暂时不能提交审核');
       }
-      this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
-      this.store.atomically(() => { this.store.setStatus(c.id, 'pending'); this.store.setSubmission(c.id, caller.unionId); });
-      this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash });
+      // All or nothing: a draft whose submission could not be recorded in full stays a draft.
+      this.store.atomically(() => {
+        this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
+        this.store.setStatus(c.id, 'pending');
+        this.store.setSubmission(c.id, caller.unionId);
+        this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash });
+      });
       // Asked only now: before the status changed, another trial could have started meanwhile.
       const name = await this.nameNow(caller.unionId).catch(() => undefined);
       if (name) try { this.store.nameSubmission(c.id, name); } catch (e) { log('submitter not named', c.id, (e as Error).message); }
