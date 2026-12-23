@@ -737,8 +737,8 @@ test('values are not kept: texts, longer numbers and comments; names and the sha
   assert.equal(hideValues('SELECT t.1, f(x).2, a[1].3 FROM dw.1号表'), 'SELECT t.1, f(x).2, a[1].3 FROM dw.1号表');
   const tag = '$' + 'a'.repeat(300) + '$';
   assert.equal(hideValues(`SELECT 1 FROM dw.a WHERE x = ${tag}曼谷店${tag}`), "SELECT 1 FROM dw.a WHERE x = '***'");
-  assert.doesNotMatch(hideValues('SELECT 1 FROM dw.a WHERE x = 1 AND .123456'), /1234/);
-  for (const [sql, table] of [['demo .2024_x', 'demo.2024_x'], ['demo.2024_', 'demo.2024_'], ['demo.1e2', 'demo.1e2'], ['demo.20240101', 'demo.20240101']]) {
+  assert.doesNotMatch(hideValues('SELECT 1 FROM dw.a WHERE x = .123456 AND y IN (.123456, -.123456)'), /1234/);
+  for (const [sql, table] of [['demo .2024_x', 'demo.2024_x'], ['demo.2024_', 'demo.2024_'], ['demo.1e2', 'demo.1e2'], ['and.2024_x', 'and.2024_x'], ['demo.20240101', 'demo.20240101']]) {
     assert.deepEqual(sqlTables(`SELECT 1 FROM ${sql}`).tables, [table]);
     assert.equal(hideValues(`SELECT 1 FROM ${sql}`), `SELECT 1 FROM ${sql}`);
   }

@@ -50,9 +50,10 @@ function tokens(sql: string): Tok[] {
       out.push(c === '‘' ? { t: 'str', v, s, e: i } : { t: 'id', v, quoted: true, s, e: i });
       continue;
     }
-    // A number, also .5, 1.5e-10 and 0x1F. After a name or a bracket, a dot and a digit are a part of it: t.1 (but not after a word like AND)
+    // A number, also .5, 1.5e-10 and 0x1F. After a name or a bracket, a dot and a digit are a part of it: t.1
+    // The same as ClickHouse's Lexer.cpp, for which any word counts as a name here: `AND .5` is a syntax error there.
     const prev = out.at(-1);
-    if (/\d/.test(c) && !(prev?.v === '.' && prev.t === 'op') || c === '.' && /\d/.test(sql[i + 1] ?? '') && !(prev && (prev.t === 'id' && (prev.quoted || !NOT_OPERAND.has(prev.v.toLowerCase())) || /^[)\]}]$/.test(prev.v)))) {
+    if (/\d/.test(c) && !(prev?.v === '.' && prev.t === 'op') || c === '.' && /\d/.test(sql[i + 1] ?? '') && !(prev && (prev.t === 'id' || /^[)\]}]$/.test(prev.v)))) {
       const v = at(/\.?\d(?:[\p{L}\p{N}_]|\.(?=\d)|(?<=[eEpP])[+-](?=\d))*/uy)![0];
       i += v.length;
       out.push({ t: 'num', v, s, e: i });
