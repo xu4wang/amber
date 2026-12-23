@@ -738,7 +738,10 @@ test('values are not kept: texts, longer numbers and comments; names and the sha
   const tag = '$' + 'a'.repeat(300) + '$';
   assert.equal(hideValues(`SELECT 1 FROM dw.a WHERE x = ${tag}曼谷店${tag}`), "SELECT 1 FROM dw.a WHERE x = '***'");
   assert.doesNotMatch(hideValues('SELECT 1 FROM dw.a WHERE x = 1 AND .123456'), /1234/);
-  assert.deepEqual(sqlTables('SELECT 1 FROM demo .2024_x').tables, ['demo.2024_x']);
+  for (const [sql, table] of [['demo .2024_x', 'demo.2024_x'], ['demo.2024_', 'demo.2024_'], ['demo.1e2', 'demo.1e2'], ['demo.20240101', 'demo.20240101']]) {
+    assert.deepEqual(sqlTables(`SELECT 1 FROM ${sql}`).tables, [table]);
+    assert.equal(hideValues(`SELECT 1 FROM ${sql}`), `SELECT 1 FROM ${sql}`);
+  }
   assert.deepEqual(sqlTables('SELECT .5 FROM dw.1号表, “dw”.“b”').tables, ['dw.1号表', 'dw.b']);
   // What it reads is the same with and without the values.
   const q = "WITH b AS (SELECT * FROM dw.a WHERE x = 'from dw.z') SELECT * FROM b JOIN dw.c USING (k) WHERE d IN dw.e";

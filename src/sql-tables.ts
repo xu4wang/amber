@@ -50,9 +50,9 @@ function tokens(sql: string): Tok[] {
       out.push(c === '‘' ? { t: 'str', v, s, e: i } : { t: 'id', v, quoted: true, s, e: i });
       continue;
     }
-    // A number, also .5, 1.5e-10 and 0x1F. After a name or a bracket, a dot and a digit are a part of it: t.1
+    // A number, also .5, 1.5e-10 and 0x1F. After a name or a bracket, a dot and a digit are a part of it: t.1 (but not after a word like AND)
     const prev = out.at(-1);
-    if (/\d/.test(c) && !(prev?.v === '.' && prev.t === 'op') || c === '.' && /\d/.test(sql[i + 1] ?? '') && !(prev && (prev.t === 'id' || /^[)\]}]$/.test(prev.v)))) {
+    if (/\d/.test(c) && !(prev?.v === '.' && prev.t === 'op') || c === '.' && /\d/.test(sql[i + 1] ?? '') && !(prev && (prev.t === 'id' && (prev.quoted || !NOT_OPERAND.has(prev.v.toLowerCase())) || /^[)\]}]$/.test(prev.v)))) {
       const v = at(/\.?\d(?:[\p{L}\p{N}_]|\.(?=\d)|(?<=[eEpP])[+-](?=\d))*/uy)![0];
       i += v.length;
       out.push({ t: 'num', v, s, e: i });
@@ -117,8 +117,7 @@ export function hideValues(sql: string): string {
   let out = '', at = 0;
   for (const t of tokens(sql)) {
     const own = sql.slice(t.s, t.e);
-    // Digits after a dot can still be a number (`AND .12345`), so long ones go too.
-    out += gap(sql.slice(at, t.s)) + (t.t === 'str' ? "'***'" : (t.t === 'num' && !/^\d{1,3}$/.test(own)) || (t.t === 'id' && /^(\d[\d_]{3,}|\d+e\d+)$/i.test(own)) || t.t === 'op' && !/^[!-~]$/.test(own) ? '***' : own);
+    out += gap(sql.slice(at, t.s)) + (t.t === 'str' ? "'***'" : t.t === 'num' && !/^\d{1,3}$/.test(own) || t.t === 'op' && !/^[!-~]$/.test(own) ? '***' : own);
     at = t.e;
   }
   return out + gap(sql.slice(at));
