@@ -151,6 +151,8 @@ export interface AppSql {
   columnsComplete: boolean;
   /** Tables the code names that no trial read: perhaps a branch nobody tried. */
   maybe: string[];
+  /** Words of the code that look like a table, which the person who tried it cannot see: nobody can tell from here. */
+  unseen: string[];
   /** The words of the code were compared with the tables there are. */
   codeChecked: boolean;
   /** The same with the data source each was read from. */
@@ -171,6 +173,15 @@ export function tablesInCode(code: string, tables: string[]): string[] {
   return [...out].filter(t => !namesKey(t));
 }
 
+/** Words that look like a warehouse table: a layer's prefix and at least two more parts, dwd_x_y. By their looks only. */
+const LOOKS_LIKE_TABLE = /(?<![\p{L}\p{N}_])(?:ods|dwd|dwm|dws|ads|dim|s)(?:_[\p{L}\p{N}]+){2,}(?![\p{L}\p{N}_])/gu;
+
+/** `known`: tables and columns already accounted for. */
+export function unseenInCode(code: string, known: string[]): string[] {
+  const last = new Set(known.map(k => k.split('.').at(-1)!));
+  return [...new Set(code.match(LOOKS_LIKE_TABLE) ?? [])].filter(w => !last.has(w) && !last.has(w.replace(/_local$/, '')) && !namesKey(w)).sort();
+}
+
 /** For the reviewers: what the app reads and what the trials may have missed. Undefined: it does not query the warehouse. */
 export function reviewNote(store: Store, c: { id: string; script: { code: string; services?: Record<string, unknown> } }, title = '查 CK 用到的表和字段', pending = false): { section: string; warning?: string } | undefined {
   if (!Object.keys(c.script.services ?? {}).some(recordsSql)) return undefined;
@@ -179,6 +190,7 @@ export function reviewNote(store: Store, c: { id: string; script: { code: string
   const code = (l: string[]) => l.map(t => `- \`${t.replace(/[`\n]/g, ' ')}\``).join('\n');
   const why = [
     s.maybe.length ? `代码里写到、但试运行没有查到的表：${list(s.maybe, 10)}` : '',
+    s.unseen.length ? `代码里可能还用到、但试运行的人没有权限看，没法核对：${list(s.unseen, 10)}` : '',
     s.unresolved.length ? `认不出是哪张表：${list(s.unresolved, 10)}` : '',
     s.refused ? `有 ${s.refused} 条查询没有成功` : '',
     s.queries.length && !s.columnsComplete ? (pending ? '有的查询还在和 CK 日志核对，核对完会把结果写到审核文档末尾；末尾没有结果，就是还没核对完' : '有的查询在 CK 日志里没有找到') : '',
@@ -191,12 +203,13 @@ export function reviewNote(store: Store, c: { id: string; script: { code: string
   const shown = s.tables.filter(t => !(t.endsWith('_local') && s.tables.includes(t.slice(0, -6)) && (cols.get(t) ?? []).every(x => cols.get(t.slice(0, -6))?.includes(x))));
   const section = [
     `## ${title}`,
-    '试运行时实际查到的。没试到的条件不在里面；代码里的表名，只能核对试运行的人有权看到的表。',
+    '试运行时实际查到的。没试到的条件不在里面；代码里的表名，用试运行的人的权限核对。',
     shown.length ? shown.map(t => `- \`${t.replace(/[`\n]/g, ' ')}\`${cols.has(t) ? `：${cols.get(t)!.map(x => `\`${x.replace(/[`\n]/g, ' ')}\``).join('、')}` : ''}`).join('\n') : '（无）',
     s.queries.length && !s.columnsComplete ? '字段可能不全：有的查询在 CK 日志里还没有找到。' : '',
     s.maybe.length ? `**⚠️ 可能漏了的表**：代码里写到，但试运行没有查到。请让创建人换个条件再试运行一次，或确认用不到。\n\n${code(s.maybe)}` : '',
+    s.unseen.length ? `**⚠️ 没法核对的表**：代码里有这些像表名的词，试运行的人没有权限看，或者没有这张表。请确认会不会用到。\n\n${code(s.unseen)}` : '',
     s.unresolved.length ? `**⚠️ 认不出是哪张表**\n\n${code(s.unresolved)}` : '',
-    why.length && !s.maybe.length && !s.unresolved.length ? `**⚠️ 可能不全**：${why.join('；')}。` : '',
+    why.length && !s.maybe.length && !s.unseen.length && !s.unresolved.length ? `**⚠️ 可能不全**：${why.join('；')}。` : '',
   ].filter(Boolean).join('\n\n');
   return { section, ...(why.length ? { warning: `⚠️ 查 CK 的表可能不全。${why.join('；')}。请让创建人补试，或确认用不到。` } : {}) };
 }
@@ -208,8 +221,9 @@ export function draftSql(store: Store, commandId: string): AppSql {
   const gaps = names('gap').filter(g => !g.startsWith('log:') && g !== 'code'), tables = names('table');
   const code = store.getCommand(commandId)?.script.code ?? '';
   const done = new Set(names('done')), recorded = store.trialRunIds(commandId).every(id => done.has(id));
+  const maybe = [...new Set([...names('in_code'), ...tablesInCode(code, tables)])].filter(t => !tables.includes(t) && !(t.endsWith('_local') && tables.includes(t.slice(0, -6)))).sort();
   return { queries: store.appSqlOf(commandId), tables, unresolved: names('unresolved'), columns: names('column'), columnsComplete: !all.some(d => d.kind === 'gap' && d.name.startsWith('log:')) && recorded,
-    maybe: [...new Set([...names('in_code'), ...tablesInCode(code, tables)])].filter(t => !tables.includes(t) && !(t.endsWith('_local') && tables.includes(t.slice(0, -6)))).sort(),
+    maybe, unseen: unseenInCode(code, [...tables, ...maybe, ...names('in_code'), ...names('column')]),
     deps: all.filter(d => d.kind === 'table' || d.kind === 'unresolved' || d.kind === 'column'), complete: !gaps.length && recorded, codeChecked: !all.some(d => d.kind === 'gap' && d.name === 'code'), refused: gaps.filter(g => g.startsWith('refused:')).length };
 }
 

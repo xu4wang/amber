@@ -9,7 +9,7 @@ import { secretVault } from '../src/engine.ts';
 import { LOG_WAITS, readLog, settled } from '../src/app-sql-log.ts';
 import { SQL_LOG_WAIT } from '../src/flow.ts';
 import { hideCredentials, hideValues, sqlTables } from '../src/sql-tables.ts';
-import { MAX_KEPT, MAX_DEPS, closeSql, recordSql, draftSql, savedSql, reviewNote, tablesInCode, maskValues } from '../src/app-sql.ts';
+import { MAX_KEPT, MAX_DEPS, closeSql, recordSql, draftSql, savedSql, reviewNote, tablesInCode, maskValues, unseenInCode } from '../src/app-sql.ts';
 
 LOG_WAITS.list = [0.02, 0.02, 0.02];
 
@@ -793,5 +793,27 @@ test('who submitted is kept also for an app that sent no query', async () => {
     const s = env.amber.store.getSubmission(r.id)!;
     assert.equal(s.unionId, env.bob.unionId);
     assert.ok(s.at > 0);
+  } finally { await env.close(); }
+});
+
+test('a table the person cannot see is pointed out by its name alone', async () => {
+  assert.deepEqual(unseenInCode('t = "demo." + "s_refund_order"; s_total = 1; dim_new = 2; x = "dwd_pay_detail_di"; y = "dwd_pay_detail_di_local"; z = "ads_a_b_"; w = "dws_seen_one"', ['demo.dws_seen_one', 'demo.dwd_pay_detail_di']), ['s_refund_order']);
+  const env = await makeEnv({ services: { 'data-mcp': { audience: 'data-mcp', tcpPort: 1 } } });
+  try {
+    const store = env.amber.store;
+    const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '看不到', params: [], script: script('t = "demo." + "s_refund_order"\nprint(1)', { services: { 'data-mcp': {} } }) });
+    const c = store.getCommand(r.id)!;
+    const run = store.startRun({ commandId: c.id, specHash: c.specHash, channel: 'bot.trial', callerUnionId: env.bob.unionId, chatId: GROUP, args: {} });
+    recordSql(store, run, 'data-mcp', 'POST', '/amber/query', Buffer.from('{"sql":"SELECT 1 FROM demo.a"}'), { ok: true, status: 200, body: Buffer.from('{"status":"success","query_id":"q"}').toString('base64') });
+    const look = (visible: any[]) => { readLog(store, c.id, [{ gap: 'log:x', queryId: null, source: null, datasource: null, tables: [] }], async () => ({ status: 'success', rows: visible }), s => s); return settled(c.id, 5000); };
+    closeSql(store, run, c.id);
+    await look([]);
+    assert.deepEqual([draftSql(store, c.id).maybe, draftSql(store, c.id).unseen], [[], ['s_refund_order']]);
+    const note = reviewNote(store, c)!;
+    assert.match(note.warning!, /没有权限看，没法核对：s_refund_order/);
+    assert.match(note.section, /没法核对的表[^]*`s_refund_order`/);
+    // Seen by somebody who may: the ordinary warning, not both.
+    await look([{ database: 'demo', name: 's_refund_order' }]);
+    assert.deepEqual([draftSql(store, c.id).maybe, draftSql(store, c.id).unseen], [['demo.s_refund_order'], []]);
   } finally { await env.close(); }
 });
