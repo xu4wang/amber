@@ -327,6 +327,13 @@ test('page requests: the website takes people off but adds nobody', async () => 
     // Two pages of one name are told apart by id.
     page(env, 'aaaaaaa3', 'other', [], { title: 'daily' });
     assert.equal(pages.requestName(env.amber.store.getPage('aaaaaaa1')!), 'aaaaaaa1');
+    const called = (id: string) => pages.requestName(env.amber.store.getPage(id)!);
+    assert.equal(called('aaaaaaa3'), 'other', 'its title is shared, its name is not');
+    // What people see it called, unless that cannot be typed as one name; each leads back to its page.
+    page(env, 'aaaaaaa4', 'plan', [], { title: '经营 看板' }); page(env, 'aaaaaaa5', 'both', [], { title: '日报，周报' }); page(env, 'aaaaaaa6', 'sly', [], { title: 'aaaaaaa4' });
+    assert.deepEqual(['aaaaaaa4', 'aaaaaaa5', 'aaaaaaa6'].map(called), ['经营 看板', 'both', 'sly']);
+    const all = ['aaaaaaa1', 'aaaaaaa3', 'aaaaaaa4', 'aaaaaaa5', 'aaaaaaa6'], each = ask(env, all.map(called).join('，'), [env.carol]); await poll(env);
+    assert.deepEqual(env.amber.store.getPageRequest(each)!.data.pages.map(p => p.id), all);
     const by = ask(env, 'aaaaaaa1', [env.carol]); await poll(env);
     assert.deepEqual(env.amber.store.getPageRequest(by)!.data.pages.map(p => p.name), ['daily']);
   } finally { await env.close(); }

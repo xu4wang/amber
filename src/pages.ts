@@ -858,8 +858,12 @@ export class PageService {
     const p = this.owned(id, actor.unionId), cmds = this.waiting(p, p.apps, false, true);
     return cmds.length ? await this.submitApps(p, cmds, actor, {}) : [];
   }
-  /** What to call it in a request: its name, or its id where another page goes by that name as well. */
-  requestName(p: PageRow): string { return this.store.listPages().filter(x => x.status === 'active' && (x.name === p.name || this.label(x) === p.name)).length > 1 ? p.id : p.name; }
+  /** What to call it in a request: what people see it called; its name or its id where that would not lead to it alone. */
+  requestName(p: PageRow): string {
+    const live = this.store.listPages().filter(x => x.status === 'active');
+    const alone = (n: string) => n === n.trim() && !/[，,\r\n]/.test(n) && !live.some(x => x.id !== p.id && (x.id === n || x.name === n || this.label(x) === n));
+    return [this.label(p), p.name].find(alone) ?? p.id;
+  }
   /** Apps of the page that others could not use yet. */
   unreviewed(p: PageRow): string[] { return this.waiting(p, p.apps, false, true).map(c => c.name); }
 
