@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { Store, CommandRow, ParamDef, Script, CommandOptions, LiveHow } from './db.ts';
 import { normalizeOptions } from './db.ts';
 import { computeSpecHash, keptVersions } from './db.ts';
+import { checkBase, devLabel, type CurrentVersion } from './base.ts';
 import { validateScript, describeServices, describeRequires, missingRequires, parseEnv } from './runner.ts';
 import { getLimits, fmtDuration, LONG_RUN_MS } from './limits.ts';
 import { describeSecrets } from './secrets.ts';
@@ -46,6 +47,8 @@ export interface DraftInput {
   /** Where to file a new app on the website ("财务/上账"). Display only; ignored for a new version of an app
    *  (that one stays where its owner filed it). */
   folder?: string;
+  /** The version the agent started from (base.ts). */
+  base?: unknown;
 }
 
 function shell(title: string, template: string, elements: unknown[]): object {
@@ -316,7 +319,7 @@ export class Flow {
     catch (e: any) { log('patch failed', messageId, e?.response?.data?.code ?? e?.message); }
   }
 
-  async submitDraft(d: DraftInput): Promise<{ id: string; claimMessageId?: string }> {
+  async submitDraft(d: DraftInput): Promise<{ id: string; claimMessageId?: string; hash: string; base: string | null }> {
     if (!/^oc_[A-Za-z0-9]+$/.test(d.chatId)) throw new AmberError('bad_chat', 'chatId 格式不对');
     if (!d.submittedBy || d.submittedBy.length > 120) throw new AmberError('bad_submitter', '缺少提交来源');
     if (!d.name || d.name.length > 40 || /\s/.test(d.name)) throw new AmberError('bad_name', '名称不能为空、不能有空格、最多 40 个字');
@@ -346,6 +349,8 @@ export class Flow {
     else if (same.length > 1) throw new AmberError('ambiguous', `这里有好几个叫「${d.name}」的应用，提交时请带上 claimer（让你固化的那个人的邮箱），Amber 才知道是谁的那个的新版本`);
     // Nothing live yet, only the claimer's 开发版: the next version of that.
     if (!prev && claimerId) prev = this.store.devVersions(claimerId).filter(c => c.chatId === d.chatId && c.name === d.name && !this.store.activeByName(c.chatId, c.line)).at(-1);
+    const now = prev && this.current(prev.status === 'active' ? prev : undefined, claimerId, prev.status === 'active' ? undefined : prev);
+    if (now) checkBase(d.base, now.cur, { ...now, what: `应用「${d.name}」`, how: `amber current ${d.name} --out <新目录>` });
     // The claimer's own unclaimed drafts of this name here give way to the new submission. Only drafts
     // that this one person may claim (p2p): a group draft may be anyone's, and one under review stays.
     const supersedes = claimerId && d.chatType === 'p2p' ? this.store.draftsForClaimer(d.chatId, d.name, claimerId) : [];
@@ -404,7 +409,7 @@ export class Flow {
       if (old) await this.patch(old, shell(`已被新版本替换：${row.name}`, 'grey', [{ tag: 'markdown', content: '这份草稿已被重新提交的版本替换，请在新的认领卡上操作。' }]));
     }
     log('draft submitted', row.id, row.name, d.chatType, d.chatId, superseded.length ? `supersedes ${superseded.join(',')}` : '');
-    return { id: row.id, claimMessageId };
+    return { id: row.id, claimMessageId, hash: row.specHash, base: now?.cur.hash ?? null };
   }
 
   /** Feishu approval status changed. Re-reads the instance from the API; never trusts the event body. */
@@ -646,31 +651,61 @@ export class Flow {
     const live = this.store.commandsInChatNamed(c.chatId, c.line).filter(v => (v.ownerUnionId === c.ownerUnionId || before.has(v.id)) && (v.status === 'active' || v.status === 'retired')).sort((a, b) => a.createdAt - b.createdAt);
     return new Map(live.map((v, i) => [v.id, i + 1]));
   }
-  private rows(c: CommandRow): { v: CommandRow; n: number; dev: boolean }[] {
-    const nums = this.numbered(c);
-    const live = keptVersions([...nums].map(([id, n]) => ({ v: this.store.getCommand(id)!, n, dev: false })).filter(x => x.v.ownerUnionId === c.ownerUnionId).sort((a, b) => Number(b.v.status === 'active') - Number(a.v.status === 'active') || (b.v.liveAt ?? b.v.createdAt) - (a.v.liveAt ?? a.v.createdAt)), x => x.v.liveAt ?? x.v.createdAt);
-    const dev = this.store.devVersions(c.ownerUnionId).filter(d => d.chatId === c.chatId && d.line === c.line).at(-1);
-    return [...(dev ? [{ v: dev, n: nums.size + 1, dev: true }] : []), ...live];
+  private lives(c: CommandRow): { v: CommandRow; n: number }[] {
+    return keptVersions([...this.numbered(c)].map(([id, n]) => ({ v: this.store.getCommand(id)!, n })).filter(x => x.v.ownerUnionId === c.ownerUnionId).sort((a, b) => Number(b.v.status === 'active') - Number(a.v.status === 'active') || (b.v.liveAt ?? b.v.createdAt) - (a.v.liveAt ?? a.v.createdAt)), x => x.v.liveAt ?? x.v.createdAt);
+  }
+  private currentDev(c: Pick<CommandRow, 'ownerUnionId' | 'chatId' | 'line'>): CommandRow | undefined {
+    return this.store.devVersions(c.ownerUnionId).filter(d => d.chatId === c.chatId && d.line === c.line).at(-1);
+  }
+  /** Every 开发版 its creator saved lately, the latest first. Going back to one makes a copy with the same number, so a
+   *  number may have several rows: the one in use counts, else the last. */
+  private devs(c: CommandRow): { v: CommandRow; no: number; at: number; current: boolean; published?: number }[] {
+    const cur = this.currentDev(c), nums = this.numbered(c), by = new Map<number, CommandRow[]>();
+    for (const v of this.store.commandsInChatNamed(c.chatId, c.line).filter(v => v.devNo && v.ownerUnionId === c.ownerUnionId).sort((a, b) => a.createdAt - b.createdAt)) by.set(v.devNo!, [...(by.get(v.devNo!) ?? []), v]);
+    const all = [...by].map(([no, l]) => {
+      const published = l.map(v => nums.get(v.id)).filter(n => n !== undefined).at(-1);
+      return { v: l.find(v => v.id === cur?.id) ?? l.at(-1)!, no, at: l[0].createdAt, current: l.some(v => v.id === cur?.id), ...(published ? { published } : {}) };
+    }).sort((a, b) => b.no - a.no);
+    return keptVersions(all, x => x.at);
   }
   versions(c: CommandRow) {
-    const view = (x: { v: CommandRow; n: number }) => ({ version: x.n, at: x.v.liveAt ?? x.v.devAt ?? x.v.createdAt, requestedBy: this.store.getMeta(x.v.id).submittedBy ?? null });
-    const all = this.rows(c), dev = all.find(x => x.dev);
+    const by = (v: CommandRow) => this.store.getMeta(v.id).submittedBy ?? null;
     return {
-      dev: dev ? { ...view(dev), state: dev.v.status === 'pending' ? 'pending' : dev.v.approved ? 'approved' : 'dev' } : null,
-      history: all.filter(x => !x.dev).map(x => ({ ...view(x), how: x.v.liveHow ?? (x.v.selfApproved ? 'self' : 'review'), live: x.v.status === 'active',
-        ...(x.v.status !== 'active' && this.needsReview(x.v) ? { review: true } : {}) })),
+      devs: this.devs(c).map(({ v, ...d }) => ({ ...d, requestedBy: by(v), ...(d.current ? { state: v.status === 'pending' ? 'pending' : v.approved ? 'approved' : 'dev' } : {}), ...(!d.current && v.status === 'active' ? { live: true } : {}) })),
+      history: this.lives(c).map(({ v, n }) => ({ version: n, at: v.liveAt ?? v.createdAt, requestedBy: by(v), how: v.liveHow ?? (v.selfApproved ? 'self' : 'review'), live: v.status === 'active',
+        ...(v.status !== 'active' && this.needsReview(v) ? { review: true } : {}) })),
     };
   }
-  /** Code and definition, from one version to another. */
-  compare(c: CommandRow, from: number, to: number): { files: FileDiff[] } {
-    const files = (n: number) => {
-      const v = this.rows(c).find(x => x.n === n)?.v;
-      if (!v) throw new AmberError('not_found', `V${n} 已经不在了`);
+  /** Code and definition, from one version to another: "3" = the third that was live, "d3" = 开发版 3. */
+  compare(c: CommandRow, from: string, to: string): { files: FileDiff[] } {
+    const files = (key: string) => {
+      const n = Number(key.replace(/^d/, ''));
+      const v = key.startsWith('d') ? this.devs(c).find(x => x.no === n)?.v : this.lives(c).find(x => x.n === n)?.v;
+      if (!v) throw new AmberError('not_found', `${key.startsWith('d') ? devLabel(n) : `V${n}`} 已经不在了`);
       const { code, ...run } = v.script;
       return [Buffer.from(code), Buffer.from(JSON.stringify({ 说明: v.description, 参数: v.params, 选项: v.options, 运行方式: run }, null, 2))];
     };
     const a = files(from), b = files(to);
     return { files: ['代码', '设置'].map((f, i) => { const d = diffFile(f + '.txt', a[i], b[i]); return d && { ...d, path: f }; }).filter(f => f !== undefined) };
+  }
+  /** What an agent should go on from, and whether the person went back to it (base.ts). */
+  current(live: CommandRow | undefined, owner: string | undefined, dev = live && this.currentDev({ ...live, ownerUnionId: owner ?? live.ownerUnionId })): { cur: CurrentVersion; wentBack: boolean; used: (hash: string) => boolean } | undefined {
+    const c = dev ?? live;
+    if (!c) return undefined;
+    const line = this.store.commandsInChatNamed(c.chatId, c.line).filter(v => v.ownerUnionId === c.ownerUnionId);
+    return {
+      cur: { version: dev?.devNo ? devLabel(dev.devNo) : `V${this.numbered(c).get(c.id) ?? 1}`, hash: c.specHash, at: c.devAt ?? c.liveAt ?? c.createdAt, by: this.store.getMeta(c.id).submittedBy ?? null, dev: !!dev },
+      wentBack: dev ? line.some(v => (v.devNo ?? 0) > (dev.devNo ?? 0)) : c.liveHow === 'rollback',
+      used: h => line.some(v => v.specHash === h && (v.devNo || v.status === 'active' || v.status === 'retired')),
+    };
+  }
+  /** For `amber current`: the app of this name here, as submitting a new version would find it. */
+  currentOf(chatId: string, name: string, person?: string): CurrentVersion {
+    const same = this.store.activeByChatName(chatId, name).filter(c => !this.store.installOf(c.id) && (!person || c.ownerUnionId === person));
+    const dev = person ? this.store.devVersions(person).filter(c => c.chatId === chatId && c.name === name && (!same[0] || same[0].line === c.line)).at(-1) : undefined;
+    const r = !person && same.length > 1 ? undefined : this.current(same[0], person, dev);
+    if (!r) throw new AmberError('not_found', same.length > 1 ? `这里有好几个叫「${name}」的应用，请用 --user 指明是谁的` : `这里没有${person ? '这个人的' : ''}应用「${name}」`);
+    return r.cur;
   }
   /** It was live for its creator alone, and may not be live now without review (others use the app). */
   private needsReview(v: CommandRow): boolean { return v.selfApproved && !this.selfUseAllowed(v); }
@@ -682,7 +717,7 @@ export class Flow {
     if (c.ownerUnionId !== actor) throw new AmberError('forbidden', '只有应用的创建人可以回滚');
     if (c.status !== 'active') throw new AmberError('bad_request', '还没有生效的版本，不能回滚');
     if (this.store.installOf(c.id)) throw new AmberError('bad_request', '从 Amber Store 安装的应用不能回滚');
-    const t = this.rows(c).find(x => !x.dev && x.n === version)?.v;
+    const t = this.lives(c).find(x => x.n === version)?.v;
     if (!t) throw new AmberError('not_found', '这个版本已经不在了');
     if (t.id === c.id) throw new AmberError('bad_request', '现在用的就是这个版本');
     if (computeSpecHash(t) !== t.specHash) throw new AmberError('spec_mismatch', '这个版本的定义和当时生效的不一致，不能回滚');
@@ -701,6 +736,26 @@ export class Flow {
     this.store.audit(actor, 'command.rollback', { id: t.id, name: t.name, from: c.id, version });
     await this.handOver(prev, t.id);
     return { cmd: this.store.getCommand(t.id)!, submitted: false };
+  }
+
+  /** The creator goes back to one of their 开发版s: theirs alone, so nobody reviews it (publishing it asks for that, as
+   *  always). A copy, so that what was published or reviewed from the old one stays as it is recorded. */
+  rollbackDev(c: CommandRow, actor: string, no: number): CommandRow {
+    if (c.ownerUnionId !== actor) throw new AmberError('forbidden', '只有应用的创建人可以回滚');
+    const cur = this.currentDev(c), t = this.devs(c).find(x => x.no === no);
+    if (!t) throw new AmberError('not_found', '这个开发版已经不在了');
+    if (t.current) throw new AmberError('bad_request', '现在用的就是这个开发版');
+    if (t.v.status === 'active') throw new AmberError('bad_request', '它就是现在的生产版。要回到它，丢弃开发版就行');
+    if (this.store.commandsInChatNamed(c.chatId, c.line).some(v => v.ownerUnionId === actor && v.status === 'pending')) throw new AmberError('in_review', '有一个版本正在审核，等审核结束后再换');
+    if (computeSpecHash(t.v) !== t.v.specHash) throw new AmberError('spec_mismatch', '这个版本的定义和当时保存的不一致，不能回滚');
+    try { validateScript(t.v.script); } catch (e) { throw new AmberError('invalid_script', `这个版本不符合现在的要求，不能回滚：${(e as Error).message}`); }
+    return this.store.atomically(() => {
+      const copy = this.reviewCopy(t.v);
+      if (cur) this.store.setStatus(cur.id, 'rejected');
+      this.store.setDev(copy.id, no);
+      this.store.audit(actor, 'command.dev_rollback', { id: copy.id, name: c.name, dev: no, from: cur?.devNo ?? null });
+      return this.store.getCommand(copy.id)!;
+    });
   }
 
   /** Claim-card actions. `caller.chatId` is the chat where the card was clicked. */

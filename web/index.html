@@ -301,6 +301,10 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 /* Page settings: apps it calls, who may open it (option cards), chosen members. */
 .pg-vers { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
 .pg-vers th, .pg-vers td { text-align: left; vertical-align: middle; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
+/* Two of them, one above the other: the same columns. */
+.pg-vers { table-layout: fixed; min-width: 680px; }
+.pg-vers th:nth-child(1) { width: 32px; } .pg-vers th:nth-child(2), .pg-vers th:nth-child(5) { width: 18%; } .pg-vers th:nth-child(4) { width: 20%; } .pg-vers th:nth-child(6) { width: 160px; }
+.pg-vers td:nth-child(3) { overflow: hidden; text-overflow: ellipsis; }
 .pg-vers .ops button { margin-right: 8px; padding: 3px 12px; font-size: 12px; line-height: 20px; min-height: 0; }
 .pg-vers input { display: block; margin: 0 0 0 4px; }
 .pg-vers .ops button:disabled { opacity: .4; cursor: not-allowed; }
@@ -319,6 +323,7 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .app-ver.dev b { background: #fff; color: #d9480f; border-radius: 5px; padding: 0 7px; font-size: 12px; line-height: 18px; }
 .app-ver.dev .btn { background: #fff; border-color: #fff; color: #d9480f; }
 .app-ver.dev .btn.line { background: transparent; color: #fff; }
+#pg-versions h4 { margin: 16px 0 4px; font-size: 13px; }
 .ver-cmp { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
 .ver-cmp .btn { margin-right: 8px; }
 .cmp-file { margin: 0 0 16px; }
@@ -562,7 +567,7 @@ const node = (id, summary, inner) => `<details class="node" data-node="${esc(id)
 function pageLeaf(pg, scope) {
   const key = 'pg:' + (scope === 'center' ? 'c:' : '') + pg.id;   // a page can be in its group and in 报表中心 too
   ITEMS.set(key, { kind: 'page', pg, scope });
-  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="chip">页面</span>${pg.mine || DATA.isAdmin ? '' : '<span class="sub">别人分享</span>'}${moreBtn(key)}</div>`;
+  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="chip">页面</span>${moreBtn(key)}</div>`;
 }
 
 // The folders people filed apps and pages under ("财务/上账"), inside a chat's node: sub-folders first, then the rest.
@@ -1025,7 +1030,7 @@ const AUDIT_LABEL = {
   'config.delete': '删除配置项', 'config.drop_all': '删除全部配置项', 'secret.delete': '删除密钥', 'request.cancel': '取消确认请求',
   'review.feishu_check_failed': '飞书审批状态查询失败', 'schedule.missed': '定时任务错过（Amber 未运行）', 'web.logout_all': '退出所有网站登录',
   'trigger.request': '请求新建触发器', 'trigger.create': '新建触发器', 'trigger.cancel': '取消新建触发器', 'trigger.pause': '暂停触发器', 'trigger.resume': '恢复触发器', 'trigger.delete': '删除触发器', 'trigger.deliver_failed': '触发器通知发送失败',
-  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.edit': '编辑页面名称和说明', 'page.dev_save': '保存页面开发版', 'page.review_apps': '提交页面用到的应用审核', 'page.release_failed': '页面没有发布', 'command.approved': '审核通过，等待发布', 'command.rollback': '回滚应用', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
+  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.edit': '编辑页面名称和说明', 'page.dev_save': '保存页面开发版', 'page.review_apps': '提交页面用到的应用审核', 'page.release_failed': '页面没有发布', 'command.approved': '审核通过，等待发布', 'command.rollback': '回滚应用', 'page.rollback': '回滚页面', 'command.dev_rollback': '回滚应用的开发版', 'page.dev_rollback': '回滚页面的开发版', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
   'startup.seed': '首次启动写入默认设置', 'startup.interrupted_runs': '重启时标记中断的执行', 'startup.unrunnable': '发现不能执行的应用',
 };
 let AUDIT = { rows: [], cat: '', q: '', chat: '', trigger: '', done: false, categories: [], chats: [] };
@@ -1270,7 +1275,7 @@ const pageAboutForm = pg => `<h3>编辑名称和说明</h3>
 let VERS = null;
 // The same list for a page and for an app: `what` says whose versions, and where to ask for them.
 const pageVers = pg => ({ url: `/web/api/pages/${pg.id}`, q: '', scope: {}, head: '<h3>版本历史</h3>', note: '回滚只换页面，不改应用和已经写入的数据。', ask: '能打开这个页面的人都会看到那一版。' });
-const appVers = ({ c, scope }) => ({ url: `/web/api/commands/${encodeURIComponent(c.id)}`, q: `scope=${encodeURIComponent(scope)}`, scope: { scope }, head: '', note: '回滚只换代码，不改密钥、配置项和已经写入的数据。', ask: '用这个应用的人和页面都会换成那一版。' });
+const appVers = ({ c, scope }) => ({ url: `/web/api/commands/${encodeURIComponent(c.id)}`, q: `scope=${encodeURIComponent(scope)}`, scope: { scope }, head: '', note: '回滚只换代码，不改密钥、配置项和已经写入的数据。', ask: '用这个应用的人和页面都会换成那一版。', app: true });
 async function loadVersions(what) {
   const r = await fetch(`${what.url}/versions?${what.q}`).then(x => x.json()).catch(() => ({ ok: false }));
   const box = document.getElementById('pg-versions');
@@ -1281,29 +1286,36 @@ async function loadVersions(what) {
 }
 const VER_HOW = { publish: '发布', update: '直接更新', rollback: '回滚', review: '审核通过', self: '直接生效' };
 const DEV_STATE = { pending: '审核中', approved: '审核通过，未发布' };
-const verList = () => [...(VERS.dev ? [{ ...VERS.dev, dev: true }] : []), ...VERS.history];
-const verName = v => `V${v.version}${v.dev ? '（开发版）' : v.live ? '（生产版）' : ''}`;
-const noBack = v => v.dev ? '还没有发布过，不能回滚' : v.live ? '现在用的就是这个版本' : '';
+// `key` names a version wherever one is picked: "3" = V3 (was live), "d3" = 开发版 3.
+const verList = () => [...VERS.devs.map(v => ({ ...v, dev: true, key: 'd' + v.no })), ...VERS.history.map(v => ({ ...v, key: String(v.version) }))];
+const verName = v => v.dev ? `开发版 ${v.no}` : `V${v.version}`;
+const verOf = key => verList().find(v => v.key === key);
+const noBack = v => !v.dev ? (v.live ? '现在用的就是这个版本' : '')
+  : v.current ? '现在用的就是这个开发版' : VERS.devs.some(d => d.state === 'pending') ? '开发版正在审核，等审核结束后再换'
+  : v.live && VERS.what.app ? '它就是现在的生产版。要回到它，丢弃开发版就行' : '';
 let PICKS = [];   // ticked versions, at most two
 function drawVersions() {
   PICKS = [];
   const act = (op, v, label, off = '') => `<button type="button" class="lnk" data-pgv="${op}" data-v="${v}"${off ? ` disabled title="${off}"` : ''}>${label}</button>`;
-  const many = verList().length > 1;
-  document.getElementById('pg-versions').innerHTML = `${VERS.what.head}<div style="overflow-x:auto"><table class="pg-vers"><thead><tr><th></th><th>版本</th><th>提交人</th><th>方式</th><th>时间</th><th>操作</th></tr></thead><tbody>
-    ${verList().map(v => `<tr><td><input type="checkbox" data-pgv-pick="${v.version}" aria-label="选中 V${v.version}"></td><td><b>${verName(v)}</b></td><td>${esc(v.requestedBy || '--')}</td><td>${v.dev ? DEV_STATE[v.state] || '未发布' : VER_HOW[v.how] || ''}</td><td>${fmtTime(v.at)}</td>
-      <td class="ops">${act('rollback', v.version, '回滚', noBack(v) || '先勾选这个版本')}${many ? act('compare', v.version, '对比') : ''}</td></tr>`).join('')}
-    </tbody></table></div><p class="note">勾选一个版本可以回滚，勾选两个可以对比。保留近 30 天生效过的版本（至少 10 个），${VERS.what.note}</p>`;
+  const all = verList(), many = all.length > 1;
+  const how = v => !v.dev ? VER_HOW[v.how] || '' : DEV_STATE[v.state] || (v.published ? `已发布为 V${v.published}` : '未发布');
+  const group = (title, l) => l.length ? `<h4>${title}</h4><div style="overflow-x:auto"><table class="pg-vers"><thead><tr><th></th><th>版本</th><th>提交人</th><th>${l[0].dev ? '状态' : '方式'}</th><th>时间</th><th>操作</th></tr></thead><tbody>
+    ${l.map(v => `<tr><td><input type="checkbox" data-pgv-pick="${v.key}" aria-label="选中 ${verName(v)}"></td><td><b>${verName(v)}</b>${(v.dev ? v.current : v.live) ? ' <span class="chip accent">当前</span>' : ''}</td><td>${esc(v.requestedBy || '--')}</td><td>${how(v)}</td><td>${fmtTime(v.at)}</td>
+      <td class="ops">${act('rollback', v.key, '回滚', noBack(v) || '先勾选这个版本')}${many ? act('compare', v.key, '对比') : ''}</td></tr>`).join('')}
+    </tbody></table></div>` : '';
+  document.getElementById('pg-versions').innerHTML = `${VERS.what.head}${group('生产版本', all.filter(v => !v.dev))}${group('开发版本', all.filter(v => v.dev))}
+    <p class="note">勾选一个版本可以回滚，勾选两个可以对比。两组都保留近 30 天的版本（至少 10 个）。${VERS.devs.length ? '开发版本只有你能看到，回滚它不影响别人。' : ''}${VERS.what.note}</p>`;
 }
 // What changed between two versions, file by file. Opened from a row: that version against the live one.
 async function drawCompare(from, to) {
   const box = document.getElementById('pg-versions');
-  const pick = (id, cur) => `<select id="${id}">${verList().map(v => `<option value="${v.version}"${v.version === cur ? ' selected' : ''}>${verName(v)}</option>`).join('')}</select>`;
+  const pick = (id, cur) => `<select id="${id}">${[['生产版本', false], ['开发版本', true]].map(([t, dev]) => { const l = verList().filter(v => !!v.dev === dev); return l.length ? `<optgroup label="${t}">${l.map(v => `<option value="${v.key}"${v.key === cur ? ' selected' : ''}>${verName(v)}${(dev ? v.current : v.live) ? '（当前）' : ''}</option>`).join('')}</optgroup>` : ''; }).join('')}</select>`;
   box.innerHTML = `<h3>版本对比</h3><div class="ver-cmp"><button type="button" class="btn small" data-pgv="list">← 返回列表</button><span>从</span>${pick('cmp-from', from)}<span>到</span>${pick('cmp-to', to)}</div><div id="cmp-out"><p class="note">加载中……</p></div>`;
-  for (const id of ['cmp-from', 'cmp-to']) document.getElementById(id).onchange = () => drawCompare(Number(document.getElementById('cmp-from').value), Number(document.getElementById('cmp-to').value));
+  for (const id of ['cmp-from', 'cmp-to']) document.getElementById(id).onchange = () => drawCompare(document.getElementById('cmp-from').value, document.getElementById('cmp-to').value);
   const r = await fetch(`${VERS.what.url}/compare?from=${from}&to=${to}&${VERS.what.q}`).then(x => x.json()).catch(() => ({ ok: false }));
   const out = document.getElementById('cmp-out');
   // Another pair may have been picked meanwhile.
-  if (!out || Number(document.getElementById('cmp-from').value) !== from || Number(document.getElementById('cmp-to').value) !== to) return;
+  if (!out || document.getElementById('cmp-from').value !== from || document.getElementById('cmp-to').value !== to) return;
   if (!r.ok) { out.innerHTML = `<p class="note">${esc(r.message || '对比失败')}</p>`; return; }
   const ST = { added: '新增', removed: '删除', changed: '修改' };
   const line = l => `<tr class="${l.t === '+' ? 'add' : l.t === '-' ? 'del' : ''}"><td class="n">${l.a ?? ''}</td><td class="n">${l.b ?? ''}</td><td class="t">${l.t}</td><td>${esc(l.s)}</td></tr>`;
@@ -1311,22 +1323,23 @@ async function drawCompare(from, to) {
     ${f.note ? `<p class="note">${esc(f.note)}</p>` : ''}${f.hunks.length ? `<div class="cmp-code"><table>${f.hunks.map(h => h.map(line).join('')).join('<tr class="gap"><td colspan="4">⋯</td></tr>')}</table></div>` : ''}</details>`).join('')
     : '<p class="note">这两个版本的文件完全一样。</p>';
 }
-async function versionDo(op, version) {
+async function versionDo(op, key) {
   if (op === 'list') return drawVersions();
   if (op === 'compare') {
-    const two = [...new Set([...PICKS, version])];
-    if (two.length === 2) return drawCompare(Math.min(...two), Math.max(...two));
-    // Older to newer: against the live version; the live one against the one before it.
-    const live = VERS.history.find(h => h.live)?.version ?? VERS.dev.version;
-    const other = version !== live ? live : (VERS.history.find(h => !h.live) || VERS.dev).version;
-    return drawCompare(Math.min(version, other), Math.max(version, other));
+    const two = [...new Set([...PICKS, key])];
+    // One alone: against the live version; the live one against the one before it.
+    if (two.length < 2) { const all = verList(), live = all.find(v => v.live && !v.dev) ?? all[0]; two.push((key !== live.key ? live : all.find(v => !v.dev && v.key !== key) ?? all.find(v => v.key !== key)).key); }
+    // From the older to the newer; from the live one to a 开发版 not published.
+    const at = k => { const v = verOf(k); return [v.dev && !v.published ? 1 : 0, v.at]; };
+    two.sort((a, b) => at(a)[0] - at(b)[0] || at(a)[1] - at(b)[1]);
+    return drawCompare(two[0], two[1]);
   }
-  const review = !!VERS.history.find(h => h.version === version)?.review;
-  if (!confirm(review ? `V${version} 没有审核过，要先提交审核。通过后才会换成这一版，之前大家用的还是现在的版本。提交审核？` : `回滚到 V${version}？${VERS.what.ask}`)) return;
-  const r = await post(`${VERS.what.url}/rollback`, { version, ...(review ? { submit: true } : {}), ...VERS.what.scope }).catch(e => ({ ok: false, message: e.message }));
+  const v = verOf(key), review = !v.dev && !!v.review;
+  if (!confirm(v.dev ? `开发版换成${verName(v)}？只有你看到的开发版会换，别人用的不变。` : review ? `V${v.version} 没有审核过，要先提交审核。通过后才会换成这一版，之前大家用的还是现在的版本。提交审核？` : `回滚到 V${v.version}？${VERS.what.ask}`)) return;
+  const r = await post(`${VERS.what.url}/rollback`, { ...(v.dev ? { dev: v.no } : { version: v.version }), ...(review ? { submit: true } : {}), ...VERS.what.scope }).catch(e => ({ ok: false, message: e.message }));
   if (!r.ok) alert(r.message || '操作失败');
   else if (r.missing?.length) alert(`已回滚。这一版用到的应用现在不能用了：${r.missing.join('、')}`);
-  else toast(r.submitted ? '已提交审核，通过后换成这一版' : '已回滚');
+  else toast(v.dev ? (r.dev ? `开发版已换成${verName(v)}` : '它就是现在的生产版，开发版已收起') : r.submitted ? '已提交审核，通过后换成这一版' : '已回滚');
   await reload(r.commandId ? SEL.replace(/[^:]+$/, r.commandId) : SEL);
 }
 // Published from the bar of a 开发版 open on the right: that frame goes to the published page by itself.
@@ -1651,11 +1664,11 @@ document.addEventListener('click', async ev => {
   }
   const verPick = ev.target.closest('[data-pgv-pick]');
   if (verPick) {   // 回滚 is on for a version ticked alone; a third tick lets go of the first
-    const n = Number(verPick.dataset.pgvPick);
+    const n = verPick.dataset.pgvPick;
     PICKS = [...PICKS.filter(x => x !== n), ...(verPick.checked ? [n] : [])].slice(-2);
-    document.querySelectorAll('[data-pgv-pick]').forEach(c => { c.checked = PICKS.includes(Number(c.dataset.pgvPick)); });
+    document.querySelectorAll('[data-pgv-pick]').forEach(c => { c.checked = PICKS.includes(c.dataset.pgvPick); });
     document.querySelectorAll('[data-pgv=rollback]').forEach(b => {
-      const v = Number(b.dataset.v), no = noBack(verList().find(x => x.version === v));
+      const v = b.dataset.v, no = noBack(verOf(v));
       b.title = no || (PICKS.length === 2 ? '只勾选一个版本才能回滚' : PICKS[0] === v ? '' : '先勾选这个版本');
       b.disabled = !!b.title;
     });
@@ -1663,7 +1676,7 @@ document.addEventListener('click', async ev => {
   }
   const verBtn = ev.target.closest('[data-pgv]');
   if (verBtn) {
-    await versionDo(verBtn.dataset.pgv, Number(verBtn.dataset.v));
+    await versionDo(verBtn.dataset.pgv, verBtn.dataset.v);
     return;
   }
   const appDev = ev.target.closest('[data-appdev]');
@@ -1672,7 +1685,7 @@ document.addEventListener('click', async ev => {
     if (!it || it.kind !== 'cmd') return;
     if (op === 'open') return select('dev:' + it.c.devView.id, false);
     if (op === 'close') return select(it.live);
-    const ASK = { submit: `把「${it.c.name}」提交审核？通过后生效，在那之前别人用的不变。`, golive: `发布「${it.c.name}」？用这个应用的人和页面都会换成这一版。`, drop: `丢弃「${it.c.name}」的开发版？不能恢复。` };
+    const ASK = { submit: `把「${it.c.name}」提交审核？通过后生效，在那之前别人用的不变。`, golive: `发布「${it.c.name}」？用这个应用的人和页面都会换成这一版。`, drop: `丢弃「${it.c.name}」的开发版？${it.c.hasLive ? '以后还能在版本历史里找回。' : '不能恢复。'}` };
     if (!confirm(ASK[op])) return;
     appDev.disabled = true;
     const r = await post(`/web/api/commands/${encodeURIComponent(it.c.id)}/${op}`, { scope: it.scope }).catch(e => ({ ok: false, message: e.message }));

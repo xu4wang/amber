@@ -19,6 +19,10 @@ usage:
                                                the file may leave out chatId/claimer (this chat and --user are
                                                used) and keep its code in a file ("codeFile": "app.py"), e.g.
                                                amber submit samples/weather/app.json --user me@example.com
+  amber current <command> --out <new dir>      before changing an app: which version is current for --user (their
+                                               开发版, else the live one), and the copy of it kept on this machine
+                                               (every submission is kept), ready to edit and submit from <new dir>.
+                                               Exit 1 when this machine has no copy: tell the user which version.
   amber retire <command>                       take a command offline; its creator or an admin confirms on a card
   amber global <command> | local <command>     make a command usable everywhere / only where it was made;
                                                an admin confirms on a card
@@ -26,6 +30,10 @@ usage:
                                                publish a page app (a directory with index.html) for --user;
                                                a new page, or new apps in its amber.json, needs their confirmation;
                                                --folder files it on the website (up to 3 levels, "" = top level)
+  amber page current <name> --out <new dir>    the same for a page
+                                               submit / page publish refuse files that were not made from the current
+                                               version (the user went back to another one); --replace submits them
+                                               anyway, only when the user agreed to lose the current version
   amber trigger add --on EVENT [--app NAME] [--to me|here] [--mention BOT[,BOT]] [--name NAME]
                                                when EVENT happens in Amber, notify --user privately, or in this
                                                chat/topic (--to here), @-ing bots there; --user confirms on a card.
@@ -67,7 +75,7 @@ service address: $AMBER_URL, else ~/.config/amber-client.json, else amber-client
 `amber config set-url` / `set-token`). Each installation sets its own; nothing is built in.
 gateway token: $AMBER_TOKEN, else "token" in that file. Inside the company network no token is needed.
 """
-import base64, hashlib, hmac, json, os, sys, time, urllib.parse, urllib.request, urllib.error
+import base64, hashlib, hmac, json, os, shutil, sys, time, urllib.parse, urllib.request, urllib.error
 
 CONFIG = os.path.expanduser("~/.config/amber-client.json")
 # A copy next to this command: an agent in a sandbox that hides ~/.config can still read the directory it runs amber from.
@@ -168,6 +176,8 @@ def parse(argv):
             opts["dev"] = True
         elif a == "--force":
             opts["force"] = True
+        elif a == "--replace":
+            opts["replace"] = True
         elif a in ("-h", "--help"):
             raise Usage()
         elif a in flags:
@@ -425,6 +435,106 @@ def env_proof(script):
     return None
 
 
+# --- the versions this machine submitted. Amber says which version is current (a hash); its files come from here. ---
+MARK = ".amber-base.json"   # next to a draft, or in a page's directory (hidden files are not uploaded): what was last submitted from there
+
+
+def kept_root():
+    """Private to the agent: its own configuration directory when it has one (bots on one machine do not share it)."""
+    own = os.environ.get("AMBER_KEEP_DIR")
+    if own:
+        return own
+    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("CODEX_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "amber-versions")
+
+
+def kept_dir(key, version_hash=""):
+    return os.path.join(kept_root(), hashlib.sha256(key.encode("utf-8")).hexdigest()[:16], version_hash[:32])
+
+
+def write_files(root, files):
+    for path, data in files.items():
+        full = os.path.join(root, path)
+        os.makedirs(os.path.dirname(full), mode=0o700, exist_ok=True)
+        fd = os.open(full, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+
+
+def read_files(root):
+    out = {}
+    for d, _, names in os.walk(root):
+        for n in names:
+            full = os.path.join(d, n)
+            with open(full, "rb") as f:
+                out[os.path.relpath(full, root)] = f.read()
+    return out
+
+
+def read_marks(where):
+    try:
+        return read_config(os.path.join(where, MARK))
+    except (OSError, ValueError):
+        return {}
+
+
+def set_mark(where, key, version_hash, prev):
+    marks = read_marks(where)
+    marks[key] = {"hash": version_hash, "prev": prev}
+    write_files(where, {MARK: json.dumps(marks, ensure_ascii=False).encode("utf-8")})
+
+
+def keep(where, key, r, files):
+    """After a submission: a copy under its hash, and what the files in `where` are now. Never fails the submission."""
+    h = r.get("hash")
+    if not r.get("ok") or not h:
+        return
+    try:
+        set_mark(where, key, h, r.get("base"))
+        root = kept_dir(key, h)
+        os.makedirs(kept_root(), exist_ok=True)
+        os.chmod(kept_root(), 0o700)
+        if not os.path.isdir(root):
+            tmp = "%s.tmp%d" % (root, os.getpid())
+            write_files(tmp, files)
+            os.rename(tmp, root)
+        os.utime(root)
+        # As long as Amber keeps versions: a month, at least ten, at most a hundred.
+        parent = os.path.dirname(root)
+        old = sorted((os.path.join(parent, n) for n in os.listdir(parent)), key=os.path.getmtime, reverse=True)
+        for i, p in enumerate(old):
+            if i >= 100 or (i >= 10 and time.time() - os.path.getmtime(p) > 31 * 86400):
+                shutil.rmtree(p, ignore_errors=True)
+    except OSError as e:
+        print("amber: 没能在本机留一份这个版本（%s）" % e, file=sys.stderr)
+
+
+def current(opts, key, name, what, r):
+    """amber current / amber page current"""
+    if not r.get("ok"):
+        return out(r, opts)
+    where, h = opts.get("out"), str(r.get("hash"))
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r.get("at", 0) / 1000))
+    label = "%s「%s」的当前版本是%s（%s 提交，%s）" % (what, name, r.get("version"), r.get("by") or "未知", when)
+    if not where:
+        return out(r, opts, label)
+    if read_marks(where).get(key, {}).get("hash") == h:
+        return out(r, opts, label + "。%s 里的文件就是从这一版来的，直接在上面改。" % where)
+    if os.path.isdir(where) and os.listdir(where):
+        raise SystemExit("amber: %s 不是空目录，换一个新目录" % where)
+    root = kept_dir(key, h)
+    if not os.path.isdir(root):
+        msg = label + "，但这台机器上没有留这一版。请把缺的版本告诉用户，不要拿别的版本改；他同意整个换掉时，提交加 --replace。"
+        if opts.get("json"):
+            print(json.dumps(dict(r, kept=False), ensure_ascii=False, indent=2))
+        else:
+            print(msg, file=sys.stderr)
+        return 1
+    write_files(where, read_files(root))
+    set_mark(where, key, h, None)
+    return out(dict(r, kept=True), opts, label + "，已放到 %s。改完从这个目录提交。" % where)
+
+
 def main(argv):
     opts, pos, args = parse(argv)
     if not pos:
@@ -495,6 +605,7 @@ def main(argv):
         if len(pos) < 2:
             raise Usage()
         draft = json.load(open(pos[1], encoding="utf-8"))
+        source = json.loads(json.dumps(draft))
         # The code may live in a file next to the definition (samples/*/app.json: "codeFile": "app.py").
         sc = draft.get("script") or {}
         if "codeFile" in sc:
@@ -517,7 +628,14 @@ def main(argv):
             draft["envProof"] = proof
         if opts.get("folder") is not None:
             draft["folder"] = opts["folder"]
+        where, key = os.path.dirname(os.path.abspath(pos[1])), "app:%s:%s" % (draft.get("chatId"), draft.get("name"))
+        if not opts.get("replace"):
+            draft["base"] = read_marks(where).get(key)
         r = call("POST", "/v1/drafts", draft)
+        # Kept as it was written, with the code always in a file of its own.
+        source.setdefault("script", {}).pop("code", None)
+        source["script"]["codeFile"] = "app.py"
+        keep(where, key, r, {"app.json": json.dumps(source, ensure_ascii=False, indent=2).encode("utf-8"), "app.py": str(sc.get("code") or "").encode("utf-8")})
         return out(r, opts, "已提交草稿 %s，Amber 已发出认领卡。" % r.get("id"))
     if cmd == "wait":
         if len(pos) < 2:
@@ -547,6 +665,8 @@ def main(argv):
     if cmd == "read":
         return agent_read(opts, pos, args, ctx)
     if cmd == "page":
+        if len(pos) == 3 and pos[1] == "current":
+            return current(opts, "page:%s:%s" % (ctx["chatId"], pos[2]), pos[2], "页面", call("POST", "/v1/pages/current", dict(ctx, name=pos[2])))
         if len(pos) < 3 or pos[1] != "publish":
             raise Usage()
         root = pos[2]
@@ -568,10 +688,18 @@ def main(argv):
         body = dict(ctx, name=name, files=files)
         if opts.get("folder") is not None:
             body["folder"] = opts["folder"]
+        key = "page:%s:%s" % (ctx["chatId"], name)
+        if not opts.get("replace"):
+            body["base"] = read_marks(root).get(key)
         r = call("POST", "/v1/pages", body, timeout=120)
+        keep(root, key, r, {f["path"]: base64.b64decode(f["data"]) for f in files})
         if not r.get("ok"):
             return out(r, opts)
         return out(r, opts, r.get("message") or r.get("status"))
+    if cmd == "current":
+        if len(pos) < 2:
+            raise Usage()
+        return current(opts, "app:%s:%s" % (ctx["chatId"], pos[1]), pos[1], "应用", call("POST", "/v1/commands/current", dict(ctx, command=pos[1])))
     if cmd == "list":
         r = call("POST", "/v1/commands/list", ctx)
         lines = ["%s%s  %s%s" % (c["name"], "（需确认卡片）" if c["run"] == "confirm_card" else "", c.get("description") or "",

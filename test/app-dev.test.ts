@@ -262,7 +262,7 @@ test('app versions: the creator goes back to a version that was live; in use, on
     const back = () => t.post(bobC, `/web/api/commands/${v4}/rollback`, { scope, version: 1, submit: true });
     let b = (await back()).body;
     assert.deepEqual([b.ok, b.submitted, b.commandId, st(v4)], [true, true, v4, 'active']);
-    assert.equal((await list(v4)).dev.state, 'pending');
+    assert.equal((await list(v4)).devs[0].state, 'pending');
     assert.equal((await back()).body.error, 'has_dev');
     const copy = store.listAll().find(x => x.name === '回' && x.status === 'pending')!;
     assert.match((await t.post(carolC, `${p.api}/run`, { app: '回' })).body.markdown, /四/);

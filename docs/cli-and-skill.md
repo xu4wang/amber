@@ -74,6 +74,8 @@ amber retire <应用>                          下线应用，需要创建人或
 amber global <应用>                          设为全局，需要管理员在卡片上确认
 amber local <应用>                           取消全局，需要管理员在卡片上确认
 amber envs [--mine]                          已批准的运行环境（草稿里 env 写第一列）；--mine 只看从本机器人导出的
+amber current <应用> --out <新目录>          改之前用：当前是哪一版，并取出本机留的那一份（页面用 amber page current <名字>）；
+                                             不是在当前版本上改的，提交会被拒绝，--replace 跳过检查
 amber page publish <目录> [--name 名字] [--folder 财务/上账]
                                              发布或更新页面应用，必须带 --user；--folder 放到网站上的这个目录；见下面「页面应用」
 amber trigger add --on 事件 [--app 应用] [--to me|here] [--mention 机器人]

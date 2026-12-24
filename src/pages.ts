@@ -7,7 +7,7 @@
 //     content-only update takes effect at once.
 //   - Versions: once other people use a page (shared, in 报表中心, or embedded by another page) an upload becomes its
 //     开发版 instead of going live. Only the owner opens it (/p/<id>/dev/), and publishes it on the website. The last
-//     versions that were live are kept, and the owner can go back to one of them.
+//     versions that were live are kept, and so are the last 开发版s; the owner can go back to one of either.
 //   - Apps: a page calls the live version of its apps. Its owner's 开发版s run in the page's 开发版, and for an app that
 //     has nothing live yet also on the page itself, for the owner alone. Publishing or sharing a page puts its apps in
 //     front of others, so those not reviewed go to review first; when all have passed, apps and page switch together.
@@ -26,10 +26,10 @@
 //   - Apps: bound by name when the owner confirms — the owner's own apps in that chat, or global apps. Viewers run
 //     them as themselves; apps that use secrets run only for the owner (a viewer would otherwise use the owner's
 //     credentials).
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, writeFileSync, renameSync, rmSync, readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, extname, relative } from 'node:path';
-import type { Store, PageRow, PageApp, PageAccess, PagePending, PageRelease, PageVersion, CommandRow, ScopeType } from './db.ts';
+import type { Store, PageRow, PageApp, PageAccess, PagePending, PageRelease, PageVersion, PageDev, CommandRow, ScopeType } from './db.ts';
 import { keptVersions } from './db.ts';
 import { AmberError, findVisible, findUsable, ownDev, runCommand, type Caller, type CallerFacts, type RunOutcome } from './engine.ts';
 import { sanitizeMarkdown, person, closedCard } from './cards.ts';
@@ -37,6 +37,7 @@ import { diffFile, type FileDiff } from './textdiff.ts';
 import { emitEvent } from './events.ts';
 import type { Flow, ClaimPages } from './flow.ts';
 import { normFolder, pageFolderKey, CENTER } from './folder.ts';
+import { checkBase, devLabel, type CurrentVersion } from './base.ts';
 
 export const MAX_PAGE_FILES = 200;
 export const MAX_PAGE_BYTES = 10 * 1024 * 1024;
@@ -224,7 +225,7 @@ export class PageService {
   private prune(id: string): void {
     const p = this.store.getPage(id);
     if (!p) return;
-    const keep = new Set([p.version, p.pending?.version, p.dev?.version, ...p.history.map(h => h.version)].map(v => `v${v}`));
+    const keep = new Set([p.version, p.pending?.version, p.dev?.version, ...[...p.devs, ...p.history].map(h => h.version)].map(v => `v${v}`));
     const d = join(this.root, p.id);
     if (!existsSync(d)) return;
     for (const n of readdirSync(d)) if (!keep.has(n)) rmSync(join(d, n), { recursive: true, force: true });
@@ -233,15 +234,26 @@ export class PageService {
   url(p: PageRow): string { return `${this.deps.webUrl()}/p/${p.id}/`; }
 
   /** Numbers are never reused while a version with them is kept (going back makes an older number live). */
-  private nextVersion(p?: PageRow): number { return Math.max(0, ...(p ? [p.version, p.pending?.version ?? 0, p.dev?.version ?? 0, ...p.history.map(h => h.version)] : [])) + 1; }
+  private nextVersion(p?: PageRow): number { return Math.max(0, ...(p ? [p.version, p.pending?.version ?? 0, p.dev?.version ?? 0, ...[...p.devs, ...p.history].map(h => h.version)] : [])) + 1; }
 
   /** Versions that were live, the current one first. A page from before versions were kept has only the current one. */
   private historyOf(p: PageRow): PageVersion[] {
     return p.history.length || !p.version ? p.history : [{ version: p.version, apps: p.apps, at: p.updatedAt, by: null, how: 'publish' }];
   }
+  /** What a version's files are, whatever its number. */
+  private hashOf(id: string, version: number): string {
+    const all = createHash('sha256');
+    for (const [path, bytes] of [...this.filesOf(id, version)].sort(([a], [b]) => (a < b ? -1 : 1))) all.update(`${path}\n${createHash('sha256').update(bytes).digest('hex')}\n`);
+    return all.digest('hex');
+  }
+  private filesOf(id: string, version: number): Map<string, Buffer> {
+    const d = this.dir(id, version);
+    return new Map(!existsSync(d) ? [] : readdirSync(d, { recursive: true, withFileTypes: true }).filter(f => f.isFile()).map(f => { const full = join(f.parentPath, f.name); return [relative(d, full), readFileSync(full)] as const; }));
+  }
+
   /** Makes a version live. */
   private goLive(p: PageRow, version: number, apps: PageApp[], by: string | null, how: PageVersion['how'], requestedBy: string | undefined, more: { dev?: null; ownerOpenId?: string | null } = {}): void {
-    const history = keptVersions([{ version, apps, at: Date.now(), by, how, ...(requestedBy ? { requestedBy } : {}) }, ...this.historyOf(p).filter(h => h.version !== version)], h => h.at);
+    const history = keptVersions([{ version, apps, at: Date.now(), by, how, ...(requestedBy ? { requestedBy } : {}), hash: this.hashOf(p.id, version) }, ...this.historyOf(p).filter(h => h.version !== version)], h => h.at);
     this.store.updatePage(p.id, { version, apps, status: 'active', pending: null, history, ...more });
     this.prune(p.id);
   }
@@ -451,17 +463,25 @@ export class PageService {
       dev: p.dev && { version: p.dev.version, at: p.dev.at, requestedBy: p.dev.requestedBy, url: `/p/${p.id}/dev/`,
         changes: [...line('新增调用应用', minus(p.dev.apps, live)), ...line('不再调用应用', minus(live, p.dev.apps)),
           ...line('新增嵌入页面', minus(embeds(p.dev.version), embeds(p.version))), ...line('不再嵌入页面', minus(embeds(p.version), embeds(p.dev.version)))] },
+      devs: p.devs.map(d => {
+        const live = d.version === p.version, current = d.n === p.dev?.n;
+        return { no: d.n, at: d.at, requestedBy: d.requestedBy, current, ...(current ? { state: this.inReview(p) ? 'pending' : 'dev' } : {}), ...(live ? { live } : {}), ...(live || p.history.some(h => h.version === d.version) ? { published: d.version } : {}) };
+      }),
       history: this.historyOf(p).map(h => ({ version: h.version, at: h.at, how: h.how, requestedBy: h.requestedBy ?? null, live: h.version === p.version })),
     };
   }
 
-  /** What changed in the page's files from one of its versions to another (the 开发版 included), for the owner. */
-  compare(id: string, actor: string, from: number, to: number): { files: FileDiff[] } {
+  /** The 开发版 is what its apps are being reviewed for. */
+  private inReview(p: PageRow): boolean { return this.releaseOf(p)?.version !== undefined; }
+
+  /** What changed in the page's files from one of its versions to another, for the owner: "3" = V3, "d3" = 开发版 3. */
+  compare(id: string, actor: string, from: string, to: string): { files: FileDiff[] } {
     const p = this.owned(id, actor);
-    const read = (v: number) => {
-      const d = this.dir(id, v);
-      if (![p.version, p.dev?.version, ...p.history.map(h => h.version)].includes(v) || !existsSync(d)) throw new AmberError('not_found', `第 ${v} 版已经不在了`);
-      return new Map((readdirSync(d, { recursive: true, withFileTypes: true })).filter(f => f.isFile()).map(f => { const full = join(f.parentPath, f.name); return [relative(d, full), readFileSync(full)] as const; }));
+    const read = (key: string) => {
+      const n = Number(key.replace(/^d/, '')), dev = key.startsWith('d');
+      const v = dev ? p.devs.find(d => d.n === n)?.version : [p.version, ...p.history.map(h => h.version)].find(x => x === n);
+      if (v === undefined || !existsSync(this.dir(id, v))) throw new AmberError('not_found', `${dev ? devLabel(n) : `V${n}`} 已经不在了`);
+      return this.filesOf(id, v);
     };
     const a = read(from), b = read(to);
     return { files: [...new Set([...a.keys(), ...b.keys()])].sort().map(f => diffFile(f, a.get(f), b.get(f))).filter(f => f !== undefined) };
@@ -509,9 +529,45 @@ export class PageService {
     return { version, missing: h.apps.filter(a => { try { this.resolveApp(now, a.name); return false; } catch { return true; } }).map(a => a.name) };
   }
 
+  /** The owner goes back to one of their 开发版s: only they see it, so nothing changes for anyone else until they publish.
+   *  One that is the live version again leaves no 开发版. */
+  rollbackDev(id: string, actor: string, no: number): { dev: number | null } {
+    const p = this.owned(id, actor), d = p.devs.find(x => x.n === no);
+    if (!d || !existsSync(this.dir(id, d.version))) throw new AmberError('not_found', '这个开发版已经不在了');
+    if (d.n === p.dev?.n) throw new AmberError('bad_request', '现在用的就是这个开发版');
+    if (this.inReview(p)) throw new AmberError('in_review', '开发版正在审核，等审核结束后再换');
+    const dev = d.version === p.version ? null : d;
+    this.store.updatePage(id, { dev });
+    this.store.audit(actor, 'page.dev_rollback', { id, name: p.name, dev: no, from: p.dev?.n ?? null });
+    return { dev: dev && dev.n };
+  }
+
+  /** What an agent should go on from, and whether the owner went back to it (base.ts). */
+  private current(p: PageRow): { cur: CurrentVersion; wentBack: boolean; used: (hash: string) => boolean } | undefined {
+    if (p.status !== 'active') return undefined;
+    const d = p.dev, h = this.historyOf(p)[0];
+    return {
+      cur: { version: d ? devLabel(d.n) : `V${p.version}`, hash: this.hashOf(p.id, d?.version ?? p.version), at: d?.at ?? h?.at ?? p.updatedAt, by: (d ?? h)?.requestedBy ?? null, dev: !!d },
+      wentBack: d ? p.devs.some(x => x.n > d.n) : h?.how === 'rollback',
+      used: x => [...p.devs, ...p.history].some(v => v.hash === x),
+    };
+  }
+  /** For `amber page current`. */
+  currentOf(chatId: string, name: string, person: string): CurrentVersion & { pageId: string } {
+    const p = this.store.pageByName(chatId, name), r = p && p.ownerUnionId === person ? this.current(p) : undefined;
+    if (!r) throw new AmberError('not_found', `这里没有这个人的页面「${name}」，或者它还没有发布过`);
+    return { ...r.cur, pageId: p!.id };
+  }
+
   /** The agent publishes or updates a page for `ctx.user`. Returns what happened, for the agent to tell the person. */
   /** rawFolder: where to file the page on the website ("财务/上账", '' = top level); undefined keeps it where it is. */
-  async publish(ctx: PublishCtx, rawName: string, rawFiles: unknown, rawFolder?: unknown): Promise<object> {
+  async publish(ctx: PublishCtx, rawName: string, rawFiles: unknown, rawFolder?: unknown, base?: unknown): Promise<object> {
+    const was = this.store.pageByName(ctx.chatId, String(rawName ?? '').trim()), now = was && was.ownerUnionId === ctx.user.unionId ? this.current(was) : undefined;
+    if (now) checkBase(base, now.cur, { ...now, what: `页面「${was!.name}」`, how: `amber page current ${was!.name} --out <新目录>` });
+    const r = await this.upload(ctx, rawName, rawFiles, rawFolder);
+    return { ...r, base: now?.cur.hash ?? null };
+  }
+  private async upload(ctx: PublishCtx, rawName: string, rawFiles: unknown, rawFolder?: unknown): Promise<object> {
     const name = String(rawName ?? '').trim();
     if (!NAME.test(name)) throw new AmberError('bad_page', '页面名只能用小写字母、数字和 -，以字母或数字开头，最多 40 个字符');
     const folder = rawFolder === undefined ? undefined : normFolder(rawFolder);
@@ -530,12 +586,13 @@ export class PageService {
     if (existing && this.inUse(existing)) {
       const version = this.nextVersion(existing);
       this.writeVersion(existing.id, version, files);
-      this.store.updatePage(existing.id, { dev: { version, apps, requestedBy: ctx.requestedBy, machine: ctx.machine, at: Date.now() }, pending: null });
+      const dev: PageDev = { n: Math.max(0, ...existing.devs.map(d => d.n)) + 1, version, apps, requestedBy: ctx.requestedBy, machine: ctx.machine, at: Date.now(), hash: this.hashOf(existing.id, version) };
+      this.store.updatePage(existing.id, { dev, devs: keptVersions([dev, ...existing.devs], d => d.at), pending: null });
       if (folder !== undefined && !this.inCenter(existing.id)) this.fileInChat(existing.chatId, existing.id, folder);
       this.prune(existing.id);
       this.store.audit(null, 'page.dev_save', { id: existing.id, name, version, apps, files: files.length, bytes, requestedBy: ctx.requestedBy, machine: ctx.machine, claimedUser: ctx.user.email });
-      return { status: 'dev_saved', pageId: existing.id, url: this.url(existing), devUrl: this.devUrl(existing), version, ...libNote(files),
-        message: `已存为开发版，别人还看不到，他们用的仍是原来的版本。请 ${ctx.user.email} 打开开发版查看，没问题就点页面顶部的「发布」：${this.devUrl(existing)}${libNote(files).warning ?? ''}${kept}` };
+      return { status: 'dev_saved', pageId: existing.id, url: this.url(existing), devUrl: this.devUrl(existing), version, dev: dev.n, hash: dev.hash, ...libNote(files),
+        message: `已存为${devLabel(dev.n)}，别人还看不到，他们用的仍是原来的版本。请 ${ctx.user.email} 打开开发版查看，没问题就点页面顶部的「发布」：${this.devUrl(existing)}${libNote(files).warning ?? ''}${kept}` };
     }
     // Content-only update of a live page: no confirmation needed (the apps it may call did not change).
     if (existing?.status === 'active' && !existing.pending && sameApps(existing.apps.map(a => a.name), apps) && embedsKey(this.liveEmbeds(existing)) === embedsKey(embeds)) {
@@ -544,7 +601,7 @@ export class PageService {
       this.goLive(existing, version, existing.apps, null, 'update', ctx.requestedBy, { dev: null });
       if (folder !== undefined && !this.inCenter(existing.id)) this.fileInChat(existing.chatId, existing.id, folder);
       this.store.audit(null, 'page.update', { id: existing.id, name, version, files: files.length, bytes, requestedBy: ctx.requestedBy, machine: ctx.machine, claimedUser: ctx.user.email });
-      return { status: 'updated', pageId: existing.id, url: this.url(existing), version, ...libNote(files), message: `页面已更新（第 ${version} 版），刷新页面就能看到：${this.url(existing)}${libNote(files).warning ?? ''}${kept}` };
+      return { status: 'updated', pageId: existing.id, url: this.url(existing), version, hash: this.hashOf(existing.id, version), ...libNote(files), message: `页面已更新（第 ${version} 版），刷新页面就能看到：${this.url(existing)}${libNote(files).warning ?? ''}${kept}` };
     }
     // Agents are not trusted: cap how many confirmation cards they can make Amber post into one chat.
     const recent = (this.asked.get(ctx.chatId) ?? []).filter(t => Date.now() - t < 10 * 60_000);
@@ -559,6 +616,7 @@ export class PageService {
     if (existing) this.store.updatePage(id, { pending });
     else this.store.insertPage({ id, name, chatId: ctx.chatId, chatType: ctx.chatType, ownerUnionId: ctx.user.unionId, ownerOpenId: ctx.user.openId ?? null, pending });
     if (folder !== undefined) this.fileInChat(ctx.chatId, id, folder);
+    const hash = this.hashOf(id, version);
     const imageKey = await this.preview(id, version);
     const embedNames = this.embedNames({ id, chatId: ctx.chatId }, version);
     // Apps it calls are still to be claimed by the same person: one card for both, the app's.
@@ -567,7 +625,7 @@ export class PageService {
       this.store.updatePage(id, { pending: { ...pending, imageKey, held: true } });
       this.store.audit(null, 'page.publish_request', { id, name, version, apps, files: files.length, bytes, chatId: ctx.chatId, requestedBy: ctx.requestedBy, machine: ctx.machine, target: ctx.user.unionId, with: drafts.map(c => c.id) });
       for (const c of drafts) await this.flow.refreshClaimCard(c.id);
-      return { status: 'awaiting', pageId: id, ...libNote(files), message: `页面已放进应用${drafts.map(c => `「${c.name}」`).join('、')}的认领卡，没有另外发卡片。${ctx.user.email} 在那张卡片上试运行后点「直接生效（仅自己用）」或「提交审核」，页面会和应用一起生效。${libNote(files).warning ?? ''}${kept}` };
+      return { status: 'awaiting', pageId: id, hash, ...libNote(files), message: `页面已放进应用${drafts.map(c => `「${c.name}」`).join('、')}的认领卡，没有另外发卡片。${ctx.user.email} 在那张卡片上试运行后点「直接生效（仅自己用）」或「提交审核」，页面会和应用一起生效。${libNote(files).warning ?? ''}${kept}` };
     }
     const card = publishCard({ id, version, imageKey, name, label, apps, embeds: embedNames, requestedBy: ctx.requestedBy, ownerOpenId: ctx.user.openId, files: files.length, bytes, update: !!existing });
     const to = ctx.chatType === 'p2p' ? { unionId: ctx.user.unionId } : ctx.replyTo ? { replyTo: ctx.replyTo, inThread: ctx.inThread } : { chatId: ctx.chatId };
@@ -578,7 +636,7 @@ export class PageService {
     }
     if (this.store.getPage(id)?.pending?.version === version) this.store.updatePage(id, { pending: { ...pending, imageKey, messageId: messageId ?? null } });
     this.store.audit(null, 'page.publish_request', { id, name, version, apps, files: files.length, bytes, chatId: ctx.chatId, requestedBy: ctx.requestedBy, machine: ctx.machine, target: ctx.user.unionId });
-    return { status: 'awaiting', pageId: id, ...libNote(files), message: `已在飞书发出确认卡片，等 ${ctx.user.email} 点「确认发布」。${apps.length ? `页面会调用：${apps.join('、')}。` : ''}${embedNames.length ? `页面嵌入：${embedNames.join('、')}。` : ''}${libNote(files).warning ?? ''}${kept}` };
+    return { status: 'awaiting', pageId: id, hash, ...libNote(files), message: `已在飞书发出确认卡片，等 ${ctx.user.email} 点「确认发布」。${apps.length ? `页面会调用：${apps.join('、')}。` : ''}${embedNames.length ? `页面嵌入：${embedNames.join('、')}。` : ''}${libNote(files).warning ?? ''}${kept}` };
   }
 
   /** A screenshot of an upload waiting for confirmation, for its card. Best effort: no browser, no picture. */

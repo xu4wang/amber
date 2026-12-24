@@ -90,7 +90,7 @@ export function apiHandler(flow: Flow, agent: AgentGate, jwks: () => object, inf
         const body = parseJson(raw);
         const ctx = await agent.context(body as AgentContext, machine);
         if (!ctx.user) throw new AmberError('user_required', '发布页面要用 --user 指明页面属于谁（email）');
-        return reply(200, { ok: true, ...(await pages.publish({ ...ctx, user: ctx.user }, String(body.name ?? ''), body.files, body.folder)) });
+        return reply(200, { ok: true, ...(await pages.publish({ ...ctx, user: ctx.user }, String(body.name ?? ''), body.files, body.folder, body.base)) });
       }
       const body = parseJson(raw);
       if (path === '/v1/drafts') {
@@ -109,6 +109,12 @@ export function apiHandler(flow: Flow, agent: AgentGate, jwks: () => object, inf
       if (path === '/v1/secrets/read') return reply(200, { ok: true, ...(await agent.secretRead(ctx, String(body.command ?? ''), String(body.secret ?? ''), body.publicKey)) });
       if (path === '/v1/reads') return reply(200, { ok: true, ...(await agent.agentRead(ctx, String(body.command ?? ''), body.args ?? {}, body.publicKey, body.session)) });
       if (path === '/v1/commands/list') return reply(200, { ok: true, commands: agent.list(ctx) });
+      // The number and hash of the version to go on from; the code itself is never handed out (base.ts).
+      if (path === '/v1/commands/current') return reply(200, { ok: true, ...flow.currentOf(ctx.chatId, String(body.command ?? ''), ctx.user?.unionId) });
+      if (path === '/v1/pages/current' && pages) {
+        if (!ctx.user) throw new AmberError('user_required', '要用 --user 指明页面属于谁（email）');
+        return reply(200, { ok: true, ...pages.currentOf(ctx.chatId, String(body.name ?? ''), ctx.user.unionId) });
+      }
       if (path === '/v1/commands/show') return reply(200, { ok: true, command: agent.show(ctx, String(body.command ?? '')) });
       if (path === '/v1/commands/retire') return reply(200, { ok: true, ...(await agent.commandChange(ctx, String(body.command ?? ''), 'retire')) });
       if (path === '/v1/commands/scope') return reply(200, { ok: true, ...(await agent.commandChange(ctx, String(body.command ?? ''), body.global ? 'scope_global' : 'scope_local')) });
