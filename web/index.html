@@ -544,7 +544,7 @@ const node = (id, summary, inner) => `<details class="node" data-node="${esc(id)
 function pageLeaf(pg, scope) {
   const key = 'pg:' + (scope === 'center' ? 'c:' : '') + pg.id;   // a page can be in its group and in 报表中心 too
   ITEMS.set(key, { kind: 'page', pg, scope });
-  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="chip">页面</span>${pg.mine || DATA.isAdmin ? '' : '<span class="sub">别人分享</span>'}${moreBtn(key)}</div>`;
+  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="chip">页面</span>${pg.mine || DATA.isAdmin ? '' : '<span class="sub">别人分享</span>'}${moreBtn(key)}</div>`;
 }
 
 // The folders people filed apps and pages under ("财务/上账"), inside a chat's node: sub-folders first, then the rest.
@@ -640,7 +640,7 @@ function renderTree() {
       admin += node('all-pages', `页面应用<span class="count">${o.allPages.length}</span>`, o.allPages.map(pg => {
         const key = 'apg:' + pg.id, u = pg.usage;
         ITEMS.set(key, { kind: 'page', pg, scope: pg.where });
-        return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.owner + ' ' + (pg.chatName || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="sub">${esc(pg.owner)} · 调用 ${u ? u.calls : 0}</span>${moreBtn(key)}</div>`;
+        return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + pg.owner + ' ' + (pg.chatName || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="sub">${esc(pg.owner)} · 调用 ${u ? u.calls : 0}</span>${moreBtn(key)}</div>`;
       }).join('') || '<div class="empty-leaf">还没有页面</div>');
     }
     // Always there: 报表中心's folders are kept here even when the admin is in no group.
@@ -998,7 +998,7 @@ const AUDIT_LABEL = {
   'config.delete': '删除配置项', 'config.drop_all': '删除全部配置项', 'secret.delete': '删除密钥', 'request.cancel': '取消确认请求',
   'review.feishu_check_failed': '飞书审批状态查询失败', 'schedule.missed': '定时任务错过（Amber 未运行）', 'web.logout_all': '退出所有网站登录',
   'trigger.request': '请求新建触发器', 'trigger.create': '新建触发器', 'trigger.cancel': '取消新建触发器', 'trigger.pause': '暂停触发器', 'trigger.resume': '恢复触发器', 'trigger.delete': '删除触发器', 'trigger.deliver_failed': '触发器通知发送失败',
-  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.dev_save': '保存页面开发版', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
+  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.edit': '编辑页面名称和说明', 'page.dev_save': '保存页面开发版', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
   'startup.seed': '首次启动写入默认设置', 'startup.interrupted_runs': '重启时标记中断的执行', 'startup.unrunnable': '发现不能执行的应用',
 };
 let AUDIT = { rows: [], cat: '', q: '', chat: '', trigger: '', done: false, categories: [], chats: [] };
@@ -1058,6 +1058,7 @@ function pagePane({ pg, scope }, part = 'info') {
   document.getElementById('pane').innerHTML = `${backBtn}
     <div class="pane-head"><h1>${esc(pg.title)}</h1><span class="chip">页面</span></div>
     <div class="where">${esc(scope === 'p2p' && !pg.mine ? `私聊（创建人 ${pg.owner || '未知'}）` : scopeName(scope))}${pg.folder ? ' / ' + esc(pg.folder) : ''}${pg.title === pg.name ? '' : ` · 英文名 <code>${esc(pg.name)}</code>`} · 第 ${esc(pg.version)} 版 · 更新于 ${fmtTime(pg.updatedAt)}${pg.mine ? '' : pg.owner ? ` · 创建人 ${esc(pg.owner)}` : ' · 别人分享给你的'}</div>
+    ${part === 'info' ? `<div class="box" id="pg-about">${pageAbout(pg)}</div>` : ''}
     ${part === 'info' ? `<div class="box"><h3>页面会调用的应用</h3>${pg.apps.length ? `<ul class="pg-apps">${pg.apps.map(appLine).join('')}</ul>` : '<p class="note">这个页面不调用任何应用。</p>'}<p class="note">页面里查数、写飞书都通过这些应用，以打开页面的人自己的身份执行。</p></div>
     ${pg.usage !== undefined ? `<div class="box"><h3>使用情况</h3>${pageUsageLine(pg.usage)}<div id="pg-usage"><p class="note">加载调用记录……</p></div></div>` : ''}` : ''}
     ${part === 'access' && pg.access !== undefined ? `<div class="box"><h3>谁能访问</h3>
@@ -1222,6 +1223,12 @@ function pageUsageLine(u) {
   if (!u || (!u.calls && !u.opens)) return '<p class="note">还没有人通过这个页面调用应用，也没有打开记录。</p>';
   return `<p>调用 <b>${u.calls}</b> 次（成功 ${u.ok}，失败 ${u.failed}），${u.callers} 人调用过${u.lastCallAt ? `，最近一次 ${fmtTime(u.lastCallAt)}` : ''}。<br>打开 <b>${u.opens}</b> 次，${u.openers} 人打开过${u.lastOpenAt ? `，最近一次 ${fmtTime(u.lastOpenAt)}` : ''}。</p>`;
 }
+// The display name and description, for people to read; edited in place by those who manage the page.
+const pageAbout = pg => `<h3>说明</h3>${pg.description ? `<p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(pg.description)}</p>` : '<p class="note">还没有说明。</p>'}${pg.canDelete ? '<button type="button" class="btn small" data-pge="edit">编辑名称和说明</button>' : ''}`;
+const pageAboutForm = pg => `<h3>编辑名称和说明</h3>
+  <div class="field"><label for="pge-title">显示名</label><input id="pge-title" maxlength="40" value="${esc(pg.ownTitle ?? '')}" placeholder="${esc(pg.fileTitle)}" style="flex:1;max-width:512px"></div><p class="note">最多 40 字，可以用中文。留空就用页面自带的名字「${esc(pg.fileTitle)}」。</p>
+  <div class="field"><label for="pge-desc">说明</label><textarea id="pge-desc" maxlength="1000" rows="6" placeholder="比如这个页面看什么、数据口径、找谁维护" style="width:100%;max-width:640px;box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)">${esc(pg.description)}</textarea></div>
+  <button type="button" class="btn small primary" data-pge="save">保存</button> <button type="button" class="btn small" data-pge="cancel">取消</button>`;
 // The owner's versions: the 开发版 and those that were live. Ticking one allows going back to it.
 let VERS = null;
 async function loadPageVersions(pg) {
@@ -1583,6 +1590,17 @@ document.addEventListener('click', async ev => {
     // The page's row now sits elsewhere in the tree (报表中心 rows have their own key).
     await reload('pg:' + (toCenter ? 'c:' : '') + it.pg.id);
     return;
+  }
+  const aboutBtn = ev.target.closest('[data-pge]');
+  if (aboutBtn) {
+    const it = ITEMS.get(SEL), box = document.getElementById('pg-about');
+    if (!it || it.kind !== 'page' || !box) return;
+    if (aboutBtn.dataset.pge === 'edit') { box.innerHTML = pageAboutForm(it.pg); return document.getElementById('pge-title').focus(); }
+    if (aboutBtn.dataset.pge === 'cancel') { box.innerHTML = pageAbout(it.pg); return; }
+    const r = await post(`/web/api/pages/${it.pg.id}/edit`, { title: document.getElementById('pge-title').value, description: document.getElementById('pge-desc').value }).catch(e => ({ ok: false, message: e.message }));
+    if (!r.ok) return alert(r.message || '保存失败');
+    await reload(SEL);
+    return toast('已保存');
   }
   const verPick = ev.target.closest('[data-pgv-pick]');
   if (verPick) {   // one at a time: 回滚 is on for the ticked one only

@@ -39,6 +39,7 @@ export const MAX_PAGE_APPS = 20;
 export const MAX_PAGE_EMBEDS = 10;
 /** Versions kept to go back to, the live one included. */
 export const MAX_PAGE_VERSIONS = 10;
+export const MAX_PAGE_DESCRIPTION = 1000;
 const FIELD = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
 const KEY = /^[A-Za-z0-9_-]{1,40}$/;
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -355,10 +356,12 @@ export class PageService {
     const files = checkFiles(rawFiles);
     const apps = appsOf(files);
     const embeds = embedsOf(files);
-    const label = pageTitleOf(files) ?? name;
     embeddableOf(files);   // checked now, read when another page embeds this one
     const existing = this.store.pageByName(ctx.chatId, name);
     if (existing && existing.ownerUnionId !== ctx.user.unionId) throw new AmberError('conflict', `这里已经有别人的页面叫「${name}」，换个名字`);
+    const label = existing?.title ?? pageTitleOf(files) ?? name;
+    // The agent may believe it renamed the page: the name set on the website stays.
+    const kept = existing?.title && pageTitleOf(files) && pageTitleOf(files) !== existing.title ? `\n显示名仍是网站上设置的「${existing.title}」，amber.json 里的 title 不会显示；要改名，请在网站的「页面信息」里编辑，或清空那里的显示名。` : '';
     const bytes = files.reduce((n, f) => n + f.bytes.length, 0);
     // Other people use it: they keep what they have, and this waits as the 开发版 (the previous one is replaced, and so
     // is an upload still waiting for confirmation from before the page was shared).
@@ -370,7 +373,7 @@ export class PageService {
       this.prune(existing.id);
       this.store.audit(null, 'page.dev_save', { id: existing.id, name, version, apps, files: files.length, bytes, requestedBy: ctx.requestedBy, machine: ctx.machine, claimedUser: ctx.user.email });
       return { status: 'dev_saved', pageId: existing.id, url: this.url(existing), devUrl: this.devUrl(existing), version, ...libNote(files),
-        message: `已存为开发版，别人还看不到，他们用的仍是原来的版本。请 ${ctx.user.email} 打开开发版查看，没问题就点页面顶部的「发布」：${this.devUrl(existing)}${libNote(files).warning ?? ''}` };
+        message: `已存为开发版，别人还看不到，他们用的仍是原来的版本。请 ${ctx.user.email} 打开开发版查看，没问题就点页面顶部的「发布」：${this.devUrl(existing)}${libNote(files).warning ?? ''}${kept}` };
     }
     // Content-only update of a live page: no confirmation needed (the apps it may call did not change).
     if (existing?.status === 'active' && !existing.pending && sameApps(existing.apps.map(a => a.name), apps) && embedsKey(this.liveEmbeds(existing)) === embedsKey(embeds)) {
@@ -379,7 +382,7 @@ export class PageService {
       this.goLive(existing, version, existing.apps, null, 'update', ctx.requestedBy, { dev: null });
       if (folder !== undefined && !this.inCenter(existing.id)) this.fileInChat(existing.chatId, existing.id, folder);
       this.store.audit(null, 'page.update', { id: existing.id, name, version, files: files.length, bytes, requestedBy: ctx.requestedBy, machine: ctx.machine, claimedUser: ctx.user.email });
-      return { status: 'updated', pageId: existing.id, url: this.url(existing), version, ...libNote(files), message: `页面已更新（第 ${version} 版），刷新页面就能看到：${this.url(existing)}${libNote(files).warning ?? ''}` };
+      return { status: 'updated', pageId: existing.id, url: this.url(existing), version, ...libNote(files), message: `页面已更新（第 ${version} 版），刷新页面就能看到：${this.url(existing)}${libNote(files).warning ?? ''}${kept}` };
     }
     // Agents are not trusted: cap how many confirmation cards they can make Amber post into one chat.
     const recent = (this.asked.get(ctx.chatId) ?? []).filter(t => Date.now() - t < 10 * 60_000);
@@ -405,7 +408,7 @@ export class PageService {
     }
     this.store.updatePage(id, { pending: { ...pending, messageId: messageId ?? null } });
     this.store.audit(null, 'page.publish_request', { id, name, version, apps, files: files.length, bytes, chatId: ctx.chatId, requestedBy: ctx.requestedBy, machine: ctx.machine, target: ctx.user.unionId });
-    return { status: 'awaiting', pageId: id, ...libNote(files), message: `已在飞书发出确认卡片，等 ${ctx.user.email} 点「确认发布」。${apps.length ? `页面会调用：${apps.join('、')}。` : ''}${embedNames.length ? `页面嵌入：${embedNames.join('、')}。` : ''}${libNote(files).warning ?? ''}` };
+    return { status: 'awaiting', pageId: id, ...libNote(files), message: `已在飞书发出确认卡片，等 ${ctx.user.email} 点「确认发布」。${apps.length ? `页面会调用：${apps.join('、')}。` : ''}${embedNames.length ? `页面嵌入：${embedNames.join('、')}。` : ''}${libNote(files).warning ?? ''}${kept}` };
   }
 
   /** A screenshot of an upload waiting for confirmation, for its card. Best effort: no browser, no picture. */
@@ -470,8 +473,10 @@ export class PageService {
   }
   private embedsIn(p: Pick<PageRow, 'id'>, version: number): EmbedSpec[] { try { return embedsOf(this.manifestFiles(p.id, version)); } catch { return []; } }
   private liveEmbeds(p: PageRow): EmbedSpec[] { return p.status === 'active' ? this.embedsIn(p, p.version) : []; }
-  /** What people see the page called: the title in the amber.json of its live version (or `version`), else its name. */
-  label(p: PageRow, version = p.version || p.pending?.version || 0): string {
+  /** What people see the page called: the name set on the website, else what its files say. */
+  label(p: PageRow, version?: number): string { return p.title ?? this.fileTitle(p, version); }
+  /** The title in the amber.json of its live version (or `version`), else its name. */
+  fileTitle(p: PageRow, version = p.version || p.pending?.version || 0): string {
     try { return pageTitleOf(this.manifestFiles(p.id, version)) ?? p.name; } catch { return p.name; }
   }
   embeddableIn(p: PageRow): Embeddable | undefined {
@@ -551,6 +556,20 @@ export class PageService {
     if (chosen && !list.length) throw new AmberError('bad_request', '请至少选一个人');
     this.store.updatePage(id, { access: access as PageAccess, members: chosen ? list : [] });
     this.store.audit(actor, 'page.access', { id, name: p.name, access, members: chosen ? list : [] });
+    return this.store.getPage(id)!;
+  }
+
+  /** The display name ('' = back to amber.json's) and description people see on the website. At once, also for a page
+   *  others use: neither touches its files or what it may call. */
+  edit(id: string, actor: string, isAdmin: boolean, rawTitle: unknown, rawDescription: unknown): PageRow {
+    const p = this.store.getPage(id);
+    if (!p || p.status !== 'active') throw new AmberError('not_found', '页面不存在');
+    if (!this.canManage(p, actor, isAdmin)) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以编辑' : '只有页面的创建人或管理员可以编辑');
+    const title = String(rawTitle ?? '').replace(/\s+/g, ' ').trim(), description = String(rawDescription ?? '').replace(/\r\n?/g, '\n').trim();
+    if (title.length > 40) throw new AmberError('bad_request', '显示名最多 40 个字');
+    if (description.length > MAX_PAGE_DESCRIPTION) throw new AmberError('bad_request', `说明最多 ${MAX_PAGE_DESCRIPTION} 个字`);
+    this.store.updatePage(id, { title: title || null, description });
+    this.store.audit(actor, 'page.edit', { id, name: p.name, title: title || null, ...(p.title !== (title || null) ? { from: p.title } : {}), description });
     return this.store.getPage(id)!;
   }
 

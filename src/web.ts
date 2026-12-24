@@ -547,11 +547,12 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           deps.triggers.change(m[1], who.unionId, m[2] as 'pause' | 'resume' | 'delete');
           return json(res, 200, { ok: true });
         }
-        if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|delete|folder|center|publish|rollback)$/.exec(url.pathname))) {
+        if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|delete|folder|center|publish|rollback|edit)$/.exec(url.pathname))) {
           const id = m[1];
           if (m[2] === 'access') { const p = deps.pages.setAccess(id, who.unionId, body.access, body.members); return json(res, 200, { ok: true, access: p.access, members: p.members }); }
           if (m[2] === 'delete') { deps.pages.remove(id, who.unionId, deps.isAdmin(who.unionId)); return json(res, 200, { ok: true }); }
           if (m[2] === 'publish') { const p = await deps.pages.publishDev(id, { unionId: who.unionId, openId: who.openId ?? undefined }, Number(body.version)); return json(res, 200, { ok: true, version: p.version }); }
+          if (m[2] === 'edit') { deps.pages.edit(id, who.unionId, deps.isAdmin(who.unionId), body.title, body.description); return json(res, 200, { ok: true }); }
           if (m[2] === 'rollback') return json(res, 200, { ok: true, ...deps.pages.rollback(id, who.unionId, Number(body.version)) });
           if (m[2] === 'folder') return json(res, 200, { ok: true, folder: deps.pages.setFolder(id, who.unionId, deps.isAdmin(who.unionId), body.folder) });
           if (m[2] === 'center') return json(res, 200, { ok: true, folder: deps.pages.setCenter(id, who.unionId, deps.isAdmin(who.unionId), body.folder) });
@@ -1007,7 +1008,7 @@ function usageOf(store: Store): Map<string, PageUsage> {
 function pageView(store: Store, deps: WebDeps, p: PageRow, viewer: string) {
   const mine = p.ownerUnionId === viewer, admin = deps.isAdmin(viewer);
   return {
-    id: p.id, name: p.name, title: deps.pages!.label(p), version: p.version, updatedAt: p.updatedAt, mine, url: `/p/${p.id}/`, hasDev: mine && !!p.dev,
+    id: p.id, name: p.name, title: deps.pages!.label(p), ownTitle: p.title, fileTitle: deps.pages!.fileTitle(p), description: p.description, version: p.version, updatedAt: p.updatedAt, mine, url: `/p/${p.id}/`, hasDev: mine && !!p.dev,
     canDelete: deps.pages!.canManage(p, viewer, admin), canGrant: deps.pages!.canGrant(p, viewer, admin), inCenter: deps.pages!.inCenter(p.id),
     folder: store.folderOf(p.chatId, pageFolderKey(p.id)),
     center: store.folderOf(CENTER, pageFolderKey(p.id)), group: p.chatType === 'group',
