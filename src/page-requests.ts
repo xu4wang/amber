@@ -17,8 +17,9 @@ export interface PageRequestConfig {
 
 export interface RequestedPage {
   id: string; name: string; label: string; version: number; ownerUnionId: string;
-  apps: { name: string; commandId: string; specHash: string }[];
-  /** What the apps declare they need, by service. */
+  /** `requires`: what each declared, by service; without one it asks for nothing or is in `undeclared`. */
+  apps: { name: string; commandId: string; specHash: string; requires: Record<string, string[]> }[];
+  /** The same for all of them together. */
   requires: Record<string, string[]>;
   /** Apps calling a service that asks for declarations, from before it did. */
   undeclared: { app: string; commandId: string; service: string }[];
@@ -67,6 +68,9 @@ export interface PageRequestDeps {
 }
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), '[page-requests]', ...a);
+
+/** The same items in any order; undefined = none of that service. */
+const same = (a?: string[], b?: string[]) => JSON.stringify(a && [...a].sort()) === JSON.stringify(b && [...b].sort());
 
 export class PageRequests {
   private client: lark.Client;
@@ -122,6 +126,7 @@ export class PageRequests {
       this.store.audit(null, 'page.request_status', { instance, from: row.status, to: status });
       row = { ...row, status };
     }
+    if (!row.data.problems.length && (row.status === PAGE_REQUEST_OPEN || row.status === 'APPROVED')) row = this.corrected(row);
     if (row.status === PAGE_REQUEST_OPEN && !row.data.problems.length && !ready(row.data)) row = this.declaredSince(row);
     if (this.cfg.commentAs && !row.commentedAt && row.status === PAGE_REQUEST_OPEN) {
       const text = findings(row.data);
@@ -132,6 +137,22 @@ export class PageRequests {
     }
   }
 
+  /** A version never changes what it declares, but an operator may correct what was filled in for it: a request going by the
+   *  earlier list stops, for people to decide on the right one. */
+  private corrected(row: PageRequestRow): PageRequestRow {
+    const problems = row.data.pages.flatMap(p => p.apps.filter(a => {
+      const c = this.store.getCommand(a.commandId);
+      return c && Object.entries(a.requires).some(([s, was]) => !same(was, declaredFor(this.store, c, s)));
+    }).map(a => `报表「${short(p.label)}」的应用「${short(a.name)}」补录的声明已经更正`));
+    return problems.length ? this.update(row, { ...row.data, problems }) : row;
+  }
+
+  private update(row: PageRequestRow, data: PageRequestData): PageRequestRow {
+    this.store.setPageRequestData(row.instance, data);
+    this.store.audit(null, 'page.request_declared', { instance: row.instance, pages: data.pages.map(p => ({ id: p.id, name: p.name, version: p.version })), problems: data.problems });
+    return { ...row, data, commentedAt: null };
+  }
+
   /** The creator was asked to declare what an app needs. Only those apps are read again: what the others declared stays as
    *  recorded, whatever they have become. A page is updated once none of its apps is missing, and the new findings are posted.
    *  This stops, for another request, when the page now uses another app under that name, or when the new version also
@@ -139,12 +160,11 @@ export class PageRequests {
   private declaredSince(row: PageRequestRow): PageRequestRow {
     let changed = false;
     const problems: string[] = [];
-    /** What a version says of the services asking for declarations, without those it was missing. */
-    const said = (c: CommandRow | undefined, missing: string[]) => JSON.stringify(this.deps.declaring().filter(s => !missing.includes(s)).map(s => { return c?.script.services?.[s] ? [...(declaredFor(this.store, c, s) ?? ['?'])].sort() : null; }));
     const pages = row.data.pages.map(p => {
       const now = p.undeclared.length ? this.store.getPage(p.id) : undefined;
       if (now?.status !== 'active') return p;
       const next: RequestedPage = { ...p, apps: [...p.apps], requires: { ...p.requires }, undeclared: [] };
+      const ids = new Map<string, string>();
       for (const u of p.undeclared) {
         let c: CommandRow;
         try { c = this.deps.resolveApp(now, u.app); } catch { return p; }
@@ -153,8 +173,10 @@ export class PageRequests {
           changed = true;
           return p;
         }
+        // Against what was recorded with the request, service by service.
+        const rec = next.apps.find(a => a.commandId === u.commandId)!;
         const missing = p.undeclared.filter(x => x.commandId === u.commandId).map(x => x.service);
-        if (said(c, missing) !== said(this.store.getCommand(u.commandId), missing)) {
+        if (this.deps.declaring().some(s => !missing.includes(s) && !same(rec.requires[s], c.script.services?.[s] && (declaredFor(this.store, c, s) ?? ['?'])))) {
           problems.push(`报表「${short(p.label)}」的应用「${short(u.app)}」补声明时，原来声明的内容也变了`);
           changed = true;
           return p;
@@ -162,17 +184,18 @@ export class PageRequests {
         const use = c.script.services?.[u.service];
         const needs = declaredFor(this.store, c, u.service);
         if (use && !needs) return p;
+        ids.set(u.commandId, c.id);
         if (use && needs) next.requires[u.service] = [...new Set([...(next.requires[u.service] ?? []), ...needs])];
-        next.apps = next.apps.map(a => a.commandId === u.commandId ? { name: c.name, commandId: c.id, specHash: c.specHash } : a);
+        next.apps = next.apps.map(a => a.commandId === u.commandId ? { name: c.name, commandId: u.commandId, specHash: c.specHash, requires: { ...a.requires, ...(use && needs ? { [u.service]: needs } : {}) } } : a);
       }
+      // Only now under the new version's id: the loop above finds them by the recorded one.
+      next.apps = next.apps.map(a => { const v = ids.get(a.commandId); return v ? { ...a, commandId: v } : a; });
       changed = true;
       return next;
     });
     if (!changed) return row;
     const data = problems.length ? { ...row.data, problems: [...new Set(problems)] } : { ...row.data, pages };
-    this.store.setPageRequestData(row.instance, data);
-    this.store.audit(null, 'page.request_declared', { instance: row.instance, pages: data.pages.map(p => ({ id: p.id, name: p.name, version: p.version })), problems: data.problems });
-    return { ...row, data, commentedAt: null };
+    return this.update(row, data);
   }
 
   private async unionOf(openId: string): Promise<string> {
@@ -233,12 +256,13 @@ export class PageRequests {
     for (const a of p.apps) {
       let c: CommandRow;
       try { c = this.deps.resolveApp(p, a.name); } catch { problems.push(`报表「${short(out.label)}」用到的应用「${short(a.name)}」已经不可用，请联系创建人`); continue; }
-      out.apps.push({ name: c.name, commandId: c.id, specHash: c.specHash });
+      const app: RequestedPage['apps'][number] = { name: c.name, commandId: c.id, specHash: c.specHash, requires: {} };
+      out.apps.push(app);
       for (const s of this.deps.declaring()) {
         if (!c.script.services?.[s]) continue;
         const needs = declaredFor(this.store, c, s);
         if (!needs) out.undeclared.push({ app: c.name, commandId: c.id, service: s });
-        else out.requires[s] = [...new Set([...(out.requires[s] ?? []), ...needs])];
+        else { app.requires[s] = needs; out.requires[s] = [...new Set([...(out.requires[s] ?? []), ...needs])]; }
       }
     }
     return out;

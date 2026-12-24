@@ -5,9 +5,9 @@ import { loadConfig } from './config.ts';
 import { Store } from './db.ts';
 import type { ParamDef, Script, ScopeType } from './db.ts';
 import { setServices, validateScript } from './runner.ts';
-import { applyDeclarations, planDeclarations } from './late-declarations.ts';
+import { importDeclarations, planDeclarations } from './late-declarations.ts';
 import { exportPublicKeys } from './identity.ts';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 
 const [, , cmd, ...rest] = process.argv;
@@ -28,7 +28,8 @@ if (cmd === 'keys') {
 }
 
 const cfg = loadConfig();
-const store = new Store(cfg.dataDir);
+// Checking a file must leave the database as it is: no tables added, nothing migrated.
+const store = new Store(cfg.dataDir, { readOnly: cmd === 'declare' && !rest.includes('--apply') });
 setServices(cfg.services);
 
 function usage(): never {
@@ -60,11 +61,12 @@ if (cmd === 'list') {
   console.log('retired', rest[0]);
 } else if (cmd === 'declare') {
   if (!rest[0] || (rest[1] && rest[1] !== '--apply')) usage();
-  const plan = planDeclarations(store, JSON.parse(readFileSync(rest[0], 'utf8')), Object.entries(cfg.services).filter(([, d]) => d.requires).map(([n]) => n));
+  const text = readFileSync(rest[0], 'utf8');
+  const plan = rest[1] ? importDeclarations(store, text, cfg.services, userInfo().username) : planDeclarations(store, text, cfg.services);
   for (const r of plan.rows) console.log(`${r.commandId}  ${r.name}\n  ${r.requires.join(', ') || '(nothing)'}${r.was ? `\n  was: ${r.was.join(', ') || '(nothing)'}` : ''}`);
   for (const e of plan.errors) console.error(`✗ ${e}`);
   if (plan.errors.length) { console.error('nothing imported'); process.exit(1); }
-  if (rest[1]) { applyDeclarations(store, plan); console.log(`imported ${plan.rows.length}`); } else console.log(`${plan.rows.length} ok, nothing imported (add --apply)`);
+  console.log(rest[1] ? `imported ${plan.rows.length}` : `${plan.rows.length} ok, nothing imported (add --apply)`);
 } else if (cmd === 'submit') {
   const base = `http://127.0.0.1:${process.env.AMBER_API_PORT ?? 7341}`;
   const r = await fetch(`${base}/v1/drafts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: readFileSync(rest[0] ?? usage(), 'utf8') });

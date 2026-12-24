@@ -167,8 +167,10 @@ export interface ScheduleRow {
 export class Store {
   db: DatabaseSync;
 
-  constructor(dataDir: string) {
-    this.db = new DatabaseSync(join(dataDir, 'amber.db'));
+  /** readOnly: to look at a database without creating or changing anything in it, older ones included. */
+  constructor(dataDir: string, o: { readOnly?: boolean } = {}) {
+    this.db = new DatabaseSync(join(dataDir, 'amber.db'), { readOnly: !!o.readOnly });
+    if (o.readOnly) return;
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS commands (
@@ -1216,21 +1218,14 @@ export class Store {
   setPageRequestCommented(instance: string): void { const now = Date.now(); this.db.prepare('UPDATE page_requests SET commented_at = ?, updated_at = ? WHERE instance = ?').run(now, now, instance); }
 
   getLateDeclaration(commandId: string, service: string): LateDeclaration | undefined {
+    // Read-only on a database from before this table: nothing was filled in there.
+    if (!this.db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'late_declarations'`).get()) return undefined;
     const r = this.db.prepare('SELECT * FROM late_declarations WHERE command_id = ? AND service = ?').get(commandId, service) as Record<string, unknown> | undefined;
     return r && { commandId, service, specHash: String(r.spec_hash), requires: JSON.parse(String(r.requires_json)), confirmedBy: String(r.confirmed_by), batch: String(r.batch) };
   }
-  /** All of them or none, each on record with what it replaces. */
-  setLateDeclarations(rows: LateDeclaration[]): void {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      for (const r of rows) {
-        const was = this.getLateDeclaration(r.commandId, r.service);
-        this.db.prepare('INSERT OR REPLACE INTO late_declarations (command_id, service, spec_hash, requires_json, confirmed_by, batch, created_at) VALUES (?,?,?,?,?,?,?)')
-          .run(r.commandId, r.service, r.specHash, JSON.stringify(r.requires), r.confirmedBy, r.batch, Date.now());
-        this.audit(null, 'operator.declare', { id: r.commandId, service: r.service, specHash: r.specHash, requires: r.requires, was: was?.requires ?? null, confirmedBy: r.confirmedBy, batch: r.batch });
-      }
-      this.db.exec('COMMIT');
-    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  setLateDeclaration(r: LateDeclaration): void {
+    this.db.prepare('INSERT OR REPLACE INTO late_declarations (command_id, service, spec_hash, requires_json, confirmed_by, batch, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(r.commandId, r.service, r.specHash, JSON.stringify(r.requires), r.confirmedBy, r.batch, Date.now());
   }
 
   // ---------- events and triggers
