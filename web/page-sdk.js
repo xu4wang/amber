@@ -80,6 +80,19 @@
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  // How Amber.render draws tables unless the page styles them: :where() gives way to any rule of the page.
+  const renderCss = () => {
+    if (document.getElementById('amber-render-css')) return;
+    const st = document.createElement('style');
+    st.id = 'amber-render-css';
+    st.textContent = `:where(.amber-block){overflow-x:auto}
+:where(.amber-block table){width:100%;border-collapse:collapse;font-size:14px;line-height:1.5}
+:where(.amber-block th,.amber-block td){padding:8px 12px;border:1px solid rgba(128,136,150,.3);text-align:left}
+:where(.amber-block th){font-weight:600;white-space:nowrap;background:rgba(128,136,150,.12)}
+:where(.amber-block td){font-variant-numeric:tabular-nums}`;
+    document.head.prepend(st);
+  };
+
   const Amber = {
     quiet: false,
     async run(app, args) {
@@ -104,6 +117,7 @@
     /** Shows a result like Amber's cards: Markdown text, tables and vega-lite charts. */
     async render(el, r) {
       await lib('/vendor/marked.min.js'); await lib('/vendor/purify.min.js');
+      renderCss();
       el.innerHTML = '';
       for (const b of (r && r.blocks) || []) {
         const box = document.createElement('div');
@@ -111,7 +125,7 @@
         if (b.kind === 'markdown') box.innerHTML = window.DOMPurify.sanitize(window.marked.parse(b.text || ''));
         else if (b.kind === 'table') {
           const t = b.data || {}, cols = Array.isArray(t.columns) ? t.columns : [], rows = Array.isArray(t.rows) ? t.rows : [];
-          box.innerHTML = `<table><thead><tr>${cols.map(c => `<th>${esc(c.label || c.name)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${cols.map(c => `<td${c.type === 'number' ? ' style="text-align:right"' : ''}>${esc(row[c.name])}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+          box.innerHTML = `<table><thead><tr>${cols.map(c => `<th${c.type === 'number' ? ' style="text-align:right"' : ''}>${esc(c.label || c.name)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${cols.map(c => `<td${c.type === 'number' ? ' style="text-align:right"' : ''}>${esc(row[c.name])}</td>`).join('')}</tr>`).join('')}</tbody></table>`
             + (t.total > rows.length ? `<p>共 ${esc(t.total)} 行，这里显示 ${rows.length} 行</p>` : '');
         } else if (b.kind === 'chart') {
           await lib('/vendor/vega.min.js'); await lib('/vendor/vega-lite.min.js'); await lib('/vendor/vega-embed.min.js');
