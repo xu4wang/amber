@@ -114,10 +114,16 @@ test('late declarations: a corrected list does not slip into a request with the 
     await poll();
     assert.equal(store.getPageRequest('DONE')!.status, 'APPROVED');
     assert.match(env.fake.comments.filter(x => x.instance === 'DONE').map(x => x.text).join(), /请重新提交[^]*已经更正/);
-    // Approved long ago: not looked at any more, so not to be acted on.
-    store.db.prepare(`UPDATE page_requests SET updated_at = ? WHERE instance = 'DONE'`).run(Date.now() - 8 * 24 * 3600_000);
-    await poll();
-    assert.equal(store.getPageRequest('DONE')!.status, 'EXPIRED');
+    // Approved long ago by Feishu's clock, whenever Amber read it: not to be acted on, and reading it again changes nothing.
+    const done = env.fake.approvals.get('DONE')!, reqs = (env.amber.bot as any).pageRequests;
+    for (const endTime of [Date.now() - 8 * 24 * 3600_000, NaN, Date.now()]) {
+      done.endTime = endTime;
+      await reqs.sync('DONE');
+      assert.equal(store.getPageRequest('DONE')!.status, 'EXPIRED');
+    }
+    env.fake.approvals.set('LATE', { ...done, endTime: Date.now() - 8 * 24 * 3600_000 });
+    await reqs.sync('LATE');
+    assert.equal(store.getPageRequest('LATE')!.status, 'EXPIRED', 'also when first read by then');
     assert.equal(store.getPageRequest('INST')!.status, 'PENDING');
   } finally { await env.close(); }
 });

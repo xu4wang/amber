@@ -1206,10 +1206,8 @@ export class Store {
     const r = this.db.prepare('SELECT * FROM page_requests WHERE instance = ?').get(instance) as Record<string, unknown> | undefined;
     return r && { instance: String(r.instance), status: String(r.status), data: JSON.parse(String(r.data_json)), commentedAt: r.commented_at == null ? null : Number(r.commented_at), createdAt: Number(r.created_at), updatedAt: Number(r.updated_at) };
   }
-  /** Still being approved, or approved since `since`. */
-  openPageRequests(since: number): string[] { return (this.db.prepare(`SELECT instance FROM page_requests WHERE status = 'PENDING' OR (status = 'APPROVED' AND updated_at >= ?)`).all(since) as { instance: string }[]).map(r => r.instance); }
-  /** Approved before `before` and never acted on: from then on it takes a new request. */
-  expirePageRequests(before: number): void { this.db.prepare(`UPDATE page_requests SET status = 'EXPIRED' WHERE status = 'APPROVED' AND updated_at < ?`).run(before); }
+  /** Still being approved, or approved and not too long ago (page-requests.ts says when that ends). */
+  openPageRequests(): string[] { return (this.db.prepare(`SELECT instance FROM page_requests WHERE status IN ('PENDING', 'APPROVED')`).all() as { instance: string }[]).map(r => r.instance); }
   insertPageRequest(instance: string, status: string, data: PageRequestData): void {
     const now = Date.now();
     this.db.prepare('INSERT INTO page_requests (instance, status, data_json, created_at, updated_at) VALUES (?,?,?,?,?)').run(instance, status, JSON.stringify(data), now, now);

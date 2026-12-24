@@ -90,8 +90,7 @@ export class PageRequests {
 
   /** Feishu does not push approval changes over the long connection, so Amber looks: new requests, and open ones. */
   async poll(now = Date.now()): Promise<void> {
-    this.store.expirePageRequests(now - LOOKBACK_MS);   // no longer looked at, so no longer to be acted on
-    const codes = new Set(this.store.openPageRequests(now - LOOKBACK_MS));   // approved ones too: they can still be taken back
+    const codes = new Set(this.store.openPageRequests());   // approved ones too: they can still be taken back
     let token: string | undefined;
     for (let i = 0; i < 50; i++) {
       const d = await this.req('GET', '/open-apis/approval/v4/instances', { approval_code: this.cfg.code, start_time: String(now - LOOKBACK_MS), end_time: String(now), page_size: 100, ...(token ? { page_token: token } : {}) });
@@ -114,8 +113,10 @@ export class PageRequests {
   private async syncOne(instance: string): Promise<void> {
     const d = await this.req('GET', `/open-apis/approval/v4/instances/${encodeURIComponent(instance)}`, { user_id_type: 'open_id' });
     if (d.approval_code !== this.cfg.code) { log('not a page request', instance); return; }
-    const status = d.reverted ? 'REVERTED' : String(d.status ?? '');
     let row = this.store.getPageRequest(instance);
+    // Approved too long ago by Feishu's own clock (or without saying when): it takes a new request, and stays that way.
+    const late = row?.status === 'EXPIRED' || (d.status === 'APPROVED' && !(Number(d.end_time) >= Date.now() - LOOKBACK_MS));
+    const status = d.reverted ? 'REVERTED' : late ? 'EXPIRED' : String(d.status ?? '');
     if (!row) {
       // Anything Feishu fails to answer throws and is read again; only what the request itself says is recorded.
       const data = await this.read(d);
