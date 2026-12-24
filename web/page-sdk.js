@@ -153,7 +153,7 @@
     if (document.getElementById('amber-embed-css')) return;
     const st = document.createElement('style');
     st.id = 'amber-embed-css';
-    st.textContent = `.amber-mod{position:relative}
+    st.textContent = `:where(.amber-mod){position:relative}
 .amber-mod.tools-on{outline:1px dashed #f0b45e;outline-offset:2px;border-radius:6px}
 .amber-embed{border-radius:6px;min-width:0}
 .amber-embed iframe{border:0;width:100%;display:block;min-height:120px;background:transparent}
@@ -164,6 +164,7 @@
 .amber-tools button:hover{background:#f2f3f5;color:#1f2329}
 .amber-tools button.on{background:#e8efff;color:#3370ff}
 .amber-tools button.on:hover{background:#d9e5ff}
+.amber-tools button.off{color:#c9cdd4;cursor:not-allowed}.amber-tools button.off:hover{background:none;color:#c9cdd4}
 .amber-tools button svg{width:18px;height:18px;display:block}
 .amber-tools button[data-tip]:hover::after{content:attr(data-tip);position:absolute;right:38px;top:50%;transform:translateY(-50%);white-space:nowrap;background:#1f2329;color:#fff;font:12px/1.5 -apple-system,"PingFang SC",system-ui,sans-serif;padding:4px 8px;border-radius:4px;pointer-events:none;z-index:4}
 .amber-tools.inside button[data-tip]:hover::after{right:auto;left:38px}
@@ -292,7 +293,7 @@
   const hideTools = except => mods.forEach(m => m !== except && m.show(false));
   const INTERACTIVE = 'a,button,input,select,textarea,label,summary,[role=button],[data-amber-action],.bar,tr.click';
   const isControl = (t, stop) => { for (let n = t; n && n !== stop && n !== document; n = n.parentNode) if (n.onclick || (n.matches && n.matches(INTERACTIVE))) return true; return false; };
-  /** Tools for one module: add({ tip, title, icon, on, when, onClick(button) }); the column is put back if the page redraws the box. */
+  /** Tools for one module: add({ tip, title, icon, on, off, when, onClick(button) }), greyed out with the reason `off` (while when() is false, if given); the column is put back if the page redraws the box. */
   const toolKit = box => {
     css();
     box.classList.add('amber-mod');
@@ -309,7 +310,7 @@
         b.setAttribute('data-tip', t.tip || t.title);
         b.innerHTML = t.icon;
         if (t.on !== undefined) b.classList.toggle('on', !!t.on);
-        b.onclick = ev => { ev.stopPropagation(); t.onClick(b); };
+        b.onclick = ev => { ev.stopPropagation(); if (!b.classList.contains('off')) t.onClick(b); };
         col.appendChild(b);
         items.push([b, t]);
         return b;
@@ -318,7 +319,12 @@
         const want = on === undefined ? !box.classList.contains('tools-on') : on;
         if (want) {
           hideTools(m);
-          for (const [b, t] of items) b.style.display = t.when && !t.when() ? 'none' : '';
+          for (const [b, t] of items) if (t.off) {
+            const off = !t.when || !t.when();
+            b.classList.toggle('off', off);
+            b.setAttribute('aria-disabled', String(off));
+            b.setAttribute('data-tip', off ? `${t.tip}（${t.off}）` : t.tip);
+          }
           box.classList.add('amber-mod');
           if (col.parentNode !== box) box.appendChild(col);
           // No room for the column outside, at the window's edge or in a box that cuts off what leaves it: put it just inside.
@@ -326,7 +332,7 @@
           for (let n = box; n && n !== document.body; n = n.parentElement) if (getComputedStyle(n).overflowX !== 'visible') edge = Math.max(edge, n.getBoundingClientRect().left);
           col.classList.toggle('inside', box.getBoundingClientRect().left - edge < 46);
         }
-        box.classList.toggle('tools-on', want && items.some(([b]) => b.style.display !== 'none'));
+        box.classList.toggle('tools-on', want && items.length > 0);
       },
     };
     // A page that redraws the box with innerHTML takes the column with it: put it back while it is showing.
@@ -335,11 +341,31 @@
     mods.push(m);
     return m;
   };
+  // A table or chart the page drew itself, in no module: it becomes one at the first click on it or on the blank around it.
+  const PLAIN = 'table,canvas,[_echarts_instance_],.vega-embed';
+  const isPage = n => !n || n === document.body || n === document.documentElement || n.tagName === 'MAIN';
+  /** The box around el when it holds nothing else but headings (what people see as the report), or el. */
+  const boxOf = el => { const up = el.parentElement; return !isPage(up) && [...up.children].every(c => c === el || /^H[1-6]$/.test(c.tagName)) ? up : el; };
+  const plainReport = target => {
+    for (let n = target; n && n.querySelectorAll && !isPage(n); n = n.parentElement) {
+      const found = [n, ...n.querySelectorAll(PLAIN)].filter(x => x.matches(PLAIN) && !(x !== n && x.parentElement.closest(PLAIN) && n.contains(x.parentElement.closest(PLAIN))));
+      if (!found.length) continue;
+      // More than one report, or the filters and the page's title too: that is not one report's blank.
+      if (found.length > 1 || n.querySelector('.amber-mod,h1,input,select,textarea')) return null;
+      let box = boxOf(n.parentElement && n.parentElement.closest(PLAIN) || n);
+      if (box.tagName === 'CANVAS') box = box.parentElement;   // nothing can be put inside a canvas
+      if (isPage(box) || box.querySelectorAll('canvas').length > 1 && !box.matches(PLAIN)) return null;
+      Amber.module(box, { auto: true });
+      return mods.find(x => x.box === box) || null;
+    }
+    return null;
+  };
   if (!EMBEDDED) document.addEventListener('click', ev => {
     let m = null;
     for (let n = ev.target; n && n !== document && !m; n = n.parentNode) m = mods.find(x => x.box === n) || null;
     // Tools Amber.render added give way to a module the page made around it.
     if (m && m.auto) m = mods.find(x => !x.auto && x.box.contains(m.box)) || m;
+    if (!m && !ev.defaultPrevented) m = plainReport(ev.target);
     if (!m) return hideTools();
     if (ev.defaultPrevented || isControl(ev.target, m.box)) return;
     m.show();
@@ -373,6 +399,7 @@
   };
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape') unfocus(); });
   // 20px line icons: link (two chain links), open (box with an arrow out), download (arrow into a tray).
+  const NO_LINK = '这个报表没有设置', NO_DATA = '没有可导出的数据';
   const ICON = {
     link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13.5a4.5 4.5 0 006.4.4l2.6-2.6a4.5 4.5 0 00-6.4-6.4l-1.4 1.4"/><path d="M14 10.5a4.5 4.5 0 00-6.4-.4l-2.6 2.6a4.5 4.5 0 006.4 6.4l1.4-1.4"/></svg>',
     open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v4.5A1.5 1.5 0 0116.5 20h-11A1.5 1.5 0 014 18.5v-11A1.5 1.5 0 015.5 6H10"/></svg>',
@@ -416,7 +443,7 @@
         b.classList.toggle('on', x.link); b.setAttribute('aria-label', tip()); b.setAttribute('data-tip', short());
         push(x);
       } });
-    }
+    } else if (e.src) tool({ tip: '点击联动', icon: ICON.link, off: NO_LINK });
     if (e.page) tool({ tip: e.owner ? `打开原页面 · ${e.owner} 维护` : '打开原页面', title: `打开原页面：${opts.title || e.title}${e.name ? `（${e.name}${e.owner ? '，' + e.owner + ' 维护' : ''}）` : ''}`, icon: ICON.open, onClick: () => ask({ type: 'openEmbed', key, state: { params: stateFor(x).params, filter: stateFor(x).filter } }) });
     if (e.src) tool({ tip: '导出 Excel', title: '导出 Excel：这个报表当前的数据', icon: ICON.excel, onClick: async () => {
       try {
@@ -477,7 +504,8 @@
       emit: f => { if (!st.link) return false; if (EMBEDDED) return Amber.emit(f); setFilter(f); return true; },
       showTools: on => kit && kit.show(on !== false),
     };
-    if (opts.auto) { h.auto = true; h.drop = () => kit && kit.drop(); }
+    h.auto = !!opts.auto;
+    h.drop = () => { if (kit) kit.drop(); delete el.__amberModule; };
     el.__amberModule = h;
     // Inside another page the host shows the tools for the whole page.
     if (EMBEDDED) return h;
@@ -494,9 +522,9 @@
         b.classList.toggle('on', st.link); b.setAttribute('data-tip', short());
         if (opts.onLink) try { opts.onLink(st.link); } catch (e) { console.error(e); }
       } });
-    }
+    } else kit.add({ tip: '点击联动', icon: ICON.link, off: NO_LINK });
     kit.add({ tip: '单独查看', title: `单独查看：${title}`, icon: ICON.open, onClick: () => focusOn(el, title) });
-    kit.add({ tip: '导出 Excel', title: `导出 Excel：${title}`, icon: ICON.excel, when: () => !!opts.export || !!el.querySelector('table'), onClick: async () => {
+    kit.add({ tip: '导出 Excel', title: `导出 Excel：${title}`, icon: ICON.excel, off: NO_DATA, when: () => !!opts.export || !!el.querySelector('table'), onClick: async () => {
       try {
         const data = opts.export ? await opts.export() : { sheets: scrapeTables(el) };
         if (!data || !sheetsOf(data).some(sh => sh.rows.length)) return alert('这个报表没有可导出的数据');
@@ -512,8 +540,7 @@
     el.__amberBlocks = blocks;
     if (EMBEDDED || !el.parentElement || !blocks.some(b => b.kind === 'table' || b.kind === 'chart')) return;
     if (el.closest('.amber-mod') || el.querySelector('.amber-mod')) return;
-    const up = el.parentElement;
-    const box = up !== document.body && up.tagName !== 'MAIN' && [...up.children].every(c => c === el || /^H[1-6]$/.test(c.tagName)) ? up : el;
+    const box = boxOf(el);
     const sheets = () => (el.__amberBlocks || []).map(b => {
       const d = b.data || {}, rows = b.kind === 'table' ? d.rows : b.kind === 'chart' && d.data && d.data.values;
       return Array.isArray(rows) && rows.length ? { name: typeof d.title === 'string' ? d.title : '', columns: b.kind === 'table' ? d.columns : undefined, rows } : null;
@@ -657,7 +684,8 @@
       el.innerHTML = `<div class="amber-card-h">${uiIcon(s.icon || s.type || kind)}<span>${esc(s.title)}</span></div><div></div>`;
       body = el.lastChild;
     }
-    const m = s.title || s.link ? Amber.module(el, { title: s.title, key: s.key, link: !!s.link, onLink: () => el.__amberRedraw && el.__amberRedraw(), export: exportData }) : null;
+    // Without a title it may be a part of the page's own module: that one's tools are shown then.
+    const m = Amber.module(el, { auto: !s.title && !s.link, title: s.title, key: s.key, link: !!s.link, onLink: () => el.__amberRedraw && el.__amberRedraw(), export: exportData });
     return { el, body, m };
   };
   const selected = (m, field) => { const f = m ? m.filter() : {}; return field && f[field] != null ? String(f[field]) : null; };
@@ -799,7 +827,7 @@
 
   /**
    * KPI cards: Amber.kpis(element, [{ label: '上账金额（THB）', value: 986804, format, delta: 0.11 (较上期, 比例), trend: [数字…], icon }])
-   * 涨绿跌红; a trend draws a small line under the number. The group is one module (tools, export).
+   * 涨绿跌红; a trend draws a small line under the number. Every card is a module (tools, export); so is the group.
    */
   Amber.kpis = (el, items, opts) => {
     opts = opts || {};
@@ -808,19 +836,33 @@
     el = typeof el === 'string' ? document.querySelector(el) : el;
     if (!el) throw new Error('Amber.kpis：找不到这个元素');
     el.classList.add('amber-kpis');
-    const m = Amber.module(el, { title: opts.title || '指标', export: () => ({ name: opts.title || '指标', columns: [{ name: 'label', label: '指标' }, { name: 'value', label: '数值' }, { name: 'delta', label: '较上期' }], rows: list.map(k => ({ label: k.label, value: k.value, delta: k.delta })) }) });
+    const sheet = (name, l) => ({ name, columns: [{ name: 'label', label: '指标' }, { name: 'value', label: '数值' }, { name: 'delta', label: '较上期' }], rows: l.map(k => ({ label: k.label, value: k.value, delta: k.delta })) });
+    const m = Amber.module(el, { title: opts.title || '指标', export: () => sheet(opts.title || '指标', list) });
+    let cards = [];
     const draw = async () => {
-      el.innerHTML = list.map((k, i) => {
+      // The same cards while their labels stay the same: one may be open on its own, or showing its tools.
+      if (cards.length !== list.length || cards.some((c, i) => c.__label !== list[i].label)) {
+        cards.forEach(c => c.__amberModule && c.__amberModule.drop());
+        el.innerHTML = '';
+        cards = list.map((k, i) => {
+          const c = document.createElement('div');
+          c.className = 'amber-card amber-kpi'; c.__label = k.label;
+          el.appendChild(c);
+          Amber.module(c, { title: k.label || '指标', export: () => sheet(list[i].label || '指标', [list[i]]) });
+          return c;
+        });
+      }
+      list.forEach((k, i) => {
         const d = k.delta == null ? '' : `<div class="d">较上期 <b class="${k.delta >= 0 ? 'up' : 'down'}">${k.delta >= 0 ? '▲' : '▼'} ${Math.abs(k.delta * 100).toFixed(1)}%</b></div>`;
-        return `<div class="amber-card amber-kpi"><div class="k">${uiIcon(k.icon || 'count')}${esc(k.label)}</div><div class="v">${esc(numFmt(k.value, k.format))}</div>${d}${k.trend ? `<div class="s" data-k="${i}"></div>` : ''}</div>`;
-      }).join('');
+        cards[i].innerHTML = `<div class="k">${uiIcon(k.icon || 'count')}${esc(k.label)}</div><div class="v">${esc(numFmt(k.value, k.format))}</div>${d}${k.trend ? `<div class="s" data-k="${i}"></div>` : ''}`;
+      });
       if (!list.some(k => k.trend)) return;
       const ec = await echartsReady();
-      el.querySelectorAll('.s').forEach(div => {
+      cards.forEach(c => c.querySelectorAll('.s').forEach(div => {
         const k = list[Number(div.getAttribute('data-k'))], c = k.delta != null && k.delta < 0 ? '#f53f3f' : '#3370ff';
         ec.init(div, 'amber', { renderer: 'svg' }).setOption({ grid: { left: 0, right: 0, top: 2, bottom: 2 }, xAxis: { type: 'category', show: false, boundaryGap: false, data: k.trend.map((_, i) => i) }, yAxis: { type: 'value', show: false, scale: true },
           series: [{ type: 'line', data: k.trend, showSymbol: false, smooth: true, lineStyle: { width: 1.5, color: c }, areaStyle: { opacity: .08, color: c } }] });
-      });
+      }));
     };
     draw();
     return { update: ns => { list = asList(ns); return draw(); }, module: m, element: el };

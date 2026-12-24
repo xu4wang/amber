@@ -306,6 +306,11 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .pg-vers th:nth-child(1) { width: 32px; } .pg-vers th:nth-child(2), .pg-vers th:nth-child(5) { width: 18%; } .pg-vers th:nth-child(4) { width: 20%; } .pg-vers th:nth-child(6) { width: 160px; }
 .pg-vers td:nth-child(3) { overflow: hidden; text-overflow: ellipsis; }
 .pg-vers .ops button { margin-right: 8px; padding: 3px 12px; font-size: 12px; line-height: 20px; min-height: 0; }
+.ver-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin: 12px 0; font-size: 13px; color: var(--muted); }
+.ver-pager button { min-width: 32px; min-height: 0; padding: 3px 10px; font-size: 13px; line-height: 20px; }
+.ver-pager button.on { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.ver-pager button:disabled { opacity: .4; cursor: not-allowed; }
+.ver-pager input { width: 56px; padding: 3px 6px; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); }
 .pg-vers input { display: block; margin: 0 0 0 4px; }
 .pg-vers .ops button:disabled { opacity: .4; cursor: not-allowed; }
 /* Page info: tables with lines; .kv has its headings in the first column. */
@@ -1282,6 +1287,8 @@ async function loadVersions(what) {
   const box = document.getElementById('pg-versions');
   if (!box) return;
   if (!r.ok) { box.innerHTML = `<p class="note">${esc(r.message || '读不到版本记录')}</p>`; return; }
+  // Another item starts at 生产版本; the same one stays where it was (after 回滚).
+  if (!VERS || VERS.what.url !== what.url) VTAB = { dev: !r.history.length && r.devs.length > 0, page: 1 };
   VERS = { ...r, what };
   drawVersions();
 }
@@ -1295,17 +1302,29 @@ const noBack = v => !v.dev ? (v.live ? '现在用的就是这个版本' : '')
   : v.current ? '现在用的就是这个开发版' : VERS.devs.some(d => d.state === 'pending') ? '开发版正在审核，等审核结束后再换'
   : v.live && VERS.what.app ? '它就是现在的生产版。要回到它，丢弃开发版就行' : '';
 let PICKS = [];   // ticked versions, at most two
+let VTAB = { dev: false, page: 1 };
+const VER_PAGE = 10;
 function drawVersions() {
   PICKS = [];
   const act = (op, v, label, off = '') => `<button type="button" class="lnk" data-pgv="${op}" data-v="${v}"${off ? ` disabled title="${off}"` : ''}>${label}</button>`;
   const all = verList(), many = all.length > 1;
   const how = v => !v.dev ? VER_HOW[v.how] || '' : DEV_STATE[v.state] || (v.published ? `已发布为 V${v.published}` : '未发布');
-  const group = (title, l) => l.length ? `<h4>${title}</h4><div style="overflow-x:auto"><table class="pg-vers"><thead><tr><th></th><th>版本</th><th>提交人</th><th>${l[0].dev ? '状态' : '方式'}</th><th>时间</th><th>操作</th></tr></thead><tbody>
+  const mine = all.filter(v => !!v.dev === VTAB.dev), pages = Math.max(1, Math.ceil(mine.length / VER_PAGE));
+  VTAB.page = Math.min(Math.max(1, VTAB.page), pages);
+  const l = mine.slice((VTAB.page - 1) * VER_PAGE, VTAB.page * VER_PAGE);
+  const tab = (dev, name) => `<button type="button" role="tab" aria-selected="${VTAB.dev === dev}" class="${VTAB.dev === dev ? 'on' : ''}" data-pgv="tab" data-v="${dev ? 'dev' : 'live'}">${name}</button>`;
+  const table = l.length ? `<div style="overflow-x:auto"><table class="pg-vers"><thead><tr><th></th><th>版本</th><th>提交人</th><th>${l[0].dev ? '状态' : '方式'}</th><th>时间</th><th>操作</th></tr></thead><tbody>
     ${l.map(v => `<tr><td><input type="checkbox" data-pgv-pick="${v.key}" aria-label="选中 ${verName(v)}"></td><td><b>${verName(v)}</b>${(v.dev ? v.current : v.live) ? ' <span class="chip accent">当前</span>' : ''}</td><td>${esc(v.requestedBy || '--')}</td><td>${how(v)}</td><td>${fmtTime(v.at)}</td>
       <td class="ops">${act('rollback', v.key, '回滚', noBack(v) || '先勾选这个版本')}${many ? act('compare', v.key, '对比') : ''}</td></tr>`).join('')}
-    </tbody></table></div>` : '';
-  document.getElementById('pg-versions').innerHTML = `${VERS.what.head}${group('生产版本', all.filter(v => !v.dev))}${group('开发版本', all.filter(v => v.dev))}
-    <p class="note">勾选一个版本可以回滚，勾选两个可以对比。两组都保留近 30 天的版本（至少 10 个）。${VERS.devs.length ? '开发版本只有你能看到，回滚它不影响别人。' : ''}${VERS.what.note}</p>`;
+    </tbody></table></div>${verPager(mine.length, pages)}` : `<p class="note">还没有${VTAB.dev ? '开发版本' : '生产版本'}。</p>`;
+  document.getElementById('pg-versions').innerHTML = `${VERS.what.head}<div class="tabs" role="tablist">${tab(false, '生产版本')}${tab(true, '开发版本')}</div>${table}
+    <p class="note">勾选一个版本可以回滚，勾选两个可以对比。保留近 30 天的版本（至少 10 个）。${VTAB.dev ? '开发版本只有你能看到，回滚它不影响别人。' : ''}${VERS.what.note}</p>`;
+}
+function verPager(total, pages) {
+  const p = VTAB.page, b = (to, label, off) => `<button type="button" class="${to === p && !off && label === String(to) ? 'on' : ''}" data-pgv="page" data-v="${to}"${off ? ' disabled' : ''}>${label}</button>`;
+  const near = [];
+  for (let i = 1; i <= pages; i++) if (i === 1 || i === pages || Math.abs(i - p) <= 2) near.push(i); else if (near.at(-1) !== 0) near.push(0);
+  return `<div class="ver-pager"><span>共 ${total} 条</span>${b(1, '首页', p === 1)}${b(p - 1, '上一页', p === 1)}${near.map(i => i ? b(i, String(i)) : '<span>…</span>').join('')}${b(p + 1, '下一页', p === pages)}${b(pages, '尾页', p === pages)}<label>跳至 <input type="number" min="1" max="${pages}" data-pgv-jump> 页</label></div>`;
 }
 // What changed between two versions, file by file. Opened from a row: that version against the live one.
 async function drawCompare(from, to) {
@@ -1326,6 +1345,8 @@ async function drawCompare(from, to) {
 }
 async function versionDo(op, key) {
   if (op === 'list') return drawVersions();
+  if (op === 'tab') { VTAB = { dev: key === 'dev', page: 1 }; return drawVersions(); }
+  if (op === 'page') { VTAB.page = Number(key); return drawVersions(); }
   if (op === 'compare') {
     const two = [...new Set([...PICKS, key])];
     // One alone: against the live version; the live one against the one before it.
@@ -1343,6 +1364,11 @@ async function versionDo(op, key) {
   else toast(v.dev ? (r.dev ? `开发版已换成${verName(v)}` : '它就是现在的生产版，开发版已收起') : r.submitted ? '已提交审核，通过后换成这一版' : '已回滚');
   await reload(r.commandId ? SEL.replace(/[^:]+$/, r.commandId) : SEL);
 }
+addEventListener('keydown', ev => {
+  if (ev.key !== 'Enter' || !ev.target.matches?.('[data-pgv-jump]')) return;
+  ev.preventDefault();
+  if (ev.target.value) versionDo('page', Math.trunc(Number(ev.target.value)) || 1);
+});
 // Published from the bar of a 开发版 open on the right: that frame goes to the published page by itself.
 addEventListener('message', async ev => {
   if (ev.origin !== location.origin || !ev.data || typeof ev.data.amberPagePublished !== 'string') return;
@@ -2040,7 +2066,6 @@ const ICON = {
   info: '<circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4M8 4.9v.1"/>',
   access: '<circle cx="6" cy="5.5" r="2.4"/><path d="M1.8 13.5c.4-2.4 2.1-3.8 4.2-3.8s3.8 1.4 4.2 3.8M10.8 3.4a2.3 2.3 0 0 1 0 4.4M12.4 9.9c1 .6 1.6 1.9 1.8 3.6"/>',
   folder: '<path d="M1.8 4.2V12.6h12.4V5.4H7.6L6.2 3.6H1.8z"/>',
-  dev: '<path d="M5.4 4.6 1.8 8l3.6 3.4M10.6 4.6 14.2 8l-3.6 3.4"/>',
   versions: '<path d="M2.6 5.2A6 6 0 1 1 2 8M2.2 2.6v2.8H5M8 4.8V8l2.2 1.4"/>',
   link: '<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>',
   delete: '<path d="M2.8 4.4h10.4M6.4 4.4V2.8h3.2v1.6M4.2 4.4l.6 8.8h6.4l.6-8.8"/>',
@@ -2060,7 +2085,7 @@ function pageMenu(btn) {
   // In 报表中心 only admins grant, move and delete: others see those greyed out.
   const OFF = '报表中心的页面只有管理员可以操作';
   const may = (on, op, label, cls = '') => on ? item(op, label, cls) : pg.inCenter ? item(op, label, cls + ' off').replace('<button ', `<button disabled title="${OFF}" `) : '';
-  m.innerHTML = item('info', '页面信息') + (pg.hasDev ? item('dev', '打开开发版') : '') + (pg.mine ? item('versions', '版本历史') : '') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
+  m.innerHTML = item('info', '页面信息') + (pg.mine ? item('versions', '版本历史') : '') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
     + item('link', '复制链接') + (pg.canDelete || pg.inCenter ? '<hr>' + may(pg.canDelete, 'delete', '删除', 'danger') : '');
   document.body.appendChild(m);
   btn.classList.add('on');
