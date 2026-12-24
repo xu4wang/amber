@@ -6,3 +6,4 @@ data/
 *.log
 amber-keys.json
 amber-client.json
+.amber-base.json

@@ -63,6 +63,8 @@ export interface CommandRow {
   /** 开发版 (status 'dev'): claimed and trial-run, not live; its creator alone runs it, by hand. Set since then; a
    *  version submitted for review from there (status 'pending') keeps it, and comes back to 'dev' when rejected. */
   devAt?: number;
+  /** Its number among its creator's 开发版s of this app, kept after it was published, replaced or dropped. */
+  devNo?: number;
   /** A 开发版 that passed review and waits to be published (with a page, or on its own). */
   approved?: boolean;
   /** Submitted for review through a page: once approved it waits for the page instead of going live alone. */
@@ -118,6 +120,8 @@ export interface PageRow {
   pending: PagePending | null;
   /** 开发版: an upload to a page other people use, seen by its owner only until they publish it. */
   dev: PageDev | null;
+  /** Every 开发版 saved lately, the latest first; `dev` is one of them, or null once published. */
+  devs: PageDev[];
   /** Versions that have been live (the current one included), the latest to go live first. */
   history: PageVersion[];
   /** What happens to the page once apps it uses pass review. */
@@ -141,10 +145,17 @@ export const KEEP_VERSIONS_MS = 30 * 86400_000;
 /** …and never more than this: each version of a page keeps its files. */
 export const MAX_KEPT_VERSIONS = 100;
 
-export interface PageDev { version: number; apps: string[]; requestedBy: string; machine: string; at: number }
+/** A 开发版 from before they were numbered is the first. */
+function pageDevs(r: Record<string, unknown>): { dev: PageDev | null; devs: PageDev[] } {
+  const one = r.dev_json ? JSON.parse(String(r.dev_json)) as PageDev : null, devs = r.devs_json ? JSON.parse(String(r.devs_json)) as PageDev[] : [];
+  const dev = one && { ...one, n: one.n ?? 1 };
+  return { dev, devs: dev && !devs.length ? [dev] : devs };
+}
+/** `n` = its number among the page's 开发版s (`version` numbers its files, as for any upload). */
+export interface PageDev { n: number; version: number; apps: string[]; requestedBy: string; machine: string; at: number; hash?: string }
 /** `apps` is what the owner confirmed for that version; `by` null = an agent's content-only update; `requestedBy` = the
  *  agent that uploaded it (not known for pages from before versions were kept). */
-export interface PageVersion { version: number; apps: PageApp[]; at: number; by: string | null; how: 'publish' | 'update' | 'rollback'; requestedBy?: string }
+export interface PageVersion { version: number; apps: PageApp[]; at: number; by: string | null; how: 'publish' | 'update' | 'rollback'; requestedBy?: string; hash?: string }
 
 /** Usage of one page app: calls through it (runs) and opens of it. */
 export interface PageUsage { calls: number; ok: number; failed: number; callers: number; lastCallAt: number | null; opens: number; openers: number; lastOpenAt: number | null }
@@ -267,9 +278,13 @@ export class Store {
       ['env_proof', 'TEXT'],             // draft's HMAC proving it came from inside its environment (self-use)
       ['dev_at', 'INTEGER'], ['approved_at', 'INTEGER'], ['hold', 'INTEGER'],   // 开发版 (CommandRow)
       ['live_at', 'INTEGER'], ['live_how', 'TEXT'],
+      ['dev_no', 'INTEGER'],             // its number among its creator's 开发版s of the app; kept when it is one no more
       ['submitted_for', 'TEXT'],         // union id of the person the agent submitted the draft for, if it said so
       ['env_proven', 'TEXT'],            // '1' = the executor confirmed env_proof on the latest successful trial
     ] as const) if (!cols.includes(col)) this.db.exec(`ALTER TABLE commands ADD COLUMN ${col} ${ddl}`);
+    // 开发版s from before they were numbered: a replaced one still has the time it was saved.
+    if (!cols.includes('dev_no')) this.db.exec(`UPDATE commands SET dev_no = x.n FROM (SELECT id i, ROW_NUMBER() OVER (PARTITION BY chat_id, COALESCE(line, name), owner_union_id ORDER BY created_at, rowid) n
+      FROM commands WHERE dev_at IS NOT NULL) x WHERE commands.id = x.i`);
     // One active command per line per chat (#4; a submitted command's line is its name). A new version
     // (draft/pending) may exist next to it (D38). Store installations have lines of their own.
     this.db.exec(`DROP INDEX IF EXISTS commands_active_name;
@@ -449,6 +464,7 @@ export class Store {
     )`);
     const pageCols = (this.db.prepare('PRAGMA table_info(pages)').all() as { name: string }[]).map(c => c.name);
     if (!pageCols.includes('dev_json')) this.db.exec('ALTER TABLE pages ADD COLUMN dev_json TEXT');
+    if (!pageCols.includes('devs_json')) this.db.exec('ALTER TABLE pages ADD COLUMN devs_json TEXT');
     if (!pageCols.includes('history_json')) this.db.exec('ALTER TABLE pages ADD COLUMN history_json TEXT');
     if (!pageCols.includes('release_json')) this.db.exec('ALTER TABLE pages ADD COLUMN release_json TEXT');
     if (!pageCols.includes('title')) this.db.exec('ALTER TABLE pages ADD COLUMN title TEXT');
@@ -569,13 +585,17 @@ export class Store {
       global: Number(r.global ?? 0) === 1,
       line: r.line ? String(r.line) : String(r.name),
       selfApproved: Number(r.self_approved ?? 0) === 1,
-      ...(r.dev_at ? { devAt: Number(r.dev_at) } : {}), ...(r.approved_at ? { approved: true } : {}), ...(r.hold ? { hold: true } : {}),
+      ...(r.dev_at ? { devAt: Number(r.dev_at) } : {}), ...(r.approved_at ? { approved: true } : {}), ...(r.hold ? { hold: true } : {}), ...(r.dev_no ? { devNo: Number(r.dev_no) } : {}),
       ...(r.live_at ? { liveAt: Number(r.live_at), liveHow: r.live_how as LiveHow } : {}),
     };
   }
 
-  /** Saves a claimed version as its creator's 开发版. */
-  setDev(id: string): void { this.db.prepare(`UPDATE commands SET status = 'dev', dev_at = ?, approved_at = NULL, hold = NULL WHERE id = ?`).run(Date.now(), id); }
+  /** Saves a claimed version as its creator's 开发版: the next number, or `no` for one they go back to. */
+  setDev(id: string, no?: number): void {
+    this.db.prepare(`UPDATE commands SET status = 'dev', dev_at = ?, approved_at = NULL, hold = NULL,
+      dev_no = COALESCE(dev_no, ?, (SELECT COALESCE(MAX(o.dev_no), 0) + 1 FROM commands o WHERE o.chat_id = commands.chat_id AND COALESCE(o.line, o.name) = COALESCE(commands.line, commands.name) AND o.owner_union_id = commands.owner_union_id))
+      WHERE id = ?`).run(Date.now(), no ?? null, id);
+  }
   /** Passed review, but waits to be published. */
   setApproved(id: string): void { this.db.prepare(`UPDATE commands SET status = 'dev', approved_at = ?, hold = NULL WHERE id = ?`).run(Date.now(), id); }
   setHold(id: string, v: boolean): void { this.db.prepare('UPDATE commands SET hold = ? WHERE id = ?').run(v ? 1 : null, id); }
@@ -1177,7 +1197,7 @@ export class Store {
       id: String(r.id), name: String(r.name), chatId: String(r.chat_id), chatType: r.chat_type as ScopeType, ownerUnionId: String(r.owner_union_id), ownerOpenId: (r.owner_open_id as string) ?? null,
       access: r.access as PageAccess, members: JSON.parse(String(r.members_json)), apps: JSON.parse(String(r.apps_json)), version: Number(r.version), status: r.status as PageRow['status'],
       pending: r.pending_json ? JSON.parse(String(r.pending_json)) : null,
-      dev: r.dev_json ? JSON.parse(String(r.dev_json)) : null, history: r.history_json ? JSON.parse(String(r.history_json)) : [],
+      ...pageDevs(r), history: r.history_json ? JSON.parse(String(r.history_json)) : [],
       release: r.release_json ? JSON.parse(String(r.release_json)) : null,
       title: (r.title as string) ?? null, description: String(r.description ?? ''),
       createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
@@ -1247,6 +1267,8 @@ export class Store {
       GROUP BY actor_union_id ORDER BY last DESC LIMIT ?`).all(pageId, limit) as Record<string, unknown>[])
       .map(r => ({ unionId: String(r.u), opens: Number(r.n), lastAt: Number(r.last) }));
   }
+  /** The 开发版s kept for the page (`dev`, the one in use, is set with updatePage). */
+  setPageDevs(id: string, devs: PageDev[]): void { this.db.prepare('UPDATE pages SET devs_json = ? WHERE id = ?').run(JSON.stringify(devs), id); }
   insertPage(p: Pick<PageRow, 'id' | 'name' | 'chatId' | 'chatType' | 'ownerUnionId' | 'ownerOpenId' | 'pending'>): void {
     const now = Date.now();
     this.db.prepare(`INSERT INTO pages (id, name, chat_id, chat_type, owner_union_id, owner_open_id, status, pending_json, created_at, updated_at) VALUES (?,?,?,?,?,?,'pending',?,?,?)`)
