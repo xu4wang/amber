@@ -130,7 +130,7 @@ test('folders: members make and rename them, whoever made one removes it; privat
     store.addDir('oc_other1', '财务', alice.unionId);
     assert.equal((await post(carolC, { chatId: 'oc_other1', op: 'add', path: 'x' })).status, 403);
     assert.equal((await post(carolC, { chatId: 'oc_other1', op: 'rename', path: '财务', name: 'x' })).status, 403);
-    assert.equal((await post(carolC, G('move', '财务', { to: '' }))).status, 403, 'moving a whole folder stays with admins');
+    assert.equal((await post(carolC, G('move', '财务', { to: '' }))).status, 403, 'not her folder');
     assert.equal((await post(carolC, { chatId: 'center', op: 'add', path: 'x' })).status, 403);
 
     // A member makes one: the others see it, only its maker (or an admin) may remove it.
@@ -145,6 +145,15 @@ test('folders: members make and rename them, whoever made one removes it; privat
     assert.equal((await post(bobC, G('rename', '运营', { name: '财务' }))).body.error, 'bad_folder', 'no merging by renaming');
     assert.equal((await post(bobC, G('rename', '没有', { name: 'x' }))).body.error, 'bad_folder');
     assert.equal((await post(bobC, G('delete', '运营/月报'))).status, 403);
+    // Moving one, with what is in it, is for whoever made it: in its own group only, never onto another.
+    assert.equal((await post(bobC, G('move', '运营/月报', { to: '' }))).status, 403);
+    assert.equal((await post(carolC, G('move', '运营/月报', { to: '', toChat: 'center' }))).status, 403);
+    assert.equal((await post(carolC, G('move', '运营/月报', { to: '财务/日报' }))).body.path, '财务/日报/月报');
+    assert.ok((await group(carolC)).dirs.includes('运营'), 'the level it left stays');
+    assert.equal((await post(carolC, G('move', '财务/日报/月报', { to: '运营' }))).body.path, '运营/月报');
+    assert.equal((await post(carolC, G('add', '月报'))).body.ok, true);
+    assert.equal((await post(carolC, G('move', '月报', { to: '运营' }))).body.error, 'bad_folder', 'one of that name is there');
+    assert.equal((await post(carolC, G('delete', '月报'))).body.ok, true);
     // Somebody else's app in it moves up, it is not deleted. The level above does not become carol's by that.
     store.setFolder(GROUP, 'line:上账日报', '运营/月报');
     assert.deepEqual((await post(carolC, G('delete', '运营/月报'))).body.moved, 1);
@@ -167,6 +176,9 @@ test('folders: members make and rename them, whoever made one removes it; privat
     assert.deepEqual((await post(bobC, P('rename', '个人', { name: '我的' }))).body.moved, 2);
     const folders = async () => (await see(bobC)).p2p.commands.map((c: any) => c.folder).sort();
     assert.deepEqual(await folders(), ['我的', '我的/明细']);
+    assert.equal((await post(bobC, P('move', '我的', { to: '草稿' }))).body.moved, 2);
+    assert.deepEqual(await folders(), ['草稿/我的', '草稿/我的/明细']);
+    assert.equal((await post(bobC, P('move', '草稿/我的', { to: '' }))).body.path, '我的');
     assert.equal((await post(bobC, P('delete', '我的'))).body.moved, 2);
     assert.deepEqual(await folders(), ['', '明细']);
 

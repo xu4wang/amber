@@ -738,6 +738,7 @@ function select(key, push = true) {
   else if (it.kind === 'audit') auditPane();
   else if (it.kind === 'dirs') dirsPane();
   else if (it.kind === 'page') pagePane(it, PGSEC);
+  else if (it.kind === 'dir') dirMovePane(it);
   else if (it.kind === 'tg') trigPane(it.t);
   else if (it.kind === 'tg-new') trigNewPane();
   else if (it.kind === 'tg-all') trigAllPane();
@@ -770,6 +771,18 @@ function appVerBar(c) {
   return c.devView ? `<div class="app-ver"><b>生产版</b><span>${c.devView.dev === 'pending' ? '有新版本正在审核' : '有未发布的改动'}，${fmtTime(c.devView.devAt)} 修改</span>${b('open', '打开开发版')}</div>` : '';
 }
 
+// 「⋮ › 移动」 of a folder: under another folder of the same tree, with everything in it. Only places it fits (3 levels).
+function dirMovePane({ scope, path }) {
+  const all = [...ITEMS.values()].filter(x => x.kind === 'dir' && x.scope === scope && x.path).map(x => x.path);
+  const own = path.split('/').length, name = path.split('/').pop(), parent = path.split('/').slice(0, -1).join('/');
+  const high = Math.max(...all.filter(p => p === path || p.startsWith(path + '/')).map(p => p.split('/').length)) - own + 1;
+  const to = ['', ...all.sort()].filter(p => p === parent || (p !== path && !p.startsWith(path + '/') && (p ? p.split('/').length : 0) + high <= 3 && !all.includes(p ? p + '/' + name : name)));
+  document.getElementById('pane').innerHTML = `${backBtn}
+    <div class="pane-head"><h1>${esc(name)}</h1><span class="chip">目录</span></div>
+    <div class="where">${esc(scopeName(scope))} / ${esc(path)}</div>
+    <div class="box" style="margin-top:20px"><h3>移动到</h3><div class="field"><span class="examples"><select id="dir-move" style="max-width:300px">${to.map(p => `<option value="${esc(p)}"${p === parent ? ' selected' : ''}>${p ? esc(p.replace(/\//g, ' › ')) : '（最外层）'}</option>`).join('')}</select> <button type="button" class="btn small" data-dir-move="1">移动</button></span></div>
+    <p class="note">目录里的子目录、页面和应用一起移动，谁能使用不变。目录最多 3 层，放不下或已有同名目录的位置不会列出来。</p></div>`;
+}
 // 「⋮ › 移动」 of an app.
 function cmdMovePane({ c, scope }) {
   document.getElementById('pane').innerHTML = `${backBtn}
@@ -1674,6 +1687,19 @@ document.addEventListener('click', async ev => {
     inp.value = '';
     return drawPeople();
   }
+  if (ev.target.closest('[data-dir-move]')) {
+    const it = ITEMS.get(SEL);
+    if (!it || it.kind !== 'dir') return;
+    const r = await post('/web/api/folders', { chatId: it.scope.replace(/^group:/, ''), op: 'move', path: it.path, to: document.getElementById('dir-move').value }).catch(e => ({ ok: false, message: e.message }));
+    if (!r.ok) return alert(r.message || '移动失败');
+    if (it.scope.startsWith('group:')) OPEN.add('groups');
+    OPEN.add(it.scope);
+    let at = it.scope + '/';
+    for (const part of r.path.split('/')) { at += part; OPEN.add(at); at += '/'; }
+    toast('已移动');
+    await reload('d:' + it.scope + '/' + r.path);
+    return;
+  }
   if (ev.target.closest('[data-pg-move]')) {
     const it = ITEMS.get(SEL);
     if (!it || (it.kind !== 'page' && it.kind !== 'cmd')) return;
@@ -2084,7 +2110,7 @@ function pageMenu(btn) {
   const OFF = '报表中心的页面只有管理员可以操作';
   const may = (on, op, label, cls = '') => on ? item(op, label, cls) : pg.inCenter ? item(op, label, cls + ' off').replace('<button ', `<button disabled title="${OFF}" `) : '';
   if (kind === 'dir') m.innerHTML = (path.split('/').length < 3 ? item('add', path ? '新建子目录' : '新建目录') : '')
-    + (path ? item('rename', '重命名') + '<hr>' + (canDelete ? item('delete', '删除', 'danger') : item('delete', '删除', 'danger off').replace('<button ', '<button disabled title="只有建这个目录的人和管理员可以删除" ')) : '');
+    + (path ? item('rename', '重命名') + (canDelete ? item('folder', '移动') : item('folder', '移动', 'off').replace('<button ', '<button disabled title="只有建这个目录的人和管理员可以移动" ')) + '<hr>' + (canDelete ? item('delete', '删除', 'danger') : item('delete', '删除', 'danger off').replace('<button ', '<button disabled title="只有建这个目录的人和管理员可以删除" ')) : '');
   else if (kind === 'cmd') m.innerHTML = c.canManage ? item('folder', '移动') : item('folder', '移动', 'off').replace('<button ', '<button disabled title="只有应用的创建人和管理员可以移动" ');
   else m.innerHTML = item('info', '页面信息') + (pg.mine ? item('versions', '版本历史') : '') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
     + item('link', '复制链接') + (pg.canDelete || pg.inCenter ? '<hr>' + may(pg.canDelete, 'delete', '删除', 'danger') : '');
@@ -2113,6 +2139,7 @@ async function dirMenuDo({ scope, path }, op) {
     return true;
   };
   const parent = path.split('/').slice(0, -1).join('/');
+  if (op === 'folder') return select('d:' + scope + '/' + path);
   if (op === 'delete') {
     if (!confirm(scope === 'center' && !parent ? `删除报表中心的目录「${path}」？目录里要先没有报表。` : `删除目录「${path}」？里面的页面、应用和子目录移到${parent ? `「${parent}」` : '最外层'}，不会删除任何东西。`)) return;
     if (await send({ op, path })) toast('目录已删除');

@@ -607,18 +607,17 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           }
           return json(res, 200, { ok: true, users: out });
         }
-        // Folders: a group's members make and rename them, whoever made one (or an admin) removes it; in 我的私聊 they are
-        // one's own; 报表中心's folders and moving a whole folder are for admins. Removing one moves what is in it up a level.
+        // Folders: a group's members make and rename them, whoever made one (or an admin) moves or removes it; in 我的私聊
+        // they are one's own; 报表中心's folders, and moving a folder there, are for admins. Removing one moves what is in it up a level.
         if (url.pathname === '/web/api/folders') {
           const admin = deps.isAdmin(who.unionId), op = String(body.op ?? '');
           const chatId = body.chatId === 'p2p' ? p2pDirs(who.unionId) : String(body.chatId ?? ''), own = body.chatId === 'p2p';
           if (!own && chatId !== CENTER && !/^oc_[A-Za-z0-9]{1,64}$/.test(chatId)) throw new AmberError('bad_request', '要选一个群');
           if (!admin && !own) {
-            if (chatId === CENTER || op === 'move') throw new AmberError('forbidden', chatId === CENTER ? '只有管理员可以管理报表中心的目录' : '只有管理员可以移动整个目录');
+            if (chatId === CENTER) throw new AmberError('forbidden', '只有管理员可以管理报表中心的目录');
             const member = await deps.isMember(chatId, who.unionId);
             if (member !== true) throw new AmberError('forbidden', member === undefined ? '暂时读不到群成员，请稍后再试' : '只有群成员可以管理这个群的目录');
           }
-          if (own && op === 'move') throw new AmberError('bad_request', '私聊里的目录不能整个移动');
           const path = normFolder(body.path);
           if (op === 'add') {
             if (!path) throw new AmberError('bad_folder', '要填目录名');
@@ -645,16 +644,20 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
             // The whole folder, with its sub-folders and what is in them, under another folder ('' = the top level).
             // Within its own tree it moves; from a group to 报表中心 its pages and made folders move there, keeping the
             // same structure (apps cannot go there: they stay in the group, in the same folders).
-            const toChat = String(body.toChat ?? chatId), toParent = normFolder(body.to);
+            const toChat = own || body.toChat === undefined ? chatId : String(body.toChat), toParent = normFolder(body.to);
+            if (!admin && toChat !== chatId) throw new AmberError('forbidden', '只有管理员可以把目录移到报表中心');
+            if (!admin && !mayRemove(store, chatId, path, who.unionId)) throw new AmberError('forbidden', '只有建这个目录的人和管理员可以移动');
             if (toChat !== chatId && !(toChat === CENTER && chatId !== CENTER)) throw new AmberError('bad_request', '只能在同一个群里移动，或者从群移到报表中心');
             const name = path.split('/').pop()!, to = toParent ? toParent + '/' + name : name;
             if (toChat === chatId && (toParent === path || toParent.startsWith(path + '/'))) throw new AmberError('bad_folder', '不能移到它自己下面');
             if (toChat === chatId && to === path) return json(res, 200, { ok: true, path, moved: 0 });
             const filed = store.filedIn(chatId), under = (f: string) => f === path || f.startsWith(path + '/');
-            const deepest = Math.max(0, ...[...filed.values(), ...store.dirsOf(chatId)].filter(under).map(f => f.split('/').length - path.split('/').length));
+            const deepest = Math.max(0, ...[...filed.values(), ...allDirs(store, chatId)].filter(under).map(f => f.split('/').length - path.split('/').length));
             if (to.split('/').length + deepest > 3) throw new AmberError('bad_folder', '移过去会超过 3 层目录');
             if (toChat === chatId) {
-              const moved = store.moveFolders(chatId, f => movedPath(f, path, to));
+              if (allDirs(store, chatId).has(to)) throw new AmberError('bad_folder', `那里已经有「${to}」这个目录`);
+              const moved = moveTree(store, chatId, f => movedPath(f, path, to));
+              if (parent && !allDirs(store, chatId).has(parent)) store.addDir(chatId, parent);   // the level it left stays
               store.audit(who.unionId, 'folder.move', { chatId, path, to, moved });
               return json(res, 200, { ok: true, path: to, moved });
             }
