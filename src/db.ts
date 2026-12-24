@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import type { PageRequestData, PageRequestRow } from './page-requests.ts';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -408,6 +409,15 @@ export class Store {
       updated_at INTEGER NOT NULL
     )`);
     this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS pages_chat_name ON pages(chat_id, name) WHERE status != 'deleted'`);
+    // Requests to open pages (page-requests.ts), as they were when Amber first read them; only the approval's status changes.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS page_requests (
+      instance TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      data_json TEXT NOT NULL,
+      commented_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`);
     // Triggers: events are written first, then each matching trigger gets a delivery that is retried until done.
     this.db.exec(`CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL)`);
     this.db.exec(`CREATE TABLE IF NOT EXISTS triggers (
@@ -1175,6 +1185,21 @@ export class Store {
     set('updated_at', Date.now());
     this.db.prepare(`UPDATE pages SET ${cols.join(', ')} WHERE id = ?`).run(...args, id);
   }
+
+  // ---------- requests to open pages
+
+  getPageRequest(instance: string): PageRequestRow | undefined {
+    const r = this.db.prepare('SELECT * FROM page_requests WHERE instance = ?').get(instance) as Record<string, unknown> | undefined;
+    return r && { instance: String(r.instance), status: String(r.status), data: JSON.parse(String(r.data_json)), commentedAt: r.commented_at == null ? null : Number(r.commented_at), createdAt: Number(r.created_at), updatedAt: Number(r.updated_at) };
+  }
+  /** Still being approved. */
+  openPageRequests(): string[] { return (this.db.prepare(`SELECT instance FROM page_requests WHERE status = 'PENDING'`).all() as { instance: string }[]).map(r => r.instance); }
+  insertPageRequest(instance: string, status: string, data: PageRequestData): void {
+    const now = Date.now();
+    this.db.prepare('INSERT INTO page_requests (instance, status, data_json, created_at, updated_at) VALUES (?,?,?,?,?)').run(instance, status, JSON.stringify(data), now, now);
+  }
+  setPageRequestStatus(instance: string, status: string): void { this.db.prepare('UPDATE page_requests SET status = ?, updated_at = ? WHERE instance = ?').run(status, Date.now(), instance); }
+  setPageRequestCommented(instance: string): void { const now = Date.now(); this.db.prepare('UPDATE page_requests SET commented_at = ?, updated_at = ? WHERE instance = ?').run(now, now, instance); }
 
   // ---------- events and triggers
 

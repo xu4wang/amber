@@ -1,0 +1,196 @@
+// Requests to open pages, made in a Feishu approval of their own (config `pageRequests`). Anyone may ask, for themselves or
+// for others: the approval goes to the asker's own approvers, so Amber does not check who asks. Amber reads each request from Feishu, finds the pages it names and what
+// their apps need from services (`requires`), and keeps that as it was when the request came in: later steps go by this
+// record, not by what the pages have become. Nothing here gives anyone access.
+import type * as lark from '@larksuiteoapi/node-sdk';
+import type { CommandRow, PageRow, Store } from './db.ts';
+
+export interface PageRequestConfig {
+  /** approval_code of the approval definition. */
+  code: string;
+  /** Widget ids in its form: text (page names), contacts (who is to open them). */
+  pagesField: string; peopleField: string;
+  /** open_id of the person findings are posted as (Feishu has no comments by apps). Unset = nothing is posted. */
+  commentAs?: string;
+}
+
+export interface RequestedPage {
+  id: string; name: string; label: string; version: number; ownerUnionId: string;
+  apps: { name: string; commandId: string; specHash: string }[];
+  /** What the apps declare they need, by service. */
+  requires: Record<string, string[]>;
+  /** Apps calling a service that asks for declarations, from before it did. */
+  undeclared: { app: string; commandId: string; service: string }[];
+}
+export interface PageRequestData {
+  initiator: string | null;
+  people: string[];
+  pages: RequestedPage[];
+  /** Why the request cannot go on as filled in; it has to be submitted again. */
+  problems: string[];
+}
+export interface PageRequestRow { instance: string; status: string; data: PageRequestData; commentedAt: number | null; createdAt: number; updatedAt: number }
+
+export const PAGE_REQUEST_OPEN = 'PENDING';
+const MAX_PAGES = 20, MAX_PEOPLE = 50;
+/** How far back requests are looked for: long enough to catch up after Amber was down over a long weekend. */
+const LOOKBACK_MS = 7 * 24 * 3600_000;
+const COMMENT_MAX = 3000;
+
+export function pageRequestsOf(v: unknown): PageRequestConfig {
+  const o = (v ?? {}) as Record<string, unknown>;
+  const need = ['code', 'pagesField', 'peopleField'];
+  const bad = need.filter(k => typeof o[k] !== 'string' || !(o[k] as string).trim());
+  if (bad.length) throw new Error(`config.json: pageRequests needs ${bad.join(', ')}`);
+  if (o.commentAs !== undefined && (typeof o.commentAs !== 'string' || !/^ou_[A-Za-z0-9]+$/.test(o.commentAs))) throw new Error('config.json: pageRequests.commentAs must be an open_id');
+  return o as unknown as PageRequestConfig;
+}
+
+/** Page names as typed: separated by commas (either kind) or line breaks. */
+export const splitNames = (text: string): string[] => [...new Set(text.split(/[，,\r\n]+/).map(s => s.trim()).filter(Boolean))];
+
+export interface PageRequestDeps {
+  /** What people see the page called. */
+  label(p: PageRow): string;
+  resolveApp(p: PageRow, name: string): CommandRow;
+  /** Services that ask apps to declare what they need. */
+  declaring(): string[];
+}
+
+const log = (...a: unknown[]) => console.log(new Date().toISOString(), '[page-requests]', ...a);
+
+export class PageRequests {
+  private client: lark.Client;
+  private store: Store;
+  private cfg: PageRequestConfig;
+  private deps: PageRequestDeps;
+  private busy = new Map<string, Promise<void>>();
+
+  constructor(client: lark.Client, store: Store, cfg: PageRequestConfig, deps: PageRequestDeps) {
+    this.client = client; this.store = store; this.cfg = cfg; this.deps = deps;
+  }
+
+  private async req(method: string, url: string, params?: Record<string, unknown>, data?: unknown): Promise<any> {
+    try { return (await (this.client as any).request({ method, url, params, data }))?.data ?? {}; }
+    catch (e: any) { const d = e?.response?.data; throw new Error(`${url} → ${d?.code ?? ''} ${d?.msg ?? e?.message}`); }
+  }
+
+  /** Feishu does not push approval changes over the long connection, so Amber looks: new requests, and open ones. */
+  async poll(now = Date.now()): Promise<void> {
+    const codes = new Set(this.store.openPageRequests());
+    let token: string | undefined;
+    for (let i = 0; i < 50; i++) {
+      const d = await this.req('GET', '/open-apis/approval/v4/instances', { approval_code: this.cfg.code, start_time: String(now - LOOKBACK_MS), end_time: String(now), page_size: 100, ...(token ? { page_token: token } : {}) });
+      for (const c of d.instance_code_list ?? []) if (!this.store.getPageRequest(String(c))) codes.add(String(c));
+      if (!d.has_more || !d.page_token) break;
+      token = d.page_token;
+    }
+    for (const c of codes) await this.sync(c).catch(e => log('request not read, will retry', c, (e as Error).message));
+  }
+
+  /** Reads one request from Feishu. One at a time per request: a slow read and the next poll must not both record it. */
+  sync(instance: string): Promise<void> {
+    const running = this.busy.get(instance);
+    if (running) return running;
+    const p = this.syncOne(instance).finally(() => this.busy.delete(instance));
+    this.busy.set(instance, p);
+    return p;
+  }
+
+  private async syncOne(instance: string): Promise<void> {
+    const d = await this.req('GET', `/open-apis/approval/v4/instances/${encodeURIComponent(instance)}`, { user_id_type: 'open_id' });
+    if (d.approval_code !== this.cfg.code) { log('not a page request', instance); return; }
+    const status = d.reverted ? 'REVERTED' : String(d.status ?? '');
+    let row = this.store.getPageRequest(instance);
+    if (!row) {
+      // Anything Feishu fails to answer throws and is read again; only what the request itself says is recorded.
+      const data = await this.read(d);
+      this.store.insertPageRequest(instance, status, data);
+      this.store.audit(data.initiator, 'page.request', { instance, status, people: data.people, pages: data.pages.map(p => ({ id: p.id, name: p.name, version: p.version })), problems: data.problems });
+      row = this.store.getPageRequest(instance)!;
+    } else if (row.status !== status) {
+      this.store.setPageRequestStatus(instance, status);
+      this.store.audit(null, 'page.request_status', { instance, from: row.status, to: status });
+      row = { ...row, status };
+    }
+    if (this.cfg.commentAs && !row.commentedAt && row.status === PAGE_REQUEST_OPEN) {
+      await this.req('POST', `/open-apis/approval/v4/instances/${encodeURIComponent(instance)}/comments`, { user_id_type: 'open_id', user_id: this.cfg.commentAs }, { content: JSON.stringify({ text: findings(row.data), files: [] }) });
+      this.store.setPageRequestCommented(instance);
+    }
+  }
+
+  private async unionOf(openId: string): Promise<string> {
+    const r = await (this.client as any).contact.v3.user.get({ path: { user_id: openId }, params: { user_id_type: 'open_id' } });
+    const u = r?.data?.user?.union_id;
+    if (!u) throw new Error(`no union_id for ${openId}`);
+    return u;
+  }
+
+  private async read(d: any): Promise<PageRequestData> {
+    const problems: string[] = [];
+    let form: any[] = [];
+    try { const f = JSON.parse(d.form ?? '[]'); if (Array.isArray(f)) form = f; } catch { /* reported as missing fields below */ }
+    const field = (id: string) => form.find(w => w?.id === id);
+
+    const initiator = d.open_id ? await this.unionOf(String(d.open_id)) : null;
+    if (!initiator) problems.push('没有读到发起人');
+
+    const picked = field(this.cfg.peopleField)?.open_ids;
+    const openIds = Array.isArray(picked) ? [...new Set(picked.map(String))] : [];
+    const people: string[] = [];
+    if (!openIds.length) problems.push('没有读到被授权的人员');
+    else if (openIds.length > MAX_PEOPLE) problems.push(`一张单最多加 ${MAX_PEOPLE} 个人`);
+    else for (const o of openIds) people.push(await this.unionOf(o));
+
+    const typed = field(this.cfg.pagesField)?.value;
+    const names = splitNames(typeof typed === 'string' ? typed : '');
+    const pages: RequestedPage[] = [];
+    if (!names.length) problems.push('没有读到报表名称');
+    else if (names.length > MAX_PAGES) problems.push(`一张单最多填 ${MAX_PAGES} 张报表`);
+    else {
+      const live = this.store.listPages().filter(p => p.status === 'active');
+      for (const n of names) {
+        const hits = live.filter(p => p.name === n || this.deps.label(p) === n);
+        if (!hits.length) problems.push(`没有找到报表「${short(n)}」，请核对名称`);
+        else if (hits.length > 1) problems.push(`有 ${hits.length} 张报表都叫「${short(n)}」，分不出是哪一张`);
+        else if (!pages.some(p => p.id === hits[0].id)) pages.push(this.describe(hits[0], problems));
+      }
+    }
+    return { initiator, people, pages, problems };
+  }
+
+  private describe(p: PageRow, problems: string[]): RequestedPage {
+    const out: RequestedPage = { id: p.id, name: p.name, label: this.deps.label(p), version: p.version, ownerUnionId: p.ownerUnionId, apps: [], requires: {}, undeclared: [] };
+    for (const a of p.apps) {
+      let c: CommandRow;
+      try { c = this.deps.resolveApp(p, a.name); } catch { problems.push(`报表「${short(out.label)}」用到的应用「${short(a.name)}」已经不可用，请联系创建人`); continue; }
+      out.apps.push({ name: c.name, commandId: c.id, specHash: c.specHash });
+      for (const s of this.deps.declaring()) {
+        const use = c.script.services?.[s];
+        if (!use) continue;
+        if (!use.requires) out.undeclared.push({ app: c.name, commandId: c.id, service: s });
+        else out.requires[s] = [...new Set([...(out.requires[s] ?? []), ...use.requires])];
+      }
+    }
+    return out;
+  }
+}
+
+/** Typed by people and echoed into an approval others read: one line, not too long. */
+const short = (s: string) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > 60 ? `${t.slice(0, 60)}…` : t; };
+
+/** The comment on the approval: what was found, for the people deciding. */
+export function findings(d: PageRequestData): string {
+  const lines: string[] = [];
+  if (d.problems.length) lines.push('【Amber 检查】这张单不能按现在填的内容处理，请拒绝后重新提交：', ...d.problems.map(p => `- ${p}`));
+  else lines.push('【Amber 检查】报表和人员都已核对。');
+  for (const p of d.pages) {
+    const names = [...new Set(Object.values(p.requires).flat())];
+    lines.push('', `报表「${short(p.label)}」`);
+    if (names.length) lines.push(`用到的表：${names.join('、')}`);
+    if (p.undeclared.length) lines.push(`这些应用没有声明用到的表，还不能确定：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
+    if (!names.length && !p.undeclared.length) lines.push('不查数据表');
+  }
+  const text = lines.join('\n');
+  return text.length > COMMENT_MAX ? `${text.slice(0, COMMENT_MAX)}\n……（内容太长，后面的省略）` : text;
+}

@@ -1,3 +1,4 @@
+import { pageRequestsOf, type PageRequestConfig } from './page-requests.ts';
 import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -29,6 +30,8 @@ export interface AmberConfig {
   machines: Record<string, string>;
   approval?: { code: string; reviewNodeId: string; formFieldId: string };
   wiki?: { spaceId: string; parentNodeToken: string; baseUrl: string };
+  /** The approval in which people ask to open pages (src/page-requests.ts). Unset = Amber reads no such requests. */
+  pageRequests?: PageRequestConfig;
   /** Time zones offered for schedules; the first is the default. Empty = the server's own time zone. */
   timezones: { tz: string; label: string }[];
   /** Public address of the website (D34), used in login links. */
@@ -80,6 +83,7 @@ export function loadConfig(): AmberConfig {
     machines: fileCfg.machines && typeof fileCfg.machines === 'object' ? fileCfg.machines : { '127.0.0.1': 'local' },
     approval: fileCfg.approval,
     wiki: fileCfg.wiki,
+    ...(fileCfg.pageRequests !== undefined ? { pageRequests: pageRequestsOf(fileCfg.pageRequests) } : {}),
     timezones: Array.isArray(fileCfg.timezones) ? fileCfg.timezones : [],
     webBaseUrl: String(fileCfg.webBaseUrl ?? `http://localhost:${process.env.AMBER_WEB_PORT ?? 7342}`).replace(/\/$/, ''),
     ...(fileCfg.pagesBaseUrl ? { pagesBaseUrl: String(fileCfg.pagesBaseUrl).replace(/\/$/, '') } : {}),

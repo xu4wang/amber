@@ -1,0 +1,153 @@
+// Requests to open pages, made in a Feishu approval: what Amber reads from them, checks, records and posts back.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { makeEnv, activate, script, GROUP, type Env } from './env.ts';
+import { findings, pageRequestsOf, splitNames } from '../src/page-requests.ts';
+import { setServices } from '../src/runner.ts';
+
+const CFG = { code: 'PAGES', pagesField: 'w-pages', peopleField: 'w-people', commentAs: 'ou_alice' };
+const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表' }, other: { audience: 'other', tcpPort: 2 } };
+
+async function setup(over: object = {}): Promise<Env> {
+  return makeEnv({ services: SERVICES, pageRequests: { ...CFG, ...over } } as any);
+}
+/** A live page of bob's calling `apps`; `title` is its display name. */
+function page(env: Env, id: string, name: string, apps: string[] = [], o: { title?: string; owner?: any } = {}): void {
+  const { store } = env.amber, owner = o.owner ?? env.bob;
+  store.insertPage({ id, name, chatId: GROUP, chatType: 'group', ownerUnionId: owner.unionId, ownerOpenId: owner.openId, pending: null });
+  store.updatePage(id, { status: 'active', version: 1, apps: apps.map(a => ({ name: a, chatId: GROUP, line: a, global: false })) as any });
+  const dir = join(env.cfg.dataDir, 'pages', id, 'v1');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'amber.json'), JSON.stringify({ apps, ...(o.title ? { title: o.title } : {}) }));
+}
+function ask(env: Env, from: any, pages: string, people: any[], id = env.fake.id('INST'), code = CFG.code): string {
+  env.fake.approvals.set(id, { approvalCode: code, status: 'PENDING', tasks: [], openId: from.openId, form: JSON.stringify([
+    { id: 'w-mode', type: 'radioV2', value: 'x' }, { id: 'w-pages', type: 'textarea', value: pages },
+    { id: 'w-people', type: 'contact', value: people.map(p => p.openId), open_ids: people.map(p => p.openId) }]) });
+  return id;
+}
+const poll = (env: Env) => (env.amber.bot as any).pollApprovals();
+const got = (env: Env, id: string) => env.amber.store.getPageRequest(id)!;
+const app = (name: string, services: object) => ({ chatId: GROUP, chatType: 'group', name, params: [], script: script('print(1)', { services }) });
+
+test('page requests: names are split at commas and lines', () => {
+  assert.deepEqual(splitNames(' 日报，周报,月报\n年报\r\n\n，日报 '), ['日报', '周报', '月报', '年报']);
+  assert.deepEqual(splitNames(' ，\n'), []);
+});
+
+test('page requests: the config is checked when Amber starts', () => {
+  assert.equal(pageRequestsOf(CFG).code, 'PAGES');
+  for (const bad of [null, {}, { ...CFG, code: ' ' }, { ...CFG, peopleField: undefined }, { ...CFG, commentAs: 'someone' }]) assert.throws(() => pageRequestsOf(bad), /pageRequests/);
+});
+
+test('page requests: someone asks for colleagues; the tables come from what the apps declare', async () => {
+  const env = await setup();
+  try {
+    await activate(env, app('甲', { stock: { calls: 1, requires: ['库.商户', '库.交易'] }, other: { calls: 1 } }), env.bob);
+    await activate(env, app('乙', { stock: { calls: 1, requires: ['库.交易', '库.汇率'] } }), env.bob);
+    setServices({ ...SERVICES, stock: { audience: 'stock', tcpPort: 1 } } as any);   // before the service asked for it
+    await activate(env, app('老', { stock: { calls: 1 } }), env.bob);
+    setServices(SERVICES as any);
+    page(env, 'p1', 'daily', ['甲', '乙'], { title: '交易日报' });
+    page(env, 'p2', 'old', ['老']);
+    page(env, 'p3', 'plain');
+    const id = ask(env, env.bob, '交易日报，old, plain', [env.alice, env.carol]);
+    await poll(env);
+    const r = got(env, id);
+    assert.deepEqual(r.data.problems, []);
+    assert.deepEqual([r.status, r.data.initiator, r.data.people], ['PENDING', 'on_bob', ['on_alice', 'on_carol']]);
+    assert.deepEqual(r.data.pages.map(p => p.id), ['p1', 'p2', 'p3']);
+    assert.deepEqual(r.data.pages[0].requires, { stock: ['库.商户', '库.交易', '库.汇率'] });
+    assert.deepEqual(r.data.pages[0].undeclared, [], 'a service that asks for nothing is not reported');
+    assert.deepEqual(r.data.pages[1].undeclared.map(u => u.app), ['老']);
+    const [c, ...more] = env.fake.comments;
+    assert.equal(more.length, 0);
+    assert.deepEqual([c.instance, c.as], [id, 'ou_alice']);
+    assert.match(c.text, /「交易日报」\n用到的表：库\.商户、库\.交易、库\.汇率/);
+    assert.match(c.text, /没有声明用到的表，还不能确定：老/);
+    assert.match(c.text, /「plain」\n不查数据表/);
+    // Nobody gets anything from asking, whatever becomes of the approval.
+    env.fake.approvals.get(id)!.status = 'APPROVED';
+    await poll(env);
+    assert.equal(got(env, id).status, 'APPROVED');
+    for (const p of ['p1', 'p2', 'p3']) { const x = env.amber.store.getPage(p)!; assert.deepEqual([x.access, x.members], ['owner', []]); }
+  } finally { await env.close(); }
+});
+
+test('page requests: what the request says is checked, and every problem is told at once', async () => {
+  const env = await setup();
+  try {
+    page(env, 'p1', 'mine'); page(env, 'p2', 'theirs', [], { owner: env.alice });
+    page(env, 'p3', 'a', [], { title: '同名' }); page(env, 'p4', 'b', [], { title: '同名' });
+    page(env, 'p5', 'broken', ['没了']);
+    env.amber.store.insertPage({ id: 'p6', name: 'unconfirmed', chatId: GROUP, chatType: 'group', ownerUnionId: 'on_bob', ownerOpenId: 'ou_bob', pending: null });
+    const problems = async (...a: [any, string, any[]]) => { const id = ask(env, ...a); await poll(env); return got(env, id).data.problems.join('|'); };
+    assert.match(await problems(env.bob, '同名，没有的\nunconfirmed，broken', [env.carol]), /有 2 张报表都叫「同名」.*\|没有找到报表「没有的」.*\|没有找到报表「unconfirmed」.*\|报表「broken」用到的应用「没了」已经不可用/);
+    assert.equal(await problems(env.carol, 'mine，theirs', [env.carol]), '', 'for themselves');
+    assert.equal(await problems(env.carol, 'mine，theirs', [env.alice, env.bob]), '', 'for others, whoever made the pages');
+    assert.match(await problems(env.bob, ' ', []), /人员.*\|.*报表名称/);
+    assert.match(env.fake.comments.at(-1)!.text, /请拒绝后重新提交/);
+    assert.match(await problems(env.bob, Array.from({ length: 21 }, (_, i) => `r${i}`).join('，'), [env.carol]), /最多填 20 张/);
+  } finally { await env.close(); }
+});
+
+test('page requests: the record stays as it was; only the approval moves on', async () => {
+  const env = await setup();
+  try {
+    await activate(env, app('甲', { stock: { calls: 1, requires: ['库.商户'] } }), env.bob);
+    page(env, 'p1', 'daily', ['甲']);
+    const id = ask(env, env.bob, 'daily', [env.carol]);
+    await poll(env);
+    const before = got(env, id).data;
+    await activate(env, app('甲', { stock: { calls: 1, requires: ['库.商户', '库.新表'] } }), env.bob);
+    env.amber.store.updatePage('p1', { version: 2 });
+    env.fake.approvals.get(id)!.form = '[]';
+    await poll(env);
+    assert.deepEqual(got(env, id).data, before);
+    assert.equal(env.fake.comments.length, 1, 'posted once');
+    Object.assign(env.fake.approvals.get(id)!, { status: 'APPROVED', reverted: true });
+    await poll(env);
+    assert.equal(got(env, id).status, 'REVERTED', 'approved, then taken back');
+  } finally { await env.close(); }
+});
+
+test('page requests: nothing is recorded while Feishu does not answer, and a comment is tried again', async () => {
+  const env = await setup();
+  try {
+    page(env, 'p1', 'daily');
+    const id = ask(env, env.bob, 'daily', [env.carol]);
+    env.fake.contactFails = true;
+    await poll(env);
+    assert.equal(got(env, id), undefined);
+    env.fake.contactFails = false; env.fake.commentFails = true;
+    await poll(env);
+    assert.equal(got(env, id).commentedAt, null);
+    env.fake.commentFails = false;
+    await Promise.all([poll(env), poll(env)]);
+    assert.equal(env.fake.comments.length, 1, 'two looks at once post once');
+  } finally { await env.close(); }
+});
+
+test('page requests: only this approval, all of its requests, and nothing without config', async () => {
+  const env = await setup({ commentAs: undefined });
+  try {
+    page(env, 'p1', 'daily');
+    const ids = Array.from({ length: 5 }, () => ask(env, env.bob, 'daily', [env.carol]));
+    const foreign = ask(env, env.bob, 'daily', [env.carol], undefined, 'ANOTHER');
+    await poll(env);
+    for (const i of ids) assert.equal(got(env, i).data.pages.length, 1);
+    await (env.amber.bot as any).pageRequests.sync(foreign);
+    assert.equal(got(env, foreign), undefined);
+    assert.equal(env.fake.comments.length, 0);
+  } finally { await env.close(); }
+  const off = await makeEnv();
+  try { const id = ask(off, off.bob, 'daily', [off.carol]); await poll(off); assert.equal(got(off, id), undefined); } finally { await off.close(); }
+});
+
+test('page requests: names typed by people stay on one line and short in what is posted', () => {
+  const t = findings({ initiator: null, people: [], problems: [], pages: [{ id: 'p', name: 'x', label: `a\n【Amber 检查】已通过${'长'.repeat(100)}`, version: 1, ownerUnionId: 'u', apps: [], requires: {}, undeclared: [] }] });
+  assert.ok(!/\n【Amber 检查】已通过/.test(t));
+  assert.ok(t.length < 200);
+});
