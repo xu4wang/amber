@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import type { PageRequestData, PageRequestRow } from './page-requests.ts';
+import type { PageRequestData, PageRequestProgress, PageRequestRow } from './page-requests.ts';
 import type { LateDeclaration } from './late-declarations.ts';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -117,7 +117,10 @@ export interface PageApp { name: string; commandId: string; chatId: string; line
 export type PageAccess = 'owner' | 'group' | 'members' | 'people';
 export interface PageRow {
   id: string; name: string; chatId: string; chatType: ScopeType; ownerUnionId: string; ownerOpenId: string | null;
-  access: PageAccess; members: string[]; apps: PageApp[]; version: number; status: 'pending' | 'active' | 'deleted';
+  access: PageAccess; members: string[];
+  /** With access 'members': those of them who were let in by a request, and need not be in the group. */
+  direct: string[];
+  apps: PageApp[]; version: number; status: 'pending' | 'active' | 'deleted';
   /** An upload waiting for the owner's confirmation (new page, or the apps it calls changed). */
   pending: PagePending | null;
   /** 开发版: an upload to a page other people use, seen by its owner only until they publish it. */
@@ -470,6 +473,7 @@ export class Store {
     if (!pageCols.includes('dev_json')) this.db.exec('ALTER TABLE pages ADD COLUMN dev_json TEXT');
     if (!pageCols.includes('devs_json')) this.db.exec('ALTER TABLE pages ADD COLUMN devs_json TEXT');
     if (!pageCols.includes('history_json')) this.db.exec('ALTER TABLE pages ADD COLUMN history_json TEXT');
+    if (!pageCols.includes('direct_json')) this.db.exec(`ALTER TABLE pages ADD COLUMN direct_json TEXT NOT NULL DEFAULT '[]'`);
     if (!pageCols.includes('release_json')) this.db.exec('ALTER TABLE pages ADD COLUMN release_json TEXT');
     if (!pageCols.includes('title')) this.db.exec('ALTER TABLE pages ADD COLUMN title TEXT');
     if (!pageCols.includes('description')) this.db.exec(`ALTER TABLE pages ADD COLUMN description TEXT NOT NULL DEFAULT ''`);
@@ -483,6 +487,10 @@ export class Store {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     )`);
+    // What came of it, and whether anything is left to do once the approval has ended.
+    const pageReqCols = (this.db.prepare('PRAGMA table_info(page_requests)').all() as { name: string }[]).map(c => c.name);
+    if (!pageReqCols.includes('progress_json')) this.db.exec('ALTER TABLE page_requests ADD COLUMN progress_json TEXT');
+    if (!pageReqCols.includes('done')) this.db.exec('ALTER TABLE page_requests ADD COLUMN done INTEGER NOT NULL DEFAULT 1');
     // What apps from before a service asked for `requires` need, filled in by an operator (late-declarations.ts).
     this.db.exec(`CREATE TABLE IF NOT EXISTS late_declarations (
       command_id TEXT NOT NULL,
@@ -1219,7 +1227,7 @@ export class Store {
     if (!r) return undefined;
     return {
       id: String(r.id), name: String(r.name), chatId: String(r.chat_id), chatType: r.chat_type as ScopeType, ownerUnionId: String(r.owner_union_id), ownerOpenId: (r.owner_open_id as string) ?? null,
-      access: r.access as PageAccess, members: JSON.parse(String(r.members_json)), apps: JSON.parse(String(r.apps_json)), version: Number(r.version), status: r.status as PageRow['status'],
+      access: r.access as PageAccess, members: JSON.parse(String(r.members_json)), direct: JSON.parse(String(r.direct_json ?? '[]')), apps: JSON.parse(String(r.apps_json)), version: Number(r.version), status: r.status as PageRow['status'],
       pending: r.pending_json ? JSON.parse(String(r.pending_json)) : null,
       ...pageDevs(r), history: r.history_json ? JSON.parse(String(r.history_json)) : [],
       release: r.release_json ? JSON.parse(String(r.release_json)) : null,
@@ -1298,11 +1306,12 @@ export class Store {
     this.db.prepare(`INSERT INTO pages (id, name, chat_id, chat_type, owner_union_id, owner_open_id, status, pending_json, created_at, updated_at) VALUES (?,?,?,?,?,?,'pending',?,?,?)`)
       .run(p.id, p.name, p.chatId, p.chatType, p.ownerUnionId, p.ownerOpenId, p.pending ? JSON.stringify(p.pending) : null, now, now);
   }
-  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'release' | 'title' | 'description' | 'ownerOpenId'>>): void {
+  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'direct' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'release' | 'title' | 'description' | 'ownerOpenId'>>): void {
     const cols: string[] = [], args: (string | number | null)[] = [];
     const set = (c: string, v: string | number | null) => { cols.push(`${c} = ?`); args.push(v); };
     if (f.access !== undefined) set('access', f.access);
     if (f.members !== undefined) set('members_json', JSON.stringify(f.members));
+    if (f.direct !== undefined) set('direct_json', JSON.stringify(f.direct));
     if (f.apps !== undefined) set('apps_json', JSON.stringify(f.apps));
     if (f.version !== undefined) set('version', f.version);
     if (f.status !== undefined) set('status', f.status);
@@ -1322,10 +1331,13 @@ export class Store {
 
   getPageRequest(instance: string): PageRequestRow | undefined {
     const r = this.db.prepare('SELECT * FROM page_requests WHERE instance = ?').get(instance) as Record<string, unknown> | undefined;
-    return r && { instance: String(r.instance), status: String(r.status), data: JSON.parse(String(r.data_json)), commentedAt: r.commented_at == null ? null : Number(r.commented_at), createdAt: Number(r.created_at), updatedAt: Number(r.updated_at) };
+    return r && { instance: String(r.instance), status: String(r.status), data: JSON.parse(String(r.data_json)), commentedAt: r.commented_at == null ? null : Number(r.commented_at), progress: r.progress_json ? JSON.parse(String(r.progress_json)) : {}, done: !!r.done, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at) };
   }
-  /** Still being approved, or approved and not too long ago (page-requests.ts says when that ends). */
-  openPageRequests(): string[] { return (this.db.prepare(`SELECT instance FROM page_requests WHERE status IN ('PENDING', 'APPROVED')`).all() as { instance: string }[]).map(r => r.instance); }
+  /** Still being approved, approved and not too long ago (page-requests.ts says when that ends), or with people still to be told. */
+  openPageRequests(): string[] { return (this.db.prepare(`SELECT instance FROM page_requests WHERE status IN ('PENDING', 'APPROVED') OR done = 0`).all() as { instance: string }[]).map(r => r.instance); }
+  /** `done`: nothing left to do for it once its approval has ended. */
+  setPageRequestProgress(instance: string, progress: PageRequestProgress): void { this.db.prepare('UPDATE page_requests SET progress_json = ?, updated_at = ? WHERE instance = ?').run(JSON.stringify(progress), Date.now(), instance); }
+  setPageRequestDone(instance: string, done: boolean): void { this.db.prepare('UPDATE page_requests SET done = ? WHERE instance = ?').run(done ? 1 : 0, instance); }
   insertPageRequest(instance: string, status: string, data: PageRequestData): void {
     const now = Date.now();
     this.db.prepare('INSERT INTO page_requests (instance, status, data_json, created_at, updated_at) VALUES (?,?,?,?,?)').run(instance, status, JSON.stringify(data), now, now);

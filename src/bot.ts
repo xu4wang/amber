@@ -1,6 +1,6 @@
 import * as lark from '@larksuiteoapi/node-sdk';
 import { PageService } from './pages.ts';
-import { PageRequests } from './page-requests.ts';
+import { PageRequests, requestFormUrl } from './page-requests.ts';
 import { TriggerService } from './triggers.ts';
 import { emitEvent, appEvent } from './events.ts';
 import { randomUUID } from 'node:crypto';
@@ -130,7 +130,9 @@ export class AmberBot {
     if (cfg.pageRequests) this.pageRequests = new PageRequests(this.client, store, cfg.pageRequests, {
       label: p => this.pages.label(p), resolveApp: (p, n) => this.pages.resolveApp(p, n), embedded: p => this.pages.embedded(p),
       declaring: () => Object.entries(cfg.services).filter(([, d]) => d.requires).map(([n]) => n),
+      open: (ids, people, by) => this.pages.open(ids, people, by), url: p => this.pages.url(p as any), nameOf: u => this.nameOf(u), send: (to, card, once) => this.flow.send(to, card, once),
     });
+    if (cfg.pageRequests?.required) this.pages.requestUrl = requestFormUrl(cfg.pageRequests.formId);
     this.scheduler = new Scheduler(store, deps);
     this.agent.scheduler = this.scheduler;
     this.flow.isListed = c => !!this.apps.appOfOriginal(c);
@@ -1266,6 +1268,14 @@ export class AmberBot {
         log('executor decision', value.a, value.e, r.message);
         if (!r.ok || !r.row) return { toast: { type: 'error', content: r.message } };
         return raw(executorDecidedCard(r.row, (await this.nameOf(caller.unionId)) ?? '管理员'));
+      }
+      if (value.a === 'preq_ok' && this.pageRequests) {
+        this.pageRequests.confirm(String(value.i), caller, String(value.l));
+        return raw(closedCard('已确认', 'green', '约 1 分钟内把人加进报表名单，Amber 会通知发起人和看报表的人。'));
+      }
+      if (value.a === 'preq_stop' && this.pageRequests) {
+        this.pageRequests.stop(String(value.i), caller, this.isAdmin(caller.unionId));
+        return raw(closedCard('报表审批已停止', 'grey', '不会把人加进报表名单，Amber 会告诉发起人。审批单还在飞书里，可以在那里拒绝或办理，都不会再加人。'));
       }
       if (value.a === 'exe_rv') {
         if (!this.isAdmin(caller.unionId)) return { toast: { type: 'error', content: '只有管理员可以撤销执行端' } };

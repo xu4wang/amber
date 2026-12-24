@@ -10,7 +10,7 @@ export class FakeFeishu {
   sent: Sent[] = [];
   patches: { id: string; card: any }[] = [];
   images = new Map<string, Buffer>();
-  approvals = new Map<string, { approvalCode: string; status: string; tasks: { open_id: string; status: string }[]; title?: string; form?: string; openId?: string; reverted?: boolean; endTime?: number }>();
+  approvals = new Map<string, { approvalCode: string; status: string; tasks: { open_id: string; status: string; node_name?: string; node_id?: string; id?: string }[]; timeline?: object[]; title?: string; form?: string; openId?: string; reverted?: boolean; endTime?: number }>();
   docs = new Map<string, string[]>();          // doc id -> markdown chunks
   membersApiAllowed = true;
   memberListEndless = false;                   // members API keeps saying has_more (a huge group)
@@ -52,6 +52,10 @@ export class FakeFeishu {
     const e: any = new Error(msg); e.response = { data: { code, msg } }; throw e;
   }
 
+  /** Feishu answers a repeat (same uuid, within the hour) with the first message. */
+  private uuids = new Map<string, { data: { message_id: string } }>();
+  private once<T extends { data: { message_id: string } }>(uuid: string | undefined, r: T): T { if (uuid) this.uuids.set(uuid, r); return r; }
+
   private record(to: Sent['to'], content: string, inThread?: boolean): { data: { message_id: string } } {
     if (this.sendFails) this.fail(230099, 'send failed');
     const target = to.chatId ? this.chats.get(to.chatId) : undefined;
@@ -72,7 +76,7 @@ export class FakeFeishu {
           if (!m) this.fail(230001, 'message not found');
           return { data: { items: [{ message_id: m!.id, msg_type: 'interactive', create_time: String(m!.at) }] } };
         },
-        create: async ({ params, data }: any) => this.record(params.receive_id_type === 'union_id' ? { unionId: data.receive_id } : params.receive_id_type === 'open_id' ? { openId: data.receive_id } : { chatId: data.receive_id }, data.content),
+        create: async ({ params, data }: any) => (data.uuid && this.uuids.get(data.uuid)) || this.once(data.uuid, this.record(params.receive_id_type === 'union_id' ? { unionId: data.receive_id } : params.receive_id_type === 'open_id' ? { openId: data.receive_id } : { chatId: data.receive_id }, data.content)),
         patch: async ({ path, data }: any) => {
           const card = JSON.parse(data.content);
           if (FakeFeishu.badTableCell(card)) this.fail(230099, 'Failed to create card content, ext=ErrMsg: table rows is invalid');
@@ -112,7 +116,8 @@ export class FakeFeishu {
     },
   };
 
-  async request({ method, url, data, params }: any): Promise<any> {
+  async request({ method, url, data, params, timeout }: any): Promise<any> {
+    if (method === 'POST' && url === '/open-apis/im/v1/messages') return (this.im.v1.message.create as any)({ params, data, timeout });
     if (url === '/open-apis/bot/v3/info') return { bot: { open_id: this.botOpenId, app_name: 'amber-test' } };
     let m: RegExpExecArray | null;
     if (url === '/open-apis/im/v1/chats') {
@@ -154,7 +159,7 @@ export class FakeFeishu {
     if ((m = /^\/open-apis\/approval\/v4\/instances\/([^/]+)$/.exec(url))) {
       const a = this.approvals.get(m[1]);
       if (!a) this.fail(1390001, 'no instance');
-      return { data: { approval_code: a.approvalCode, status: a.status, task_list: a.tasks, comment_list: this.comments.filter(c => c.instance === m![1]).map(c => ({ comment: c.text, open_id: c.as })), start_time: '1000', end_time: a.status === 'PENDING' ? '0' : String(a.endTime ?? Date.now()), form: a.form, open_id: a.openId, reverted: a.reverted } };
+      return { data: { approval_code: a.approvalCode, status: a.status, task_list: a.tasks, comment_list: this.comments.filter(c => c.instance === m![1]).map(c => ({ comment: c.text, open_id: c.as })), serial_number: 'NO-1', timeline: a.timeline ?? [], start_time: '1000', end_time: a.status === 'PENDING' ? '0' : String(a.endTime ?? Date.now()), form: a.form, open_id: a.openId, reverted: a.reverted } };
     }
     if (method === 'GET' && url === '/open-apis/approval/v4/instances') {
       const all = [...this.approvals].filter(([, a]) => a.approvalCode === params.approval_code).map(([c]) => c), at = Number(params.page_token ?? 0);

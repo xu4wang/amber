@@ -481,6 +481,11 @@ export function cloneCard(o: { requestId: string; name: string; chatName: string
   ]);
 }
 
+/** A request to open pages, for the people of its last node: they may stop it. */
+export function pageRequestCard(title: string, template: string, md: string, instance: string, confirm?: string): object {
+  return shell(`Amber · ${title}`, template, [{ tag: 'markdown', content: md }, ...(confirm ? [btn('已核对开通，加进名单', { a: 'preq_ok', i: instance, l: confirm }, 'primary')] : []), btn('停止这张单', { a: 'preq_stop', i: instance }, 'danger', { confirm: { title: { tag: 'plain_text', content: '停止这张单？' }, text: { tag: 'plain_text', content: '停止后，就算点了「已办理」也不会把人加进报表名单，需要重新提交。' } } })]);
+}
+
 export function closedCard(title: string, template: string, md: string): object {
   return shell(`Amber · ${title}`, template, [{ tag: 'markdown', content: md }]);
 }
