@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeEnv, activate, script, button, GROUP, type Env } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
-import { pageRequestsOf, requestFormUrl, workingHours } from '../src/page-requests.ts';
+import { pageRequestsOf, requestFormUrl } from '../src/page-requests.ts';
 
 const CFG = { code: 'PAGES', pagesField: 'w-pages', peopleField: 'w-people', commentAs: 'ou_alice', required: true, handleNode: 'n2' };
 const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表' } };
@@ -45,9 +45,6 @@ test('page requests: the config of the last node is checked', () => {
   assert.throws(() => pageRequestsOf({ ...CFG, formId: 'ABC-1' }), /formId/);
   assert.match(decodeURIComponent(requestFormUrl('678236754')), /create-form\/index\?id=678236754$/);
   assert.match(decodeURIComponent(requestFormUrl()), /pages\/create\/index$/);
-  assert.equal(workingHours(Date.parse('2026-12-24T10:00:00+08:00')), true);
-  assert.equal(workingHours(Date.parse('2026-12-24T18:30:00+08:00')), false);
-  assert.equal(workingHours(Date.parse('2026-12-26T10:00:00+08:00')), false, 'Saturday');
 });
 
 test('page requests: passed by the last node, people are added and told, once', async () => {

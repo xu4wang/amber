@@ -34,8 +34,8 @@ export interface PageRequestConfig {
 }
 /** What Amber did about a request. */
 export interface PageRequestProgress {
-  /** Whose turn it was at `handleNode`: open_ids, and when they were last reminded. */
-  handlers?: string[]; remindedAt?: number;
+  /** Whose turn it was at `handleNode`: open_ids. */
+  handlers?: string[];
   /** Stopped by one of them (union_id): nobody is added, whatever becomes of the approval. */
   stopped?: { by: string; at: number };
   openedAt?: number;
@@ -120,14 +120,9 @@ export interface PageRequestDeps {
 const APPROVAL_APP = 'https://applink.feishu.cn/client/mini_program/open?appId=cli_9cb844403dbb9108';
 export const requestFormUrl = (formId?: string): string => `${APPROVAL_APP}&mode=appCenter&width=1136&height=750&path=${encodeURIComponent(formId ? `pc/pages/create-form/index?id=${formId}` : 'pc/pages/create/index')}`;
 const requestUrl = (instance: string): string => `${APPROVAL_APP}&mode=sidebar-semi&path=${encodeURIComponent(`pages/detail/index?instanceId=${instance}`)}`;
-const REMIND_MS = 3600_000, MAX_TRIES = 5;
+const MAX_TRIES = 5;
 /** Feishu drops a repeat (same uuid) for an hour: a send still under way when this is over must land within that. */
 const CHAT_RETRY_MS = 50 * 60_000, CHAT_TIMEOUT_MS = 20_000;
-/** Monday to Friday, 9:30 to 18:30 in China: when people are reminded. */
-export function workingHours(at: number): boolean {
-  const d = new Date(at + 8 * 3600_000), min = d.getUTCHours() * 60 + d.getUTCMinutes();
-  return d.getUTCDay() >= 1 && d.getUTCDay() <= 5 && min >= 570 && min < 1110;
-}
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), '[page-requests]', ...a);
 
@@ -274,17 +269,11 @@ export class PageRequests {
       const turn = tasks.filter(t => t.status === 'PENDING').map(t => String(t.open_id));
       if (!turn.length) return true;
       const to = this.cfg.notifyTo ?? turn;
-      if (to.some(o => !progress.handlers?.includes(o))) this.mark(instance, p => { p.handlers = [...new Set([...(p.handlers ?? []), ...to])]; p.remindedAt ??= Date.now(); });
+      if (to.some(o => !progress.handlers?.includes(o))) this.mark(instance, p => { p.handlers = [...new Set([...(p.handlers ?? []), ...to])]; });
       // Sent again when it says something else, e.g. an app has declared what it uses since.
       await this.tell(instance, `turn ${list}`, to, () => this.handleCard(row, serial, 'turn'), (p, who) => { p.listed = { ...(typeof p.listed === 'object' ? p.listed : {}), [who]: { list, at: Date.now() } }; });
       // Only for those who give access there: being in the group is no proof that whoever finishes has seen it.
       if (this.cfg.handleChat && ready(data) && listItems(data).length) void this.tellChat(row, serial, list);
-      const last = this.store.getPageRequest(instance)!.progress.remindedAt ?? 0;
-      if (Date.now() - last >= REMIND_MS && workingHours(Date.now())) {
-        this.mark(instance, p => { p.remindedAt = Date.now(); });
-        const card = await this.handleCard(row, serial, 'again');
-        for (const o of to) await this.deps.send({ openId: o }, card).catch(e => log('reminder failed', instance, (e as Error).message));
-      }
       return true;
     }
 
@@ -378,7 +367,7 @@ export class PageRequests {
     return this.card(row, serial, '有一张报表审批要核对数据权限', 'blue', text);
   }
   /** For the people of the last node: everything they need, with a list to pass on. */
-  private async handleCard(row: PageRequestRow, serial: string, why: 'turn' | 'again' | 'confirm'): Promise<object> {
+  private async handleCard(row: PageRequestRow, serial: string, why: 'turn' | 'confirm'): Promise<object> {
     const { data } = row, ok = !data.problems.length && ready(data);
     const items = listItems(data), list = await this.listText(data);
     const md = [...await this.lines(row, serial), `**发起人**：${data.initiator ? (await this.names([data.initiator]))[0] : '（没有读到）'}`];
@@ -386,7 +375,7 @@ export class PageRequests {
     else if (!items.length) md.push('', `这些报表打开时不查数据库，不用开通数据权限。核对后${why === 'confirm' ? '点下面的按钮' : '在审批单里点「已办理」'}，Amber 就把人加进报表名单。`);
     else md.push('', ...(this.cfg.handleNote ? [this.cfg.handleNote] : []), '```', ...list, '```', why === 'confirm' ? '审批已经办理，但办理前没有收到这份清单。**确认每个人的权限都开通后，再点下面的按钮**，Amber 就把人加进报表名单。' : '**确认每个人的权限都开通后，再点「已办理」**：Amber 不会再核对，会直接把人加进报表名单。');
     md.push(`[打开审批单](${requestUrl(row.instance)})`);
-    return pageRequestCard(why === 'again' ? '报表审批还没有办理' : why === 'confirm' ? '有一张报表审批等你核对清单' : ok ? '有一张报表审批等你办理' : '有一张报表审批暂时不能办理', ok ? 'blue' : 'red', md.join('\n'), row.instance, why === 'confirm' ? listOf(data) : undefined);
+    return pageRequestCard(why === 'confirm' ? '有一张报表审批等你核对清单' : ok ? '有一张报表审批等你办理' : '有一张报表审批暂时不能办理', ok ? 'blue' : 'red', md.join('\n'), row.instance, why === 'confirm' ? listOf(data) : undefined);
   }
 
   /** A version never changes what it declares, but an operator may correct what was filled in for it: a request going by the
