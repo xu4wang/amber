@@ -304,6 +304,15 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .pg-vers .ops button { margin-right: 8px; padding: 3px 12px; font-size: 12px; line-height: 20px; min-height: 0; }
 .pg-vers input { display: block; margin: 0 0 0 4px; }
 .pg-vers .ops button:disabled { opacity: .4; cursor: not-allowed; }
+/* Page info: tables with lines; .kv has its headings in the first column. */
+.gtbl-wrap { overflow-x: auto; margin: 0 0 16px; }
+.box table.gtbl { display: table; width: 100%; max-width: none; border-collapse: collapse; background: var(--bg); font-size: 13px; line-height: 20px; }
+.gtbl th, .gtbl td { text-align: left; vertical-align: top; padding: 7px 12px; border: 1px solid var(--line); overflow-wrap: anywhere; }
+.gtbl th { font-weight: 600; white-space: nowrap; background: var(--card); }
+.gtbl .num { text-align: right; font-variant-numeric: tabular-nums; }
+.gtbl.kv th { width: 1%; }
+.gtbl .pg-apps li { padding: 0; border: 0; }
+#pg-usage h4 { margin: 0 0 8px; font-size: 13px; }
 .app-ver { display: flex; align-items: center; gap: 12px; padding: 5px 12px; margin: 0 0 14px; background: var(--bg); font-size: 13px; }
 .app-ver span { flex: 1; min-width: 0; }
 .app-ver.dev { background: #d9480f; color: #fff; }
@@ -1068,8 +1077,6 @@ function pagePane({ pg, scope }, part = 'info') {
   }
   const ACC = { owner: '仅我', group: '群里所有人', members: '指定的群成员', people: '指定的人' };
   const ACC_DESC = { owner: '只有你自己能打开', group: '这个群里的人都能打开', people: '公司里你选的人能打开，不用在这个群里' };
-  const appLine = a => a.missing ? `<li><span class="name">${esc(a.name)}</span> <span class="chip warn">${esc(a.missing)}</span></li>`
-    : `<li><span class="name">${esc(a.name)}</span>${a.dev ? ' <span class="chip warn">开发版：只有你自己能用</span>' : ''}${a.global ? ' <span class="chip">全局应用</span>' : ''}${a.env ? ` <span class="chip warn">在执行端环境 ${esc(a.env)} 里运行</span>` : ''}${a.secrets ? ' <span class="chip warn">用到密钥：只有你自己能通过页面调用</span>' : ''}${a.confirm ? ' <span class="chip">执行前确认</span>' : ''}</li>`;
   const envApps = pg.apps.filter(a => a.env && !a.secrets);
   const group = pg.group;
   const chosen = pg.access === 'members' || pg.access === 'people';   // the older 'members' is edited as 指定的人
@@ -1077,8 +1084,7 @@ function pagePane({ pg, scope }, part = 'info') {
     <div class="pane-head"><h1>${esc(pg.title)}</h1><span class="chip">页面</span></div>
     <div class="where">${esc(scope === 'p2p' && !pg.mine ? `私聊（创建人 ${pg.owner || '未知'}）` : scopeName(scope))}${pg.folder ? ' / ' + esc(pg.folder) : ''}${pg.title === pg.name ? '' : ` · 英文名 <code>${esc(pg.name)}</code>`} · 第 ${esc(pg.version)} 版 · 更新于 ${fmtTime(pg.updatedAt)}${pg.mine ? '' : pg.owner ? ` · 创建人 ${esc(pg.owner)}` : ' · 别人分享给你的'}</div>
     ${part === 'info' ? `<div class="box" id="pg-about">${pageAbout(pg)}</div>` : ''}
-    ${part === 'info' ? `<div class="box"><h3>页面会调用的应用</h3>${pg.apps.length ? `<ul class="pg-apps">${pg.apps.map(appLine).join('')}</ul>` : '<p class="note">这个页面不调用任何应用。</p>'}<p class="note">页面里查数、写飞书都通过这些应用，以打开页面的人自己的身份执行。</p></div>
-    ${pg.usage !== undefined ? `<div class="box"><h3>使用情况</h3>${pageUsageLine(pg.usage)}<div id="pg-usage"><p class="note">加载调用记录……</p></div></div>` : ''}` : ''}
+    ${part === 'info' ? `${pg.usage !== undefined ? `<div class="box"><h3>使用情况</h3>${pageUsageLine(pg.usage)}<div id="pg-usage"><p class="note">加载调用记录……</p></div></div>` : ''}` : ''}
     ${part === 'access' && pg.access !== undefined ? `<div class="box"><h3>谁能访问</h3>
       ${pg.nextAccess ? `<p class="pg-warn">页面用到的应用正在审核，通过后改为「${ACC[pg.nextAccess]}」。</p>` : ''}
       ${pg.canGrant ? `<div class="pg-opts">
@@ -1238,12 +1244,24 @@ async function dirsDo(btn) {
 }
 
 // Page usage (creator and admins): totals, then who called what and who opened it.
+// A table with lines: headings ('#' in front: a number, right-aligned) and the cells of each row.
+const tbl = (heads, rows) => `<div class="gtbl-wrap"><table class="gtbl"><thead><tr>${heads.map(h => h.startsWith('#') ? `<th class="num">${h.slice(1)}</th>` : `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(x => `<tr>${x}</tr>`).join('')}</tbody></table></div>`;
 function pageUsageLine(u) {
   if (!u || (!u.calls && !u.opens)) return '<p class="note">还没有人通过这个页面调用应用，也没有打开记录。</p>';
-  return `<p>调用 <b>${u.calls}</b> 次（成功 ${u.ok}，失败 ${u.failed}），${u.callers} 人调用过${u.lastCallAt ? `，最近一次 ${fmtTime(u.lastCallAt)}` : ''}。<br>打开 <b>${u.opens}</b> 次，${u.openers} 人打开过${u.lastOpenAt ? `，最近一次 ${fmtTime(u.lastOpenAt)}` : ''}。</p>`;
+  const n = v => `<td class="num">${v}</td>`, at = t => `<td>${t ? fmtTime(t) : '—'}</td>`;
+  return tbl(['', '#次数', '#人数', '#成功', '#失败', '最近一次'], [
+    `<td>调用应用</td>${n(u.calls)}${n(u.callers)}${n(u.ok)}${n(u.failed)}${at(u.lastCallAt)}`,
+    `<td>打开页面</td>${n(u.opens)}${n(u.openers)}${n('—')}${n('—')}${at(u.lastOpenAt)}`]);
 }
 // The display name and description, for people to read; edited in place by those who manage the page.
-const pageAbout = pg => `<h3>说明</h3>${pg.description ? `<p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(pg.description)}</p>` : '<p class="note">还没有说明。</p>'}${pg.canDelete ? '<button type="button" class="btn small" data-pge="edit">编辑名称和说明</button>' : ''}`;
+const pageAppLine = a => a.missing ? `<li><span class="name">${esc(a.name)}</span> <span class="chip warn">${esc(a.missing)}</span></li>`
+  : `<li><span class="name">${esc(a.name)}</span>${a.dev ? ' <span class="chip warn">开发版：只有你自己能用</span>' : ''}${a.global ? ' <span class="chip">全局应用</span>' : ''}${a.env ? ` <span class="chip warn">在执行端环境 ${esc(a.env)} 里运行</span>` : ''}${a.secrets ? ' <span class="chip warn">用到密钥：只有你自己能通过页面调用</span>' : ''}${a.confirm ? ' <span class="chip">执行前确认</span>' : ''}</li>`;
+const pageAbout = pg => `<h3>基本信息</h3><div class="gtbl-wrap"><table class="gtbl kv"><tbody>
+  <tr><th>名称</th><td>${esc(pg.title)}</td></tr>
+  <tr><th>英文名</th><td>${esc(pg.name)}</td></tr>
+  <tr><th>说明</th><td style="white-space:pre-wrap">${esc(pg.description) || '—'}</td></tr>
+  <tr><th>调用的应用</th><td>${pg.apps.length ? `<ul class="pg-apps">${pg.apps.map(pageAppLine).join('')}</ul>` : '—'}</td></tr>
+</tbody></table></div>${pg.apps.length ? '<p class="note">应用以打开页面的人自己的身份执行。</p>' : ''}${pg.canDelete ? '<button type="button" class="btn small" data-pge="edit">编辑名称和说明</button>' : ''}`;
 const pageAboutForm = pg => `<h3>编辑名称和说明</h3>
   <div class="field"><label for="pge-title">显示名</label><input id="pge-title" maxlength="40" value="${esc(pg.ownTitle ?? '')}" placeholder="${esc(pg.fileTitle)}" style="flex:1;max-width:512px"></div><p class="note">最多 40 字，可以用中文。留空就用页面自带的名字「${esc(pg.fileTitle)}」。</p>
   <div class="field"><label for="pge-desc">说明</label><textarea id="pge-desc" maxlength="1000" rows="6" placeholder="比如这个页面看什么、数据口径、找谁维护" style="width:100%;max-width:640px;box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)">${esc(pg.description)}</textarea></div>
@@ -1324,8 +1342,8 @@ async function loadPageUsage(pg) {
   if (!box) return;
   if (!r.ok) { box.innerHTML = '<p class="note">读不到调用记录</p>'; return; }
   const ST = { ok: '成功', failed: '失败', running: '运行中' };
-  box.innerHTML = `${r.runs.length ? `<h4>最近调用</h4><table style="width:100%"><thead><tr><th>时间</th><th>调用人</th><th>应用</th><th>结果</th></tr></thead><tbody>${r.runs.map(x => `<tr><td>${fmtTime(x.startedAt)}</td><td>${esc(x.caller)}</td><td>${esc(x.app)}</td><td>${esc(ST[x.status] || x.status)}${x.error ? `<span class="note">（${esc(x.error)}）</span>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
-    ${r.openers.length ? `<h4>谁打开过</h4><table style="width:100%"><thead><tr><th>人</th><th>打开次数</th><th>最近一次</th></tr></thead><tbody>${r.openers.map(x => `<tr><td>${esc(x.name)}</td><td>${x.opens}</td><td>${fmtTime(x.lastAt)}</td></tr>`).join('')}</tbody></table>` : ''}
+  box.innerHTML = `${r.runs.length ? `<h4>最近调用</h4>${tbl(['时间', '调用人', '应用', '结果'], r.runs.map(x => `<td>${fmtTime(x.startedAt)}</td><td>${esc(x.caller)}</td><td>${esc(x.app)}</td><td>${esc(ST[x.status] || x.status)}${x.error ? `（${esc(x.error)}）` : ''}</td>`))}` : ''}
+    ${r.openers.length ? `<h4>谁打开过</h4>${tbl(['人', '#打开次数', '最近一次'], r.openers.map(x => `<td>${esc(x.name)}</td><td class="num">${x.opens}</td><td>${fmtTime(x.lastAt)}</td>`))}` : ''}
     <p class="note">同一个人 30 分钟内反复打开只算一次。打开记录从这个功能上线起才有，之前的只有调用记录。</p>`;
 }
 
