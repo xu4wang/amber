@@ -84,7 +84,7 @@ test('报表中心: admins keep its folders, creators file pages there, chosen p
     assert.equal(await inGroup(bobC), false, 'moved out of the group');
     assert.deepEqual(env.amber.store.dirsOf(GROUP), [], 'its made folders went along');
     // The owner's agent still updates its content, but a folder it passes does not take it out of 报表中心.
-    assert.equal((await env.api('POST', '/v1/pages', { chatId: GROUP, chatType: 'group', user: bob.email, label: 'TestBot', name: 'settle', files: [file('index.html', '<h1>y</h1>'), file('amber.json', '{}')], folder: '财务' })).body.status, 'updated');
+    assert.equal((await env.api('POST', '/v1/pages', { chatId: GROUP, chatType: 'group', user: bob.email, label: 'TestBot', name: 'settle', files: [file('index.html', '<h1>y</h1>'), file('amber.json', '{}')], folder: '财务' })).body.status, 'dev_saved', 'people use it: the owner publishes it from the website');
     assert.equal(await inGroup(bobC), false);
     assert.equal((await post(aliceC, `/web/api/pages/${id}/folder`, { folder: '财务' })).body.ok, true);
     assert.equal(await inGroup(bobC), true);

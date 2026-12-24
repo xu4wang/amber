@@ -299,6 +299,28 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .themebtn .i-sun, :root[data-theme="dark"] .themebtn .i-moon { display: none; }
 :root[data-theme="dark"] .themebtn .i-sun { display: inline; }
 /* Page settings: apps it calls, who may open it (option cards), chosen members. */
+.pg-vers { width: 100%; border-collapse: collapse; }
+.pg-vers th, .pg-vers td { text-align: left; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
+.pg-vers .ops button { margin-right: 14px; }
+.pg-vers .ops button:disabled { opacity: .4; cursor: not-allowed; }
+.app-ver { display: flex; align-items: center; gap: 12px; padding: 5px 12px; margin: 0 0 14px; background: var(--bg); font-size: 13px; }
+.app-ver span { flex: 1; min-width: 0; }
+.app-ver.dev { background: #d9480f; color: #fff; }
+.app-ver.dev b { background: #fff; color: #d9480f; border-radius: 5px; padding: 0 7px; font-size: 12px; line-height: 18px; }
+.app-ver.dev .btn { background: #fff; border-color: #fff; color: #d9480f; }
+.app-ver.dev .btn.line { background: transparent; color: #fff; }
+.ver-cmp { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+.ver-cmp .btn { margin-right: 8px; }
+.cmp-file { margin: 0 0 16px; }
+.cmp-file summary { cursor: pointer; padding: 6px 0; }
+.cmp-code { overflow: auto; max-height: 520px; border: 1px solid var(--line-2); background: var(--panel); }
+.cmp-code table { border-collapse: collapse; min-width: 100%; font: 12px/1.6 ui-monospace, Menlo, monospace; }
+.cmp-code td { padding: 0 8px; white-space: pre; }
+.cmp-code .n { color: var(--muted); text-align: right; user-select: none; width: 1%; }
+.cmp-code .t { user-select: none; width: 1%; }
+.cmp-code .add { background: rgba(46,160,67,.16); }
+.cmp-code .del { background: rgba(218,54,51,.14); }
+.cmp-code .gap td { text-align: center; color: var(--muted); background: var(--bg); }
 .pg-apps { list-style: none; margin: 0; padding: 0; }
 .pg-apps li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 0; border-top: 1px solid var(--line-2); }
 .pg-apps li:first-child { border-top: none; padding-top: 0; }
@@ -504,8 +526,10 @@ function scopeName(scope) {
 function cmdLeaf(c, scope) {
   const key = 'c:' + scope + ':' + c.id;
   ITEMS.set(key, { kind: 'cmd', c, scope });
+  // The 开发版 of a live app has no row of its own: opened from the live one, and not remembered in the address.
+  if (c.devView && !ITEMS.has('dev:' + c.devView.id)) ITEMS.set('dev:' + c.devView.id, { kind: 'cmd', c: c.devView, scope: c.devView.scope, live: key });
   return `<div class="leaf" data-key="${esc(key)}" data-search="${esc((c.name + ' ' + (c.description || '') + ' ' + (c.folder || '')).toLowerCase())}">
-    <span class="name">${esc(c.name)}</span>${c.listed ? '<span class="chip accent">已上架</span>' : ''}${c.installed ? '<span class="chip">来自 Store</span>' : ''}${c.orphan ? '<span class="chip warn">创建人已离群</span>' : ''}${c.options.confirm ? '<span class="chip warn">需确认</span>' : ''}</div>`;
+    <span class="name">${esc(c.name)}</span>${c.dev ? '<span class="chip warn">开发版</span>' : ''}${c.listed ? '<span class="chip accent">已上架</span>' : ''}${c.installed ? '<span class="chip">来自 Store</span>' : ''}${c.orphan ? '<span class="chip warn">创建人已离群</span>' : ''}${c.options.confirm ? '<span class="chip warn">需确认</span>' : ''}</div>`;
 }
 
 // A schedule sits under the command it runs: the command is "what", the schedule is "when".
@@ -528,7 +552,7 @@ const node = (id, summary, inner) => `<details class="node" data-node="${esc(id)
 function pageLeaf(pg, scope) {
   const key = 'pg:' + (scope === 'center' ? 'c:' : '') + pg.id;   // a page can be in its group and in 报表中心 too
   ITEMS.set(key, { kind: 'page', pg, scope });
-  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="chip">页面</span>${pg.mine || DATA.isAdmin ? '' : '<span class="sub">别人分享</span>'}${moreBtn(key)}</div>`;
+  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="chip">页面</span>${pg.mine || DATA.isAdmin ? '' : '<span class="sub">别人分享</span>'}${moreBtn(key)}</div>`;
 }
 
 // The folders people filed apps and pages under ("财务/上账"), inside a chat's node: sub-folders first, then the rest.
@@ -624,7 +648,7 @@ function renderTree() {
       admin += node('all-pages', `页面应用<span class="count">${o.allPages.length}</span>`, o.allPages.map(pg => {
         const key = 'apg:' + pg.id, u = pg.usage;
         ITEMS.set(key, { kind: 'page', pg, scope: pg.where });
-        return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.owner + ' ' + (pg.chatName || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="sub">${esc(pg.owner)} · 调用 ${u ? u.calls : 0}</span>${moreBtn(key)}</div>`;
+        return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + pg.owner + ' ' + (pg.chatName || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="sub">${esc(pg.owner)} · 调用 ${u ? u.calls : 0}</span>${moreBtn(key)}</div>`;
       }).join('') || '<div class="empty-leaf">还没有页面</div>');
     }
     // Always there: 报表中心's folders are kept here even when the admin is in no group.
@@ -665,7 +689,7 @@ function renderTree() {
 }
 
 function markSelected() {
-  document.querySelectorAll('#tree .leaf').forEach(l => l.classList.toggle('sel', !!SEL && l.dataset.key === SEL));
+  document.querySelectorAll('#tree .leaf').forEach(l => l.classList.toggle('sel', !!SEL && l.dataset.key === (ITEMS.get(SEL)?.live ?? SEL)));
 }
 
 function select(key, push = true) {
@@ -712,6 +736,13 @@ function paramInputs(c) {
       placeholder="${p.fromCity ? '不填则用你的办公城市' : p.default ? '默认：' + esc(p.default) + '（不填就用它）' : p.required ? '必填' : '可不填'}"></div>`).join('');
 }
 
+// Which version the creator is looking at, like the bar above a page.
+function appVerBar(c) {
+  const b = (op, label, cls = '') => `<button type="button" class="btn small ${cls}" data-appdev="${op}">${label}</button>`;
+  if (c.dev) return `<div class="app-ver dev"><b>开发版</b><span>${{ pending: '审核中，通过后生效', approved: '已通过审核，还没有发布', dev: '未发布，仅你可见' }[c.dev]}　·　操作的是真实数据　·　${fmtTime(c.devAt)} 修改</span>${c.dev === 'pending' ? '' : b('drop', '丢弃', 'line') + (c.dev === 'approved' ? b('golive', '发布') : b('submit', '提交审核'))}${c.hasLive ? b('close', '回到生产版') : ''}</div>`;
+  return c.devView ? `<div class="app-ver"><b>生产版</b><span>${c.devView.dev === 'pending' ? '有新版本正在审核' : '有未发布的改动'}，${fmtTime(c.devView.devAt)} 修改</span>${b('open', '打开开发版')}</div>` : '';
+}
+
 function cmdPane(key, { c, scope }) {
   const pane = document.getElementById('pane');
   const last = LAST.get(key);
@@ -720,10 +751,11 @@ function cmdPane(key, { c, scope }) {
       ${c.global ? '<span class="chip accent">全局</span>' : ''}${c.options.confirm ? '<span class="chip warn">执行前需确认</span>' : ''}${c.options.schedulable ? '<span class="chip">可定时</span>' : ''}</div>
     <div class="where">${esc(scopeName(scope))}${c.folder ? ' / ' + esc(c.folder) : ''} · 应用 ${esc(c.id)}</div>
     ${c.description ? `<div class="desc">${esc(c.description)}</div>` : '<div class="desc"></div>'}
+    ${appVerBar(c)}
     <div class="box">
       ${c.canRun ? '' : `<p class="note">这是别人的应用：管理员可以查看代码、设置和下线，不能执行。</p>`}
       ${c.canRun && c.larkUser ? '<div id="lark-auth" class="note">这个应用以你本人的飞书身份运行，正在读取你的飞书授权状态……</div>' : ''}
-      <div class="tabs">${c.canRun ? '<button class="on" data-tab="run">执行</button><button data-tab="sch">定时</button><button data-tab="code">代码</button>' : '<button class="on" data-tab="code">代码</button>'}</div>
+      <div class="tabs">${c.canRun ? '<button class="on" data-tab="run">执行</button>' + (c.dev ? '' : '<button data-tab="sch">定时</button>') + '<button data-tab="code">代码</button>' + (c.hasVersions ? '<button data-tab="vers">版本历史</button>' : '') : '<button class="on" data-tab="code">代码</button>'}</div>
       ${c.canRun ? '' : '<form data-form="code"><div id="src" class="note">读取中……</div></form>'}
       ${!c.canRun ? '' : `<form data-form="run">${c.params.length ? paramInputs(c) : `<p class="note">${(c.config || []).length ? '执行时不用填参数（用页面底部的配置项）。' : '这个应用没有参数。'}</p>`}
         ${c.options.confirm ? '<p class="note" style="color:var(--warn)">⚠️ 执行前需要确认：请核对参数，按钮要点两次。</p>' : ''}
@@ -736,16 +768,17 @@ function cmdPane(key, { c, scope }) {
         <p class="note">每次都以你的身份自动执行；结果发到${scope.startsWith('group:') ? '这个群' : '你和 Amber 的私聊'}，没有输出时不发。</p>
         <div class="actions"><button class="btn primary" data-do="sch">${c.options.confirm ? '确认并创建定时任务' : '创建定时任务'}</button></div>
         <div class="sch-msg note" style="margin-top:8px"></div></form>` : `<form data-form="sch" style="display:none"><p class="note">这个应用审核时没有允许定时执行，所以不能在这里创建定时任务。<br>如需定时，请让你的 agent 提交一个打开「允许定时」的新版本（同名提交），审核通过后就能在这里创建。</p></form>`}
-      <form data-form="code" style="display:none"><div id="src" class="note">读取中……</div></form>`}
+      <form data-form="code" style="display:none"><div id="src" class="note">读取中……</div></form>
+      ${c.hasVersions ? '<form data-form="vers" style="display:none"><div id="pg-versions"><p class="note">加载中……</p></div></form>' : ''}`}
     </div>
     ${!c.canRun ? '' : `<div class="result-area"><h3 class="note" style="margin:0 0 8px">执行结果</h3>
     <div class="output wait" id="out">${last ? '' : '还没有在这里执行过。'}</div></div>`}
     ${(c.config || []).length ? `<div class="manage"><h3 class="note">配置项</h3>
-      <p class="note">这些值不用每次执行时填：在这里设置一次，以后每次执行（包括定时任务）都会自动带上，执行的人不能临时修改。${c.canManage ? '' : '<br>只有创建人或管理员可以设置。'}</p>
+      <p class="note">这些值不用每次执行时填：在这里设置一次，以后每次执行（包括定时任务）都会自动带上，执行的人不能临时修改。${c.dev && c.hasLive ? '<b>和生产版共用，改了会同时影响生产版。</b>' : ''}${c.canManage ? '' : '<br>只有创建人或管理员可以设置。'}</p>
       ${c.config.map(x => `<div class="field"><label>${esc(x.label)}${x.required ? ' *' : ''}</label><span class="examples">${c.canManage ? `<input data-config-input="${esc(x.name)}" ${x.type === 'integer' ? 'inputmode="numeric"' : ''} value="${esc(x.value ?? '')}" placeholder="${x.default != null ? '不填则用默认：' + esc(x.default) : x.required ? '必填' : '可不填'}"> <button type="button" class="btn small" data-config="${esc(x.name)}:set">保存</button>${x.value != null ? ` <button type="button" class="btn small" data-config="${esc(x.name)}:delete">清除</button>` : ''}<br>` : ''}<span class="note">${x.value != null ? '当前值：<code>' + esc(x.value) + '</code>' : x.default != null ? '未设置，使用默认值 <code>' + esc(x.default) + '</code>' : x.required ? '<span style="color:var(--warn)">未设置，设置之前这个应用不能执行</span>' : '未设置'}</span></span></div>`).join('')}
     </div>` : ''}
     ${(c.secrets || []).length ? `<div class="manage"><h3 class="note">密钥</h3>
-      <p class="note">这个应用运行时需要下面的密钥。值加密保存在 Amber 里，只交给这个应用使用，设置后不能再查看。${c.global ? '<br><b>这是全局应用，每个执行它的人都会用到同一份密钥</b>，请只填权限够用的凭证。' : ''}${c.canManage ? '' : '<br>只有创建人或管理员可以设置。'}</p>
+      <p class="note">这个应用运行时需要下面的密钥。值加密保存在 Amber 里，只交给这个应用使用，设置后不能再查看。${c.dev && c.hasLive ? '<b>和生产版共用，改了会同时影响生产版。</b>' : ''}${c.global ? '<br><b>这是全局应用，每个执行它的人都会用到同一份密钥</b>，请只填权限够用的凭证。' : ''}${c.canManage ? '' : '<br>只有创建人或管理员可以设置。'}</p>
       ${c.secrets.map(x => `<div class="field"><label>${esc(x.name)}</label><span class="examples">${c.canManage ? `<input type="password" autocomplete="new-password" data-secret-input="${esc(x.name)}" placeholder="${x.set ? '留空不修改' : '填写值（至少 6 个字符）'}"> <button type="button" class="btn small" data-secret="${esc(x.name)}:set">保存</button>${x.set ? ` <button type="button" class="btn small" data-secret="${esc(x.name)}:delete">删除</button>` : ''}<br>` : ''}<span class="note">${x.set ? `已设置${x.last4 ? ' · 末尾 ' + esc(x.last4) : ''}` : '<span style="color:var(--warn)">未设置</span>'}</span></span></div>`).join('')}
     </div>` : ''}
     ${c.canClone ? `<div class="manage"><h3 class="note">复制给群成员</h3>
@@ -764,7 +797,7 @@ function cmdPane(key, { c, scope }) {
       <p class="note">${c.global ? '这是<b>全局应用</b>：Amber 所在的任何群和私聊都能使用，每个人以自己的身份执行。改回后只在创建它的群（或私聊）里可用。' : '现在只在创建它的群（或私聊）里可用。设为全局后，Amber 所在的任何群和私聊都能使用，每个人以自己的身份执行。'}只有管理员可以修改。</p>
       <button class="btn" data-global="${c.global ? 'off' : 'on'}">${c.global ? '改回只在创建处可用' : '设为全局应用'}</button></div>` : ''}
     ${folderBox('cmd', c.folder, c.canManage, scope)}
-    ${c.canManage ? `<div class="manage"><h3 class="note">管理</h3>
+    ${c.canManage && !c.dev ? `<div class="manage"><h3 class="note">管理</h3>
       <p class="note">要修改这个应用，跟你的 agent 说改什么，它会提交新版本，审核通过后自动替换。不再需要时可以下线：下线后不能再执行，它的定时任务会暂停。</p>
       <button class="btn" data-retire="1">下线这个应用</button></div>` : ''}`;
   if (c.canRun && c.larkUser) loadLarkAuth();
@@ -982,7 +1015,7 @@ const AUDIT_LABEL = {
   'config.delete': '删除配置项', 'config.drop_all': '删除全部配置项', 'secret.delete': '删除密钥', 'request.cancel': '取消确认请求',
   'review.feishu_check_failed': '飞书审批状态查询失败', 'schedule.missed': '定时任务错过（Amber 未运行）', 'web.logout_all': '退出所有网站登录',
   'trigger.request': '请求新建触发器', 'trigger.create': '新建触发器', 'trigger.cancel': '取消新建触发器', 'trigger.pause': '暂停触发器', 'trigger.resume': '恢复触发器', 'trigger.delete': '删除触发器', 'trigger.deliver_failed': '触发器通知发送失败',
-  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
+  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.edit': '编辑页面名称和说明', 'page.dev_save': '保存页面开发版', 'page.review_apps': '提交页面用到的应用审核', 'page.release_failed': '页面没有发布', 'command.approved': '审核通过，等待发布', 'command.rollback': '回滚应用', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
   'startup.seed': '首次启动写入默认设置', 'startup.interrupted_runs': '重启时标记中断的执行', 'startup.unrunnable': '发现不能执行的应用',
 };
 let AUDIT = { rows: [], cat: '', q: '', chat: '', trigger: '', done: false, categories: [], chats: [] };
@@ -1025,25 +1058,28 @@ async function auditPane(more = false) {
 let PGSEC = 'view';
 function pagePane({ pg, scope }, part = 'info') {
   const pane = document.getElementById('pane');
-  pane.classList.toggle('viewing', part === 'view');
+  pane.classList.toggle('viewing', part === 'view' || part === 'dev');
   // Clicking a page opens it here, on the right (the page's own shell, framed by the website).
-  if (part === 'view') {
-    pane.innerHTML = `<div class="pg-view-head">${backBtn}<b>${esc(pg.title)}</b><a href="${esc(pg.url)}" target="_blank" rel="noopener" title="在新标签页打开" aria-label="在新标签页打开">↗</a></div><iframe class="pg-view" src="${esc(pg.url)}" title="${esc(pg.title)}"></iframe>`;
+  if (part === 'view' || part === 'dev') {
+    const url = pg.url + (part === 'dev' ? 'dev/' : '');
+    pane.innerHTML = `<div class="pg-view-head">${backBtn}<b>${esc(pg.title)}</b><a href="${esc(url)}" target="_blank" rel="noopener" title="在新标签页打开" aria-label="在新标签页打开">↗</a></div><iframe class="pg-view" src="${esc(url)}" title="${esc(pg.title)}"></iframe>`;
     return;
   }
   const ACC = { owner: '仅我', group: '群里所有人', members: '指定的群成员', people: '指定的人' };
   const ACC_DESC = { owner: '只有你自己能打开', group: '这个群里的人都能打开', people: '公司里你选的人能打开，不用在这个群里' };
   const appLine = a => a.missing ? `<li><span class="name">${esc(a.name)}</span> <span class="chip warn">${esc(a.missing)}</span></li>`
-    : `<li><span class="name">${esc(a.name)}</span>${a.global ? ' <span class="chip">全局应用</span>' : ''}${a.env ? ` <span class="chip warn">在执行端环境 ${esc(a.env)} 里运行</span>` : ''}${a.secrets ? ' <span class="chip warn">用到密钥：只有你自己能通过页面调用</span>' : ''}${a.confirm ? ' <span class="chip">执行前确认</span>' : ''}</li>`;
+    : `<li><span class="name">${esc(a.name)}</span>${a.dev ? ' <span class="chip warn">开发版：只有你自己能用</span>' : ''}${a.global ? ' <span class="chip">全局应用</span>' : ''}${a.env ? ` <span class="chip warn">在执行端环境 ${esc(a.env)} 里运行</span>` : ''}${a.secrets ? ' <span class="chip warn">用到密钥：只有你自己能通过页面调用</span>' : ''}${a.confirm ? ' <span class="chip">执行前确认</span>' : ''}</li>`;
   const envApps = pg.apps.filter(a => a.env && !a.secrets);
   const group = pg.group;
   const chosen = pg.access === 'members' || pg.access === 'people';   // the older 'members' is edited as 指定的人
   document.getElementById('pane').innerHTML = `${backBtn}
     <div class="pane-head"><h1>${esc(pg.title)}</h1><span class="chip">页面</span></div>
     <div class="where">${esc(scope === 'p2p' && !pg.mine ? `私聊（创建人 ${pg.owner || '未知'}）` : scopeName(scope))}${pg.folder ? ' / ' + esc(pg.folder) : ''}${pg.title === pg.name ? '' : ` · 英文名 <code>${esc(pg.name)}</code>`} · 第 ${esc(pg.version)} 版 · 更新于 ${fmtTime(pg.updatedAt)}${pg.mine ? '' : pg.owner ? ` · 创建人 ${esc(pg.owner)}` : ' · 别人分享给你的'}</div>
+    ${part === 'info' ? `<div class="box" id="pg-about">${pageAbout(pg)}</div>` : ''}
     ${part === 'info' ? `<div class="box"><h3>页面会调用的应用</h3>${pg.apps.length ? `<ul class="pg-apps">${pg.apps.map(appLine).join('')}</ul>` : '<p class="note">这个页面不调用任何应用。</p>'}<p class="note">页面里查数、写飞书都通过这些应用，以打开页面的人自己的身份执行。</p></div>
     ${pg.usage !== undefined ? `<div class="box"><h3>使用情况</h3>${pageUsageLine(pg.usage)}<div id="pg-usage"><p class="note">加载调用记录……</p></div></div>` : ''}` : ''}
     ${part === 'access' && pg.access !== undefined ? `<div class="box"><h3>谁能访问</h3>
+      ${pg.nextAccess ? `<p class="pg-warn">页面用到的应用正在审核，通过后改为「${ACC[pg.nextAccess]}」。</p>` : ''}
       ${pg.canGrant ? `<div class="pg-opts">
         ${(group ? ['owner', 'group', 'people'] : ['owner', 'people']).map(k => `<label class="pg-opt"><input type="radio" name="pg-access" value="${k}"${pg.access === k || (k === 'people' && chosen) ? ' checked' : ''}><div><b>${ACC[k]}</b><span>${ACC_DESC[k]}</span></div></label>`).join('')}
       </div>
@@ -1056,8 +1092,10 @@ function pagePane({ pg, scope }, part = 'info') {
       <div class="pg-foot"><p class="note" style="margin:0">每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。</p>
         <button class="btn primary" data-pg="access">保存</button></div>`
       : `<p>${ACC[pg.access]}${chosen ? `（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
+    ${part === 'versions' ? '<div class="box" id="pg-versions"><p class="note">加载中……</p></div>' : ''}
     ${part === 'folder' ? (pg.canDelete ? moveBox(pg) : folderBox('page', pg.folder, false, scope)) : ''}`;
   if (part === 'info' && pg.usage !== undefined) loadPageUsage(pg);
+  if (part === 'versions') loadVersions(pageVers(pg));
   if (part === 'access' && pg.canGrant) {
     let loaded = false;
     const show = async () => {
@@ -1203,6 +1241,76 @@ function pageUsageLine(u) {
   if (!u || (!u.calls && !u.opens)) return '<p class="note">还没有人通过这个页面调用应用，也没有打开记录。</p>';
   return `<p>调用 <b>${u.calls}</b> 次（成功 ${u.ok}，失败 ${u.failed}），${u.callers} 人调用过${u.lastCallAt ? `，最近一次 ${fmtTime(u.lastCallAt)}` : ''}。<br>打开 <b>${u.opens}</b> 次，${u.openers} 人打开过${u.lastOpenAt ? `，最近一次 ${fmtTime(u.lastOpenAt)}` : ''}。</p>`;
 }
+// The display name and description, for people to read; edited in place by those who manage the page.
+const pageAbout = pg => `<h3>说明</h3>${pg.description ? `<p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(pg.description)}</p>` : '<p class="note">还没有说明。</p>'}${pg.canDelete ? '<button type="button" class="btn small" data-pge="edit">编辑名称和说明</button>' : ''}`;
+const pageAboutForm = pg => `<h3>编辑名称和说明</h3>
+  <div class="field"><label for="pge-title">显示名</label><input id="pge-title" maxlength="40" value="${esc(pg.ownTitle ?? '')}" placeholder="${esc(pg.fileTitle)}" style="flex:1;max-width:512px"></div><p class="note">最多 40 字，可以用中文。留空就用页面自带的名字「${esc(pg.fileTitle)}」。</p>
+  <div class="field"><label for="pge-desc">说明</label><textarea id="pge-desc" maxlength="1000" rows="6" placeholder="比如这个页面看什么、数据口径、找谁维护" style="width:100%;max-width:640px;box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)">${esc(pg.description)}</textarea></div>
+  <button type="button" class="btn small primary" data-pge="save">保存</button> <button type="button" class="btn small" data-pge="cancel">取消</button>`;
+// The owner's versions: the 开发版 and those that were live. Ticking one allows going back to it.
+let VERS = null;
+// The same list for a page and for an app: `what` says whose versions, and where to ask for them.
+const pageVers = pg => ({ url: `/web/api/pages/${pg.id}`, q: '', scope: {}, note: '回滚只换页面，不改应用和已经写入的数据。', ask: '能打开这个页面的人都会看到那一版。' });
+const appVers = ({ c, scope }) => ({ url: `/web/api/commands/${encodeURIComponent(c.id)}`, q: `scope=${encodeURIComponent(scope)}`, scope: { scope }, note: '回滚只换代码，不改密钥、配置项和已经写入的数据。', ask: '用这个应用的人和页面都会换成那一版。' });
+async function loadVersions(what) {
+  const r = await fetch(`${what.url}/versions?${what.q}`).then(x => x.json()).catch(() => ({ ok: false }));
+  const box = document.getElementById('pg-versions');
+  if (!box) return;
+  if (!r.ok) { box.innerHTML = `<p class="note">${esc(r.message || '读不到版本记录')}</p>`; return; }
+  VERS = { ...r, what };
+  drawVersions();
+}
+const VER_HOW = { publish: '发布', update: '直接更新', rollback: '回滚', review: '审核通过', self: '直接生效' };
+const DEV_STATE = { pending: '审核中', approved: '审核通过，未发布' };
+const verList = () => [...(VERS.dev ? [{ ...VERS.dev, dev: true }] : []), ...VERS.history];
+const verName = v => `V${v.version}${v.dev ? '（开发版）' : v.live ? '（生产版）' : ''}`;
+function drawVersions() {
+  const act = (op, v, label, off = '') => `<button type="button" class="lnk" data-pgv="${op}" data-v="${v}"${off ? ` disabled title="${off}"` : ''}>${label}</button>`;
+  const many = verList().length > 1;
+  document.getElementById('pg-versions').innerHTML = `<h3>版本历史</h3><div style="overflow-x:auto"><table class="pg-vers"><thead><tr><th></th><th>版本</th><th>提交人</th><th>方式</th><th>时间</th><th>操作</th></tr></thead><tbody>
+    ${verList().map(v => `<tr><td>${v.dev || v.live || v.off ? '' : `<input type="checkbox" data-pgv-pick="${v.version}" aria-label="选中 V${v.version}">`}</td><td><b>${verName(v)}</b></td><td>${esc(v.requestedBy || '--')}</td><td>${v.dev ? DEV_STATE[v.state] || '未发布' : VER_HOW[v.how] || ''}</td><td>${fmtTime(v.at)}</td>
+      <td class="ops">${act('rollback', v.version, '回滚', v.dev ? '还没有发布过，不能回滚' : v.live ? '现在用的就是这个版本' : v.off || '先勾选这个版本')}${many ? act('compare', v.version, '对比') : ''}</td></tr>`).join('')}
+    </tbody></table></div><p class="note">勾选一个版本后可以回滚。最多保留最近 10 个生效过的版本，${VERS.what.note}</p>`;
+}
+// What changed between two versions, file by file. Opened from a row: that version against the live one.
+async function drawCompare(from, to) {
+  const box = document.getElementById('pg-versions');
+  const pick = (id, cur) => `<select id="${id}">${verList().map(v => `<option value="${v.version}"${v.version === cur ? ' selected' : ''}>${verName(v)}</option>`).join('')}</select>`;
+  box.innerHTML = `<h3>版本对比</h3><div class="ver-cmp"><button type="button" class="btn small" data-pgv="list">← 返回列表</button><span>从</span>${pick('cmp-from', from)}<span>到</span>${pick('cmp-to', to)}</div><div id="cmp-out"><p class="note">加载中……</p></div>`;
+  for (const id of ['cmp-from', 'cmp-to']) document.getElementById(id).onchange = () => drawCompare(Number(document.getElementById('cmp-from').value), Number(document.getElementById('cmp-to').value));
+  const r = await fetch(`${VERS.what.url}/compare?from=${from}&to=${to}&${VERS.what.q}`).then(x => x.json()).catch(() => ({ ok: false }));
+  const out = document.getElementById('cmp-out');
+  // Another pair may have been picked meanwhile.
+  if (!out || Number(document.getElementById('cmp-from').value) !== from || Number(document.getElementById('cmp-to').value) !== to) return;
+  if (!r.ok) { out.innerHTML = `<p class="note">${esc(r.message || '对比失败')}</p>`; return; }
+  const ST = { added: '新增', removed: '删除', changed: '修改' };
+  const line = l => `<tr class="${l.t === '+' ? 'add' : l.t === '-' ? 'del' : ''}"><td class="n">${l.a ?? ''}</td><td class="n">${l.b ?? ''}</td><td class="t">${l.t}</td><td>${esc(l.s)}</td></tr>`;
+  out.innerHTML = r.files.length ? r.files.map(f => `<details class="cmp-file" open><summary><b>${esc(f.path)}</b> <span class="chip">${ST[f.status]}</span> <span class="note">+${f.added} −${f.removed}</span></summary>
+    ${f.note ? `<p class="note">${esc(f.note)}</p>` : ''}${f.hunks.length ? `<div class="cmp-code"><table>${f.hunks.map(h => h.map(line).join('')).join('<tr class="gap"><td colspan="4">⋯</td></tr>')}</table></div>` : ''}</details>`).join('')
+    : '<p class="note">这两个版本的文件完全一样。</p>';
+}
+async function versionDo(op, version) {
+  if (op === 'list') return drawVersions();
+  if (op === 'compare') {
+    // Older to newer: against the live version; the live one against the one before it.
+    const live = VERS.history.find(h => h.live)?.version ?? VERS.dev.version;
+    const other = version !== live ? live : (VERS.history.find(h => !h.live) || VERS.dev).version;
+    return drawCompare(Math.min(version, other), Math.max(version, other));
+  }
+  if (!confirm(`回滚到 V${version}？${VERS.what.ask}`)) return;
+  const r = await post(`${VERS.what.url}/rollback`, { version, ...VERS.what.scope }).catch(e => ({ ok: false, message: e.message }));
+  if (!r.ok) alert(r.message || '操作失败');
+  else if (r.missing?.length) alert(`已回滚。这一版用到的应用现在不能用了：${r.missing.join('、')}`);
+  else toast('已回滚');
+  await reload(r.commandId ? SEL.replace(/[^:]+$/, r.commandId) : SEL);
+}
+// Published from the bar of a 开发版 open on the right: that frame goes to the published page by itself.
+addEventListener('message', async ev => {
+  if (ev.origin !== location.origin || !ev.data || typeof ev.data.amberPagePublished !== 'string') return;
+  PGSEC = 'view';
+  await reload(SEL);
+});
+
 async function loadPageUsage(pg) {
   const r = await fetch(`/web/api/pages/${pg.id}/usage`).then(x => x.json()).catch(() => ({ ok: false }));
   const box = document.getElementById('pg-usage');
@@ -1411,14 +1519,14 @@ async function loadSource() {
 ${Object.entries(sc.services).filter(([, u]) => u.requires).map(([n, u]) => `
       <dt>${esc(n)} 声明</dt><dd>${u.requires.length ? u.requires.map(t => `<code>${esc(t)}</code>`).join('、') : '无'}</dd>`).join('')}
       <dt>语言</dt><dd>${esc(sc.lang)}</dd>
-      <dt>版本</dt><dd>第 ${x.history.length + 1} 版 · <code>${esc(x.specHash)}</code></dd>
-      <dt>生效时间</dt><dd>${fmtTime(x.createdAt)}</dd>
+      <dt>版本</dt><dd>第 ${x.version} 版 · <code>${esc(x.specHash)}</code></dd>
+      ${x.status === 'active' ? `<dt>生效时间</dt><dd>${fmtTime(x.createdAt)}</dd>` : ''}
       ${x.reviewDocUrl ? `<dt>审核文档</dt><dd><a href="${esc(x.reviewDocUrl)}" target="_blank" rel="noopener noreferrer">在飞书知识库查看</a></dd>` : ''}${x.submission ? `
       <dt>提交审核</dt><dd>${esc(x.submission.name ?? '姓名没有取到')}（<code>${esc(x.submission.unionId)}</code>），${fmtTime(x.submission.at)}</dd>` : ''}
     </dl>
     ${codeBlock(sc.code, sc.lang)}
-    ${x.history.length ? `<p class="note">历史版本：${x.history.map((v, i) => `第 ${x.history.length - i} 版 <code>${esc(v.specHash.slice(0, 8))}</code>（${fmtTime(v.createdAt)}${v.reviewDocUrl ? `，<a href="${esc(v.reviewDocUrl)}" target="_blank" rel="noopener noreferrer">审核文档</a>` : ''}）`).join('；')}</p>` : ''}
-    <p class="note">这就是审核通过、实际运行的代码。版本是应用定义（名称、参数、代码、选项）的哈希，每次执行前都会重新核对。</p>`;
+    ${x.history.length ? `<p class="note">历史版本：${x.history.map(v => `第 ${v.version} 版 <code>${esc(v.specHash.slice(0, 8))}</code>（${fmtTime(v.createdAt)}${v.reviewDocUrl ? `，<a href="${esc(v.reviewDocUrl)}" target="_blank" rel="noopener noreferrer">审核文档</a>` : ''}）`).join('；')}</p>` : ''}
+    <p class="note">这就是${x.status !== 'active' ? '开发版' : x.selfApproved ? '' : '审核通过、'}实际运行的代码。版本是应用定义（名称、参数、代码、选项）的哈希，每次执行前都会重新核对。</p>`;
 }
 
 function formArgs(form) {
@@ -1505,15 +1613,63 @@ document.addEventListener('click', async ev => {
     await reload('pg:' + (toCenter ? 'c:' : '') + it.pg.id);
     return;
   }
+  const aboutBtn = ev.target.closest('[data-pge]');
+  if (aboutBtn) {
+    const it = ITEMS.get(SEL), box = document.getElementById('pg-about');
+    if (!it || it.kind !== 'page' || !box) return;
+    if (aboutBtn.dataset.pge === 'edit') { box.innerHTML = pageAboutForm(it.pg); return document.getElementById('pge-title').focus(); }
+    if (aboutBtn.dataset.pge === 'cancel') { box.innerHTML = pageAbout(it.pg); return; }
+    const r = await post(`/web/api/pages/${it.pg.id}/edit`, { title: document.getElementById('pge-title').value, description: document.getElementById('pge-desc').value }).catch(e => ({ ok: false, message: e.message }));
+    if (!r.ok) return alert(r.message || '保存失败');
+    await reload(SEL);
+    return toast('已保存');
+  }
+  const verPick = ev.target.closest('[data-pgv-pick]');
+  if (verPick) {   // one at a time: 回滚 is on for the ticked one only
+    document.querySelectorAll('[data-pgv-pick]').forEach(c => { if (c !== verPick) c.checked = false; });
+    document.querySelectorAll('[data-pgv=rollback]').forEach(b => {
+      if (!document.querySelector(`[data-pgv-pick="${b.dataset.v}"]`)) return;   // the live one and the 开发版
+      b.disabled = !(verPick.checked && b.dataset.v === verPick.dataset.pgvPick);
+      b.title = b.disabled ? '先勾选这个版本' : '';
+    });
+    return;
+  }
+  const verBtn = ev.target.closest('[data-pgv]');
+  if (verBtn) {
+    await versionDo(verBtn.dataset.pgv, Number(verBtn.dataset.v));
+    return;
+  }
+  const appDev = ev.target.closest('[data-appdev]');
+  if (appDev) {
+    const it = ITEMS.get(SEL), op = appDev.dataset.appdev;
+    if (!it || it.kind !== 'cmd') return;
+    if (op === 'open') return select('dev:' + it.c.devView.id, false);
+    if (op === 'close') return select(it.live);
+    const ASK = { submit: `把「${it.c.name}」提交审核？通过后生效，在那之前别人用的不变。`, golive: `发布「${it.c.name}」？用这个应用的人和页面都会换成这一版。`, drop: `丢弃「${it.c.name}」的开发版？不能恢复。` };
+    if (!confirm(ASK[op])) return;
+    appDev.disabled = true;
+    const r = await post(`/web/api/commands/${encodeURIComponent(it.c.id)}/${op}`, { scope: it.scope }).catch(e => ({ ok: false, message: e.message }));
+    appDev.disabled = false;
+    if (!r.ok) return alert(r.message || '操作失败');
+    toast({ submit: '已提交审核', golive: '已发布', drop: '已丢弃' }[op]);
+    const back = it.live || SEL;
+    await reload(back);
+    if (!ITEMS.has(back)) welcome();
+    return;
+  }
   const pgBtn = ev.target.closest('[data-pg]');
   if (pgBtn) {
     const it = ITEMS.get(SEL);
     if (!it || it.kind !== 'page') return;
     const access = document.querySelector('input[name=pg-access]:checked')?.value;
     const members = access === 'people' ? [...PEOPLE.keys()] : [];
-    const r = await post(`/web/api/pages/${it.pg.id}/access`, { access, members }).catch(e => ({ ok: false, message: e.message }));
+    const save = submit => post(`/web/api/pages/${it.pg.id}/access`, { access, members, submit }).catch(e => ({ ok: false, message: e.message }));
+    let r = await save(false);
+    // Apps nobody reviewed: sent to review first, shared once they have passed.
+    if (r.error === 'needs_review' && it.pg.mine) { if (!confirm(`${r.message}。\n\n现在提交审核？`)) return; r = await save(true); }
     if (!r.ok) return alert(r.message || '保存失败');
     await reload(SEL);
+    if (r.submitted.length) toast('已提交审核，通过后分享生效');
     return;
   }
   const limBtn = ev.target.closest('[data-exe-limit]');
@@ -1580,8 +1736,9 @@ document.addEventListener('click', async ev => {
   if (tab) {
     tab.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === tab));
     document.querySelectorAll('#pane form').forEach(f => { f.style.display = f.dataset.form === tab.dataset.tab ? '' : 'none'; });
-    document.querySelectorAll('#pane .result-area').forEach(x => { x.style.display = tab.dataset.tab === 'code' ? 'none' : ''; });
+    document.querySelectorAll('#pane .result-area').forEach(x => { x.style.display = tab.dataset.tab === 'code' || tab.dataset.tab === 'vers' ? 'none' : ''; });
     if (tab.dataset.tab === 'code') loadSource();
+    if (tab.dataset.tab === 'vers') loadVersions(appVers(ITEMS.get(SEL)));
     return;
   }
   const doBtn = ev.target.closest('[data-do]');
@@ -1616,7 +1773,7 @@ document.addEventListener('click', async ev => {
           await new Promise(ok => setTimeout(ok, 3000));
           r = await fetch('/web/api/run-jobs/' + job).then(x => x.json()).catch(() => ({ ok: true, pending: true }));
         }
-        const meta = r.ok ? `以你的身份执行 · ${(r.elapsedMs / 1000).toFixed(1)} 秒 · run ${esc(r.runId)} · ${fmtTime(Date.now())}` : '';
+        const meta = r.ok ? `${c.dev ? '【开发版】' : ''}以你的身份执行 · ${(r.elapsedMs / 1000).toFixed(1)} 秒 · run ${esc(r.runId)} · ${fmtTime(Date.now())}` : '';
         LAST.set(key, { r, meta });
         if (SEL === key) showOutput(document.getElementById('out'), r, meta);
         await refreshRuns();
@@ -1842,6 +1999,8 @@ const ICON = {
   info: '<circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4M8 4.9v.1"/>',
   access: '<circle cx="6" cy="5.5" r="2.4"/><path d="M1.8 13.5c.4-2.4 2.1-3.8 4.2-3.8s3.8 1.4 4.2 3.8M10.8 3.4a2.3 2.3 0 0 1 0 4.4M12.4 9.9c1 .6 1.6 1.9 1.8 3.6"/>',
   folder: '<path d="M1.8 4.2V12.6h12.4V5.4H7.6L6.2 3.6H1.8z"/>',
+  dev: '<path d="M5.4 4.6 1.8 8l3.6 3.4M10.6 4.6 14.2 8l-3.6 3.4"/>',
+  versions: '<path d="M2.6 5.2A6 6 0 1 1 2 8M2.2 2.6v2.8H5M8 4.8V8l2.2 1.4"/>',
   link: '<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>',
   delete: '<path d="M2.8 4.4h10.4M6.4 4.4V2.8h3.2v1.6M4.2 4.4l.6 8.8h6.4l.6-8.8"/>',
 };
@@ -1860,7 +2019,7 @@ function pageMenu(btn) {
   // In 报表中心 only admins grant, move and delete: others see those greyed out.
   const OFF = '报表中心的页面只有管理员可以操作';
   const may = (on, op, label, cls = '') => on ? item(op, label, cls) : pg.inCenter ? item(op, label, cls + ' off').replace('<button ', `<button disabled title="${OFF}" `) : '';
-  m.innerHTML = item('info', '页面信息') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
+  m.innerHTML = item('info', '页面信息') + (pg.hasDev ? item('dev', '打开开发版') : '') + (pg.mine ? item('versions', '版本历史') : '') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
     + item('link', '复制链接') + (pg.canDelete || pg.inCenter ? '<hr>' + may(pg.canDelete, 'delete', '删除', 'danger') : '');
   document.body.appendChild(m);
   btn.classList.add('on');

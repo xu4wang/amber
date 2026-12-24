@@ -6,7 +6,7 @@ import { emitEvent, appEvent } from './events.ts';
 import { randomUUID } from 'node:crypto';
 import type { Store, CommandRow, ScopeType } from './db.ts';
 import type { Caller, Block } from './engine.ts';
-import { ENV_NOT_GLOBAL, SELF_USE_ONLY, visibleCommands, findVisible, findManageable, runCommand, AmberError, secretVault, lineOf, dropOrphanSettings, runParams } from './engine.ts';
+import { ENV_NOT_GLOBAL, SELF_USE_ONLY, visibleCommands, findVisible, findManageable, findUsable, devOnly, devRunnable, shownName, runCommand, AmberError, secretVault, lineOf, dropOrphanSettings, runParams } from './engine.ts';
 import { cardFooter, withFooter, Mentions, reassignCard, cloneCard, listCard, formCard, runningCard, trialRunningCard, resultCard, assistThinkingCard, assistCard, errorCard, infoCard, retireConfirmCard, closedCard, secretFormCard, secretPickCard, executorApprovalCard, executorDecidedCard, executorListCard, executorFollowCard } from './cards.ts';
 import { ExecutorHub } from './executors.ts';
 import { AppStore } from './apps.ts';
@@ -124,7 +124,7 @@ export class AmberBot {
     };
     this.agent = new AgentGate(store, deps);
     this.pages = new PageService(store, cfg.dataDir, {
-      send: deps.send, isMember: deps.isMember, isAdmin: u => this.isAdmin(u), cityOf: deps.cityOf, facts: { signer: this.signer }, webUrl: () => cfg.webBaseUrl,
+      send: deps.send, patch: deps.patch, isMember: deps.isMember, isAdmin: u => this.isAdmin(u), cityOf: deps.cityOf, facts: { signer: this.signer }, webUrl: () => cfg.webBaseUrl,
       uploadImage: async png => { const r = await this.client.im.v1.image.create({ data: { image_type: 'message', image: png } }) as any; return r?.image_key ?? r?.data?.image_key; },
     });
     if (cfg.pageRequests) this.pageRequests = new PageRequests(this.client, store, cfg.pageRequests, {
@@ -134,6 +134,12 @@ export class AmberBot {
     this.scheduler = new Scheduler(store, deps);
     this.agent.scheduler = this.scheduler;
     this.flow.isListed = c => !!this.apps.appOfOriginal(c);
+    this.flow.inUse = c => !!store.activeByName(c.chatId, c.line)?.global || !!this.apps.appOfOriginal(c) || this.pages.usesApp(c);
+    this.pages.flow = this.flow;
+    this.flow.pages = { on: c => this.pages.onClaimCard(c), join: c => this.pages.join(c), claimed: (c, by, how) => this.pages.onAppClaimed(c, by, how) };
+    this.flow.trying = id => this.trialsRunning.has(id);
+    this.flow.onApproved = c => this.pages.onAppApproved(c);
+    this.flow.onRejected = (c, why) => this.pages.onAppRejected(c, why);
     this.flow.onReplaced = async (prev, next) => {
       await this.scheduler.onCommandReplaced(prev, next);
       await this.apps.onVersionLive(prev, next);
@@ -164,7 +170,8 @@ export class AmberBot {
     const delist = !!opts.delist && app?.status === 'listed';
     if (delist && app!.maintainerUnionId !== actor.unionId && !this.isAdmin(actor.unionId)) throw new AmberError('forbidden', '只有应用的维护人或管理员可以下架；不下架的话可以直接下线');
     this.store.setStatus(c.id, 'retired');
-    this.store.audit(actor.unionId, 'command.retire', { id: c.id, name: c.name, specHash: c.specHash });
+    const devs = this.store.dropDevs(c.chatId, c.line);
+    this.store.audit(actor.unionId, 'command.retire', { id: c.id, name: c.name, specHash: c.specHash, ...(devs.length ? { devs } : {}) });
     emitEvent('app.retired', appEvent(c));
     log('command retired', c.id, c.name);
     dropOrphanSettings(this.store, c.chatId, c.line, actor.unionId);
@@ -179,8 +186,9 @@ export class AmberBot {
   /** Who may set a command's secrets (D48): its creator or an admin; for a new draft, whoever may claim it. */
   async checkSecretEditor(c: CommandRow, unionId: string): Promise<void> {
     if (!c.script.secrets?.length) throw new AmberError('no_secrets', `「${c.name}」没有声明需要密钥`);
+    if (c.status === 'dev' && !devRunnable(this.store, c, unionId)) throw new AmberError('forbidden', '只有应用的创建人可以设置密钥');
     if (this.isAdmin(unionId)) return;
-    if (c.status === 'active' || c.status === 'pending') {
+    if (c.status === 'dev' || c.status === 'active' || c.status === 'pending') {
       if (c.ownerUnionId === unionId) return;
       throw new AmberError('forbidden', '只有应用的创建人或管理员可以设置密钥');
     }
@@ -203,7 +211,7 @@ export class AmberBot {
   private async secretTargets(name: string, unionId: string): Promise<CommandRow[]> {
     const out: CommandRow[] = [];
     for (const c of this.store.listAll()) {
-      if (c.name !== name || !c.script.secrets?.length || !['draft', 'pending', 'active'].includes(c.status)) continue;
+      if (c.name !== name || !c.script.secrets?.length || !['draft', 'pending', 'dev', 'active'].includes(c.status)) continue;
       try { await this.checkSecretEditor(c, unionId); out.push(c); } catch { /* not theirs */ }
     }
     return out;
@@ -428,6 +436,7 @@ export class AmberBot {
     const from = c.ownerUnionId;
     const old = this.store.schedulesOfCommand(c.id).filter(s => s.creatorUnionId === from);
     this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
+    this.store.dropDevs(c.chatId, c.line);   // the former creator's 开发版 shares the settings that change hands
     const now = this.store.getCommand(c.id)!;
     const rebuilt: string[] = [], failed: string[] = [];
     for (const s of old) {
@@ -791,12 +800,12 @@ export class AmberBot {
       return;
     }
     if (parts.length === 0 || ['帮助', 'help', '列表', 'list', '应用', '指令'].includes(parts[0].toLowerCase())) {
-      await this.replyCard(msg.message_id, inThread, listCard(visibleCommands(this.store, caller), this.scopeLabel(caller)));
+      await this.replyCard(msg.message_id, inThread, this.appList(caller));
       return;
     }
     let cmd: CommandRow;
     try {
-      cmd = findVisible(this.store, caller, parts[0].replace(/^\//, ''));
+      cmd = findUsable(this.store, caller, parts[0].replace(/^\//, ''));
     } catch (e) {
       if (e instanceof AmberError && e.code === 'not_found' && await this.guide(text, caller, msg.message_id, inThread)) return;
       await this.replyCard(msg.message_id, inThread, errorCard('Amber', e instanceof AmberError ? e.message : '出错了'));
@@ -808,13 +817,13 @@ export class AmberBot {
     params.forEach((p, i) => { if (positional[i] !== undefined) raw[p.name] = positional[i]; });
     // confirm = true: never run from a one-line shortcut; show the confirmation form, prefilled.
     if (cmd.options.confirm || (positional.length === 0 && params.some(p => p.required && p.default === undefined))) {
-      await this.replyCard(msg.message_id, inThread, formCard(cmd, raw));
+      await this.replyCard(msg.message_id, inThread, formCard({ ...cmd, name: shownName(cmd) }, raw));
       return;
     }
     // Reply with a "running" card first, then patch it with the result.
     const sent = await this.client.im.v1.message.reply({
       path: { message_id: msg.message_id },
-      data: { msg_type: 'interactive', content: JSON.stringify(this.footed(runningCard(cmd.name, caller.openId))), reply_in_thread: inThread },
+      data: { msg_type: 'interactive', content: JSON.stringify(this.footed(runningCard(shownName(cmd), caller.openId))), reply_in_thread: inThread },
     }) as any;
     const cardMessageId: string | undefined = sent?.data?.message_id;
     const final = await this.execute(cmd, raw, caller);
@@ -920,7 +929,7 @@ export class AmberBot {
     // In a private chat, what is visible depends on the person only (their private-chat apps and the global ones), so the
     // chat id the menu event does not carry is not needed; buttons on the card are handled in the chat they land in.
     const caller: Caller = { unionId, openId, chatId: '', chatType: 'p2p', channel: 'bot' };
-    await this.flow.send({ unionId }, key === 'amber_apps' ? listCard(visibleCommands(this.store, caller), this.scopeLabel(caller)) : this.scheduleList(caller));
+    await this.flow.send({ unionId }, key === 'amber_apps' ? this.appList(caller) : this.scheduleList(caller));
   }
 
   private async larkAuth(verb: string, caller: Caller, messageId: string, inThread: boolean): Promise<void> {
@@ -1069,13 +1078,19 @@ export class AmberBot {
     return this.scheduler.listCard(rows, caller.unionId, caller.chatType === 'p2p' ? '你的私聊' : '本群');
   }
 
+  /** What the person can use here, their apps with only a 开发版 last. */
+  private appList(caller: Caller): object {
+    return listCard([...visibleCommands(this.store, caller), ...devOnly(this.store, caller).map(c => ({ ...c, name: shownName(c) }))], this.scopeLabel(caller));
+  }
+
   private async execute(cmd: CommandRow, raw: Record<string, string | undefined>, caller: Caller, viaForm = false): Promise<object> {
+    const name = shownName(cmd);
     try {
-      const r = await runCommand(this.store, cmd, raw, caller, { city: () => this.cityOf(caller.unionId), signer: this.signer }, { viaForm });
-      if (!r.ok) return errorCard(cmd.name, `执行失败：${r.error}`, cmd.id);
-      return resultCard(cmd.name, caller.openId, r.blocks, r.runId, r.elapsedMs, cmd.id, cmd.global && !!cmd.script.secrets?.length, await this.mentionsFor(caller.chatId, caller.chatType, r.blocks));
+      const r = await runCommand(this.store, cmd, raw, caller, { city: () => this.cityOf(caller.unionId), signer: this.signer }, { viaForm, dev: cmd.status !== 'active' });
+      if (!r.ok) return errorCard(name, `执行失败：${r.error}`, cmd.id);
+      return resultCard(name, caller.openId, r.blocks, r.runId, r.elapsedMs, cmd.id, cmd.global && !!cmd.script.secrets?.length, await this.mentionsFor(caller.chatId, caller.chatType, r.blocks));
     } catch (e) {
-      return errorCard(cmd.name, e instanceof AmberError ? e.message : `出错了：${(e as Error).message}`, cmd.id);
+      return errorCard(name, e instanceof AmberError ? e.message : `出错了：${(e as Error).message}`, cmd.id);
     }
   }
 
@@ -1213,7 +1228,7 @@ export class AmberBot {
         if (this.trialsRunning.has(String(value.c))) return { toast: { type: 'info', content: '试运行还在进行中，等结果出来后再提交审核' } };
         // Creating the review doc and the approval can outlast the callback window. Wait briefly so
         // refusals still come back as a toast; past that, answer now and patch the card when done.
-        const work = this.flow.onClaimAction('claim_submit', String(value.c), caller, { city: () => this.cityOf(caller.unionId), signer: this.signer });
+        const work = this.flow.onClaimAction('claim_submit', String(value.c), caller, { city: () => this.cityOf(caller.unionId), signer: this.signer }, {}, String(value.pv ?? ''));
         let timer: NodeJS.Timeout | undefined;
         const late = new Promise<'late'>(r => { timer = setTimeout(() => r('late'), this.claimSubmitWaitMs); });
         const first = await Promise.race([work, late]).finally(() => clearTimeout(timer));
@@ -1233,7 +1248,7 @@ export class AmberBot {
       }
       if (typeof value.a === 'string' && value.a.startsWith('claim_')) {
         if (value.a === 'claim_self' && this.trialsRunning.has(String(value.c))) return { toast: { type: 'info', content: '试运行还在进行中，等结果出来后再操作' } };
-        return raw(await this.flow.onClaimAction(value.a, String(value.c), caller, { city: () => this.cityOf(caller.unionId), signer: this.signer }));
+        return raw(await this.flow.onClaimAction(value.a, String(value.c), caller, { city: () => this.cityOf(caller.unionId), signer: this.signer }, {}, String(value.pv ?? '')));
       }
       if (value.a === 'sec_form' || value.a === 'sec_save') {
         return await this.onSecretAction(value.a, String(value.c), caller, d.action?.form_value ?? {});
@@ -1306,10 +1321,17 @@ export class AmberBot {
         const r = await this.retire(c.id, caller, (await this.nameOf(caller.unionId)) ?? '创建人');
         return raw(infoCard('应用已下线', `「${r.name}」已下线，不能再执行。${r.schedules ? `它的 ${r.schedules} 个定时任务已暂停，并已通知创建人。` : ''}`));
       }
-      if (value.a === 'list') return raw(listCard(visibleCommands(this.store, caller), this.scopeLabel(caller)));
-      if (value.a === 'pick') return raw(formCard(findVisible(this.store, caller, String(value.c))));
+      if (value.a === 'list') return raw(this.appList(caller));
+      if (value.a === 'pick' || value.a === 'dev_open') {
+        const c = findUsable(this.store, caller, String(value.c));
+        const card = formCard({ ...c, name: shownName(c) });
+        if (value.a === 'pick' || !messageId) return raw(card);
+        // Below the card it was opened from, which keeps its own buttons.
+        await this.replyCard(messageId, false, card);
+        return { toast: { type: 'info', content: '已发在下面' } };
+      }
       if (value.a === 'run') {
-        const cmd = findVisible(this.store, caller, String(value.c));
+        const cmd = findUsable(this.store, caller, String(value.c));
         const form: Record<string, string> = d.action?.form_value ?? {};
         // Respond within the callback window, then patch the card when execution finishes.
         setTimeout(async () => {
@@ -1317,7 +1339,7 @@ export class AmberBot {
           const to = await target;
           if (to) await this.patch(to, final);
         }, 300);
-        return raw(runningCard(cmd.name, caller.openId));
+        return raw(runningCard(shownName(cmd), caller.openId));
       }
       return { toast: { type: 'warning', content: '未知操作' } };
     } catch (e) {

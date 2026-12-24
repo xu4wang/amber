@@ -5,6 +5,12 @@
 //   - Publishing: the agent uploads the files with the owner's email. A new page, or a change to the apps it
 //     calls, waits for the owner to confirm on a Feishu card (the API cannot tell who is behind an agent); a
 //     content-only update takes effect at once.
+//   - Versions: once other people use a page (shared, in 报表中心, or embedded by another page) an upload becomes its
+//     开发版 instead of going live. Only the owner opens it (/p/<id>/dev/), and publishes it on the website. The last
+//     versions that were live are kept, and the owner can go back to one of them.
+//   - Apps: a page calls the live version of its apps. Its owner's 开发版s run in the page's 开发版, and for an app that
+//     has nothing live yet also on the page itself, for the owner alone. Publishing or sharing a page puts its apps in
+//     front of others, so those not reviewed go to review first; when all have passed, apps and page switch together.
 //   - Who may open it: the owner sets it on the website — only the owner (default), everyone in the group, chosen
 //     members of the group, or chosen people anywhere in the company (also for a private-chat page). Checked on every
 //     open and every call, with fresh group membership for the group options. Admins are no exception: they
@@ -22,17 +28,22 @@
 //     credentials).
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, writeFileSync, renameSync, rmSync, readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
-import { join, dirname, extname } from 'node:path';
-import type { Store, PageRow, PageApp, PageAccess, CommandRow, ScopeType } from './db.ts';
-import { AmberError, findVisible, runCommand, type Caller, type CallerFacts, type RunOutcome } from './engine.ts';
+import { join, dirname, extname, relative } from 'node:path';
+import type { Store, PageRow, PageApp, PageAccess, PagePending, PageRelease, PageVersion, CommandRow, ScopeType } from './db.ts';
+import { AmberError, findVisible, findUsable, ownDev, runCommand, type Caller, type CallerFacts, type RunOutcome } from './engine.ts';
 import { sanitizeMarkdown, person, closedCard } from './cards.ts';
+import { diffFile, type FileDiff } from './textdiff.ts';
 import { emitEvent } from './events.ts';
+import type { Flow, ClaimPages } from './flow.ts';
 import { normFolder, pageFolderKey, CENTER } from './folder.ts';
 
 export const MAX_PAGE_FILES = 200;
 export const MAX_PAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_PAGE_APPS = 20;
 export const MAX_PAGE_EMBEDS = 10;
+/** Versions kept to go back to, the live one included. */
+export const MAX_PAGE_VERSIONS = 10;
+export const MAX_PAGE_DESCRIPTION = 1000;
 const FIELD = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
 const KEY = /^[A-Za-z0-9_-]{1,40}$/;
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -56,6 +67,7 @@ export interface PublishCtx { chatId: string; chatType: ScopeType; user: { union
 
 export interface PageDeps {
   send(to: { chatId?: string; unionId?: string; replyTo?: string; inThread?: boolean }, card: object): Promise<string | undefined>;
+  patch?(messageId: string, card: object): Promise<unknown>;
   isMember(chatId: string, unionId: string): Promise<boolean | undefined>;
   /** Amber admins set who may open a page in 报表中心 (they open pages only as anyone else would). */
   isAdmin?(unionId: string): boolean;
@@ -181,6 +193,8 @@ export class PageService {
   private root: string;
   private key: Buffer;
   private asked = new Map<string, number[]>();
+  /** Reviews apps and makes them live (bot.ts). */
+  flow!: Pick<Flow, 'submit' | 'reviewCopy' | 'goLiveTogether' | 'refreshClaimCard'>;
   /** Takes a screenshot of a content path (/c/<link>/) on the page origin; set when a browser is configured. */
   shoot?: (path: string) => Promise<Buffer | undefined>;
 
@@ -207,15 +221,294 @@ export class PageService {
     renameSync(tmp, final);
   }
 
-  /** Keeps the live version and a pending one; older uploads go. */
-  private prune(p: PageRow): void {
-    const keep = new Set([`v${p.version}`, ...(p.pending ? [`v${p.pending.version}`] : [])]);
+  /** Keeps the live version, a pending one, the 开发版 and the versions one can go back to; older uploads go. */
+  private prune(id: string): void {
+    const p = this.store.getPage(id);
+    if (!p) return;
+    const keep = new Set([p.version, p.pending?.version, p.dev?.version, ...p.history.map(h => h.version)].map(v => `v${v}`));
     const d = join(this.root, p.id);
     if (!existsSync(d)) return;
     for (const n of readdirSync(d)) if (!keep.has(n)) rmSync(join(d, n), { recursive: true, force: true });
   }
 
   url(p: PageRow): string { return `${this.deps.webUrl()}/p/${p.id}/`; }
+
+  /** Numbers are never reused while a version with them is kept (going back makes an older number live). */
+  private nextVersion(p?: PageRow): number { return Math.max(0, ...(p ? [p.version, p.pending?.version ?? 0, p.dev?.version ?? 0, ...p.history.map(h => h.version)] : [])) + 1; }
+
+  /** Versions that were live, the current one first. A page from before versions were kept has only the current one. */
+  private historyOf(p: PageRow): PageVersion[] {
+    return p.history.length || !p.version ? p.history : [{ version: p.version, apps: p.apps, at: p.updatedAt, by: null, how: 'publish' }];
+  }
+  /** Makes a version live. */
+  private goLive(p: PageRow, version: number, apps: PageApp[], by: string | null, how: PageVersion['how'], requestedBy: string | undefined, more: { dev?: null; ownerOpenId?: string | null } = {}): void {
+    const history = [{ version, apps, at: Date.now(), by, how, ...(requestedBy ? { requestedBy } : {}) }, ...this.historyOf(p).filter(h => h.version !== version)].slice(0, MAX_PAGE_VERSIONS);
+    this.store.updatePage(p.id, { version, apps, status: 'active', pending: null, history, ...more });
+    this.prune(p.id);
+  }
+
+  /** Whether people other than the owner are using it: shared, in 报表中心, or shown inside another page. */
+  inUse(p: PageRow): boolean {
+    return p.status === 'active' && (p.access !== 'owner' || this.inCenter(p.id)
+      || this.store.listPages().some(h => h.id !== p.id && this.liveEmbeds(h).some(e => this.embedTarget(h, e.page)?.id === p.id)));
+  }
+
+  /** Whether others use this app through a page. */
+  usesApp(c: Pick<CommandRow, 'chatId' | 'line'>): boolean {
+    return this.store.listPages().some(p => p.apps.some(a => !a.global && a.chatId === c.chatId && a.line === c.line) && this.inUse(p));
+  }
+
+  /** The apps a page names, bound as this person: their own apps in the page's chat (their 开发版 when nothing is live), or global ones. */
+  private bind(p: PageRow, who: Pick<Caller, 'unionId' | 'openId'>, names: string[]): { bound: PageApp[]; missing: string[] } {
+    const caller: Caller = { unionId: who.unionId, openId: who.openId, chatId: p.chatId, chatType: p.chatType, channel: 'web' };
+    const bound: PageApp[] = [], missing: string[] = [];
+    for (const name of names) {
+      try {
+        const c = findUsable(this.store, caller, name);
+        bound.push({ name, commandId: c.id, chatId: c.chatId, line: c.line ?? c.name, global: c.global });
+      } catch { missing.push(name); }
+    }
+    return { bound, missing };
+  }
+  /** What is wrong with the pages a version embeds: each must exist, allow it, and be one the person may open. */
+  private async badEmbeds(p: PageRow, version: number, who: string): Promise<string[]> {
+    const bad: string[] = [];
+    for (const e of this.embedsIn(p, version)) {
+      const t = this.embedTarget(p, e.page);
+      if (!t) bad.push(`「${sanitizeMarkdown(e.page, 40)}」不存在`);
+      else if (!this.embeddableIn(t)) bad.push(`「${sanitizeMarkdown(this.label(t), 40)}」没有在它的 amber.json 里允许被嵌入（embeddable）`);
+      else if (!(await this.canView(t, who))) bad.push(`你没有「${sanitizeMarkdown(this.label(t), 40)}」的访问权限`);
+    }
+    return bad;
+  }
+
+  // ---------- 开发版, publishing it, and going back
+
+  devUrl(p: PageRow): string { return `${this.url(p)}dev/`; }
+
+  /** The page as its 开发版 for its owner (undefined for anyone else, or without one): that version's files and apps.
+   *  A page whose files have none still has one while an app it calls does. */
+  devOf(p: PageRow, viewer: string): PageRow | undefined {
+    if (p.status !== 'active' || viewer !== p.ownerUnionId) return undefined;
+    if (!p.dev) return p.apps.some(a => this.devApp(p, a)) ? p : undefined;
+    return { ...p, version: p.dev.version, apps: this.bind(p, { unionId: viewer }, p.dev.apps).bound };
+  }
+
+  /** The live app behind a binding, whoever it belongs to now. */
+  private liveApp(b: PageApp): CommandRow | undefined {
+    return b.global ? this.store.listActiveGlobal().find(g => g.name === b.name) : this.store.activeByName(b.chatId, b.line);
+  }
+  /** The page owner's own 开发版 of an app the page calls. */
+  private devApp(p: PageRow, b: PageApp): CommandRow | undefined {
+    const c = this.liveApp(b);
+    return ownDev(this.store, p.ownerUnionId, c?.chatId ?? b.chatId, c?.line ?? b.line);
+  }
+
+  /** For the bar above the page, seen by its owner only: what is not published yet. Undefined when nothing is. */
+  draftOf(p: PageRow, viewer: string) {
+    const dev = this.devOf(p, viewer);
+    if (!dev) return null;
+    const apps = dev.apps.map(a => this.devApp(p, a)).filter(c => c !== undefined);
+    const rel = this.releaseOf(p);
+    return {
+      version: dev.version, at: Math.max(p.dev?.at ?? 0, ...apps.map(c => c.devAt ?? 0)), requestedBy: p.dev?.requestedBy ?? null,
+      changes: [...(p.dev ? this.versions(p.id, viewer).dev!.changes : []), ...(apps.length ? [`应用更新：${apps.map(c => c.name).join('、')}`] : [])],
+      /** The app versions this shows: publishing means these. */
+      apps: apps.map(c => c.id),
+      review: this.waiting(p, dev.apps, true, this.inUse(p)).filter(c => !c.approved).map(c => c.name),
+      waiting: rel?.version !== undefined,
+      /** Used on the published page as well, by its owner alone. */
+      only: p.apps.filter(a => !this.liveApp(a) && this.devApp(p, a)).map(a => a.name),
+    };
+  }
+
+  /** The page owner's apps that others would get by publishing (`dev`) or sharing the page, and that are not live yet, or
+   *  live for their creator alone. */
+  private waiting(p: PageRow, apps: PageApp[], dev: boolean, shared: boolean): CommandRow[] {
+    const out = new Map<string, CommandRow>();
+    for (const b of apps) {
+      let c: CommandRow;
+      try { c = this.resolveApp({ ...p, apps }, b.name, p.ownerUnionId, dev); } catch { continue; }
+      if (c.status !== 'active' || (shared && c.selfApproved && c.ownerUnionId === p.ownerUnionId)) out.set(c.id, c);
+    }
+    return [...out.values()];
+  }
+
+  /** What waits for the review of the page's apps, if it still holds: the same 开发版, and none of the apps turned down. */
+  releaseOf(p: PageRow): PageRelease | undefined {
+    if (!p.release || p.status !== 'active') return undefined;
+    const { version, ...r } = p.release;
+    if (!r.commands.every(id => { const c = this.store.getCommand(id); return c && (c.status === 'active' || c.status === 'pending' || (c.status === 'dev' && c.approved)); })) return undefined;
+    const same = version !== undefined && version === (p.dev?.version ?? p.version);
+    return same ? { ...r, version } : r.access ? r : undefined;
+  }
+
+  /** Sends the apps to review and records what happens once all have passed. Returns the names sent. */
+  private async submitApps(p: PageRow, cmds: CommandRow[], actor: { unionId: string; openId?: string }, what: Pick<PageRelease, 'version' | 'access' | 'members'>): Promise<string[]> {
+    const ids: string[] = [], hold = what.version !== undefined, sent: string[] = [];
+    for (const x of cmds) {
+      // A self-use version is live already: a newer version of it, or a copy of it, goes to review.
+      const newer = x.status === 'active' ? this.store.commandsInChatNamed(x.chatId, x.line).find(c => c.status === 'pending' && c.ownerUnionId === x.ownerUnionId) ?? ownDev(this.store, x.ownerUnionId, x.chatId, x.line) : x;
+      const c = this.store.getCommand((newer ?? this.flow.reviewCopy(x)).id)!;
+      if (c.status === 'pending') { if (hold) this.store.setHold(c.id, true); } else if (!c.approved) {
+        try { await this.flow.submit(c, actor, hold); } catch (e) {
+          if (!newer) this.store.setStatus(c.id, 'rejected');
+          throw new AmberError(e instanceof AmberError ? e.code : 'review_failed', `${sent.length ? `「${sent.join('、')}」已提交审核。` : ''}「${c.name}」没有提交成功：${(e as Error).message}`);
+        }
+      }
+      if (!c.approved) sent.push(c.name);
+      ids.push(c.id);
+    }
+    const now = this.store.getPage(p.id)!, was = this.releaseOf(now);
+    this.store.updatePage(p.id, { release: { ...was, ...what, commands: [...new Set([...(was?.commands ?? []), ...ids])], by: actor.unionId, ...(actor.openId ? { openId: actor.openId } : {}), at: Date.now() } });
+    this.store.audit(actor.unionId, 'page.review_apps', { id: p.id, name: p.name, commands: ids, ...what });
+    return sent;
+  }
+
+  /** Carries out a page's release once all its apps have passed. Returns why it could not, or undefined. */
+  private async finish(id: string): Promise<{ done: boolean; why?: string }> {
+    const p = this.store.getPage(id)!, r = this.releaseOf(p);
+    if (!r) return { done: false };
+    if (r.commands.some(c => this.store.getCommand(c)!.status === 'pending')) return { done: false };
+    const fail = (why: string) => { this.store.updatePage(id, { release: null }); this.store.audit(null, 'page.release_failed', { id, name: p.name, why }); return { done: false, why }; };
+    if (r.version !== undefined && p.dev) {
+      const bad = await this.badEmbeds(p, r.version, r.by);
+      if (bad.length) return fail(`嵌入的页面有问题，${bad.join('；')}`);
+    }
+    // The checks above may wait: carry on only if nothing changed.
+    const now = this.store.getPage(id)!;
+    if (JSON.stringify(this.releaseOf(now)) !== JSON.stringify(r)) return { done: false };
+    let changed = false;
+    try {
+      await this.flow.goLiveTogether(r.commands.map(c => this.store.getCommand(c)!).filter(c => c.status !== 'active'), r.by, () => {
+        if (r.version !== undefined) {
+          let apps = now.apps;
+          if (now.dev) {
+            const { bound, missing } = this.bind(now, { unionId: r.by, openId: r.openId }, now.dev.apps);
+            if (missing.length) throw new AmberError('not_found', `找不到你能用的应用${missing.map(n => `「${n}」`).join('、')}。页面只能调用你自己在这里的应用，或者全局应用`);
+            apps = bound;
+            changed = !sameApps(now.apps.map(a => a.name), now.dev.apps);
+            this.goLive(now, r.version, bound, r.by, 'publish', now.dev.requestedBy, { dev: null, ownerOpenId: r.openId ?? now.ownerOpenId });
+          }
+          this.store.audit(r.by, 'page.publish', { id, name: now.name, version: r.version, from: now.version, apps: apps.map(a => ({ name: a.name, commandId: this.liveApp(a)?.id ?? a.commandId })) });
+        }
+        if (r.access && this.canGrant(now, r.by, !!this.deps.isAdmin?.(r.by))) this.grant(now, r.by, r.access, r.members ?? []);
+        this.store.updatePage(id, { release: null });
+      });
+    } catch (e) { return fail((e as Error).message); }
+    if (changed) emitEvent('page.apps_changed', { pageId: id, name: p.name, chatId: p.chatId, chatType: p.chatType, ownerUnionId: p.ownerUnionId });
+    return { done: true };
+  }
+
+  /** An app passed review: pages waiting for it go ahead, and their owners hear how it went. */
+  async onAppApproved(c: CommandRow): Promise<void> {
+    for (const p of this.heldFor(c, c.ownerUnionId)) {
+      if (!p.pending!.ok || this.draftsOf(p, p.pending!.apps).length || this.reviewing(p).length) continue;
+      const { why } = await this.confirm(p, { unionId: p.ownerUnionId, openId: p.pending!.ok.openId });
+      if (why) this.cancel(p, null);
+      await this.tell(p, { by: p.ownerUnionId }, why ? '没有发布' : '已发布', why ? 'red' : 'green', why ? `应用已通过审核，但${why}。改好后让 agent 重新发布。` : '应用已通过审核，页面和应用一起生效了。', !why || p.status === 'active');
+    }
+    for (const p of this.store.listPages()) {
+      const r = p.release?.commands.includes(c.id) ? this.releaseOf(p) : undefined;
+      if (!r) continue;
+      const { done, why } = await this.finish(p.id);
+      if (done) await this.tell(p, r, '已生效', 'green', `应用都已通过审核，${[...(r.version !== undefined ? ['页面和应用已经一起发布'] : []), ...(r.access ? ['分享已经生效'] : [])].join('，')}。`);
+      else if (why) await this.tell(p, r, '没有生效', 'red', `应用都已通过审核，但${r.version !== undefined ? '没有发布' : '分享没有生效'}：${why}。处理后请在网站上再点一次。`);
+    }
+  }
+  /** …or did not pass: what waited for it is off. */
+  async onAppRejected(c: CommandRow, why: string): Promise<void> {
+    for (const p of this.heldFor(c, c.ownerUnionId)) {
+      await this.release(p, null);
+      await this.tell(p, { by: p.ownerUnionId }, '没有发布', 'red', `应用「${sanitizeMarkdown(c.name, 40)}」没有通过审核（${sanitizeMarkdown(why, 300)}）。改好后让 agent 重新提交应用，并重新发布页面。`, p.status === 'active');
+    }
+    for (const p of this.store.listPages()) {
+      if (!p.release?.commands.includes(c.id)) continue;
+      const r = p.release;
+      this.store.updatePage(p.id, { release: null });
+      await this.tell(p, r, '没有生效', 'red', `应用「${sanitizeMarkdown(c.name, 40)}」没有通过审核（${sanitizeMarkdown(why, 300)}），${r.version !== undefined ? '页面没有发布' : '分享没有生效'}，仍是原来的样子。`);
+    }
+  }
+  private async tell(p: PageRow, r: Pick<PageRelease, 'by'>, what: string, color: string, text: string, link = true): Promise<void> {
+    try { await this.deps.send({ unionId: r.by }, closedCard(`页面「${this.label(p)}」${what}`, color, link ? `${text}\n[打开页面](${this.url(p)})` : text)); }
+    catch (e: any) { console.log(new Date().toISOString(), 'page notice failed', p.id, e?.response?.data?.code ?? e?.message); }
+  }
+
+  private owned(id: string, actor: string): PageRow {
+    const p = this.store.getPage(id);
+    if (!p || p.status !== 'active') throw new AmberError('not_found', '页面不存在');
+    if (actor !== p.ownerUnionId) throw new AmberError('forbidden', '只有页面的创建人可以管理版本');
+    return p;
+  }
+
+  /** For the owner: the 开发版 with what publishing it changes besides content, and the versions to go back to. */
+  versions(id: string, actor: string) {
+    const p = this.owned(id, actor);
+    const embeds = (v: number) => this.embedsIn(p, v).map(e => { const t = this.embedTarget(p, e.page); return t ? this.label(t) : e.page; });
+    const minus = (a: string[], b: string[]) => a.filter(x => !b.includes(x));
+    const live = p.apps.map(a => a.name);
+    const line = (what: string, names: string[]) => names.length ? [`${what}：${names.join('、')}`] : [];
+    return {
+      dev: p.dev && { version: p.dev.version, at: p.dev.at, requestedBy: p.dev.requestedBy, url: `/p/${p.id}/dev/`,
+        changes: [...line('新增调用应用', minus(p.dev.apps, live)), ...line('不再调用应用', minus(live, p.dev.apps)),
+          ...line('新增嵌入页面', minus(embeds(p.dev.version), embeds(p.version))), ...line('不再嵌入页面', minus(embeds(p.version), embeds(p.dev.version)))] },
+      history: this.historyOf(p).map(h => ({ version: h.version, at: h.at, how: h.how, requestedBy: h.requestedBy ?? null, live: h.version === p.version })),
+    };
+  }
+
+  /** What changed in the page's files from one of its versions to another (the 开发版 included), for the owner. */
+  compare(id: string, actor: string, from: number, to: number): { files: FileDiff[] } {
+    const p = this.owned(id, actor);
+    const read = (v: number) => {
+      const d = this.dir(id, v);
+      if (![p.version, p.dev?.version, ...p.history.map(h => h.version)].includes(v) || !existsSync(d)) throw new AmberError('not_found', `第 ${v} 版已经不在了`);
+      return new Map((readdirSync(d, { recursive: true, withFileTypes: true })).filter(f => f.isFile()).map(f => { const full = join(f.parentPath, f.name); return [relative(d, full), readFileSync(full)] as const; }));
+    };
+    const a = read(from), b = read(to);
+    return { files: [...new Set([...a.keys(), ...b.keys()])].sort().map(f => diffFile(f, a.get(f), b.get(f))).filter(f => f !== undefined) };
+  }
+
+  /** The owner publishes the 开发版 they looked at (`version`, and `apps`: the app versions in it): everyone who may open
+   *  the page gets it. With apps that are not reviewed: `submit` sends them to review, and all of it goes live after. */
+  async publishDev(id: string, actor: { unionId: string; openId?: string }, version: number, o: { submit?: boolean; apps?: unknown } = {}): Promise<{ page: PageRow; submitted: string[] }> {
+    const look = () => {
+      const p = this.owned(id, actor.unionId), draft = this.draftOf(p, actor.unionId);
+      if (!draft) throw new AmberError('closed', '这个页面没有开发版，可能已经发布过了');
+      if (draft.version !== version || (Array.isArray(o.apps) && [...o.apps].map(String).sort().join() !== [...draft.apps].sort().join())) throw new AmberError('closed', '开发版刚刚又更新了，请刷新看过新的内容再发布');
+      return { p, draft };
+    };
+    let { p } = look();
+    if (p.dev) {
+      const { missing } = this.bind(p, actor, p.dev.apps);
+      if (missing.length) throw new AmberError('not_found', `没有发布：找不到你能用的应用${missing.map(n => `「${n}」`).join('、')}。页面只能调用你自己在这里的应用，或者全局应用`);
+      const bad = await this.badEmbeds(p, version, actor.unionId);
+      if (bad.length) throw new AmberError('bad_page', `没有发布：嵌入的页面有问题，${bad.join('；')}`);
+    }
+    // The checks above may wait: publish only if it is still the same page and 开发版.
+    let draft;
+    ({ p, draft } = look());
+    if (draft.review.length && !o.submit) throw new AmberError('needs_review', `应用${draft.review.map(n => `「${n}」`).join('、')}还没有审核，要先提交审核`);
+    const cmds = this.waiting(p, this.devOf(p, actor.unionId)!.apps, true, this.inUse(p));
+    const submitted = await this.submitApps(p, cmds, actor, { version });
+    const { done, why } = await this.finish(id);
+    if (why) throw new AmberError('not_published', `没有发布：${why}`);
+    if (!done && !submitted.length) throw new AmberError('closed', '开发版刚刚又更新了，请刷新看过新的内容再发布');
+    return { page: this.store.getPage(id)!, submitted: done ? [] : submitted };
+  }
+
+  /** The owner goes back to a version that was live, with the apps confirmed for it. Returns those that are gone since. */
+  rollback(id: string, actor: string, version: number): { version: number; missing: string[] } {
+    const p = this.owned(id, actor);
+    const h = this.historyOf(p).find(x => x.version === version);
+    if (!h || !existsSync(this.dir(id, version))) throw new AmberError('not_found', '这个版本已经不在了');
+    if (version === p.version) throw new AmberError('bad_request', '现在用的就是这个版本');
+    const changed = !sameApps(p.apps.map(a => a.name), h.apps.map(a => a.name));
+    this.goLive(p, version, h.apps, actor, 'rollback', h.requestedBy);
+    this.store.audit(actor, 'page.rollback', { id, name: p.name, version, from: p.version });
+    if (changed) emitEvent('page.apps_changed', { pageId: id, name: p.name, chatId: p.chatId, chatType: p.chatType, ownerUnionId: p.ownerUnionId });
+    const now = this.store.getPage(id)!;
+    return { version, missing: h.apps.filter(a => { try { this.resolveApp(now, a.name); return false; } catch { return true; } }).map(a => a.name) };
+  }
 
   /** The agent publishes or updates a page for `ctx.user`. Returns what happened, for the agent to tell the person. */
   /** rawFolder: where to file the page on the website ("财务/上账", '' = top level); undefined keeps it where it is. */
@@ -226,20 +519,33 @@ export class PageService {
     const files = checkFiles(rawFiles);
     const apps = appsOf(files);
     const embeds = embedsOf(files);
-    const label = pageTitleOf(files) ?? name;
     embeddableOf(files);   // checked now, read when another page embeds this one
     const existing = this.store.pageByName(ctx.chatId, name);
     if (existing && existing.ownerUnionId !== ctx.user.unionId) throw new AmberError('conflict', `这里已经有别人的页面叫「${name}」，换个名字`);
+    const label = existing?.title ?? pageTitleOf(files) ?? name;
+    // The agent may believe it renamed the page: the name set on the website stays.
+    const kept = existing?.title && pageTitleOf(files) && pageTitleOf(files) !== existing.title ? `\n显示名仍是网站上设置的「${existing.title}」，amber.json 里的 title 不会显示；要改名，请在网站的「页面信息」里编辑，或清空那里的显示名。` : '';
     const bytes = files.reduce((n, f) => n + f.bytes.length, 0);
+    // Other people use it: they keep what they have, and this waits as the 开发版 (the previous one is replaced, and so
+    // is an upload still waiting for confirmation from before the page was shared).
+    if (existing && this.inUse(existing)) {
+      const version = this.nextVersion(existing);
+      this.writeVersion(existing.id, version, files);
+      this.store.updatePage(existing.id, { dev: { version, apps, requestedBy: ctx.requestedBy, machine: ctx.machine, at: Date.now() }, pending: null });
+      if (folder !== undefined && !this.inCenter(existing.id)) this.fileInChat(existing.chatId, existing.id, folder);
+      this.prune(existing.id);
+      this.store.audit(null, 'page.dev_save', { id: existing.id, name, version, apps, files: files.length, bytes, requestedBy: ctx.requestedBy, machine: ctx.machine, claimedUser: ctx.user.email });
+      return { status: 'dev_saved', pageId: existing.id, url: this.url(existing), devUrl: this.devUrl(existing), version, ...libNote(files),
+        message: `已存为开发版，别人还看不到，他们用的仍是原来的版本。请 ${ctx.user.email} 打开开发版查看，没问题就点页面顶部的「发布」：${this.devUrl(existing)}${libNote(files).warning ?? ''}${kept}` };
+    }
     // Content-only update of a live page: no confirmation needed (the apps it may call did not change).
     if (existing?.status === 'active' && !existing.pending && sameApps(existing.apps.map(a => a.name), apps) && embedsKey(this.liveEmbeds(existing)) === embedsKey(embeds)) {
-      const version = existing.version + 1;
+      const version = this.nextVersion(existing);
       this.writeVersion(existing.id, version, files);
-      this.store.updatePage(existing.id, { version });
+      this.goLive(existing, version, existing.apps, null, 'update', ctx.requestedBy, { dev: null });
       if (folder !== undefined && !this.inCenter(existing.id)) this.fileInChat(existing.chatId, existing.id, folder);
-      this.prune({ ...existing, version });
       this.store.audit(null, 'page.update', { id: existing.id, name, version, files: files.length, bytes, requestedBy: ctx.requestedBy, machine: ctx.machine, claimedUser: ctx.user.email });
-      return { status: 'updated', pageId: existing.id, url: this.url(existing), version, ...libNote(files), message: `页面已更新（第 ${version} 版），刷新页面就能看到：${this.url(existing)}${libNote(files).warning ?? ''}` };
+      return { status: 'updated', pageId: existing.id, url: this.url(existing), version, ...libNote(files), message: `页面已更新（第 ${version} 版），刷新页面就能看到：${this.url(existing)}${libNote(files).warning ?? ''}${kept}` };
     }
     // Agents are not trusted: cap how many confirmation cards they can make Amber post into one chat.
     const recent = (this.asked.get(ctx.chatId) ?? []).filter(t => Date.now() - t < 10 * 60_000);
@@ -248,14 +554,22 @@ export class PageService {
     // New page, or the apps it calls changed: the owner confirms on a card (identity from the click).
     // From reading the version to recording it as pending there is no await: concurrent uploads get distinct versions.
     const id = existing?.id ?? randomBytes(4).toString('hex');
-    const version = Math.max(existing?.version ?? 0, existing?.pending?.version ?? 0) + 1;
+    const version = this.nextVersion(existing);
     this.writeVersion(id, version, files);
-    const pending = { version, apps, ...(embeds.length ? { embeds: embeds.map(e => e.key) } : {}), requestedBy: ctx.requestedBy, machine: ctx.machine, at: Date.now() };
+    const pending: PagePending = { version, apps, ...(embeds.length ? { embeds: embeds.map(e => e.key) } : {}), requestedBy: ctx.requestedBy, machine: ctx.machine, at: Date.now(), files: files.length, bytes };
     if (existing) this.store.updatePage(id, { pending });
     else this.store.insertPage({ id, name, chatId: ctx.chatId, chatType: ctx.chatType, ownerUnionId: ctx.user.unionId, ownerOpenId: ctx.user.openId ?? null, pending });
     if (folder !== undefined) this.fileInChat(ctx.chatId, id, folder);
     const imageKey = await this.preview(id, version);
-    const embedNames = embeds.map(e => { const t = this.store.getPage(e.page) ?? this.store.pageByName(ctx.chatId, e.page); return t ? this.label(t) : e.page; });
+    const embedNames = this.embedNames({ id, chatId: ctx.chatId }, version);
+    // Apps it calls are still to be claimed by the same person: one card for both, the app's.
+    const drafts = this.draftsOf({ chatId: ctx.chatId, ownerUnionId: ctx.user.unionId }, apps);
+    if (drafts.length && this.store.getPage(id)?.pending?.version === version) {
+      this.store.updatePage(id, { pending: { ...pending, imageKey, held: true } });
+      this.store.audit(null, 'page.publish_request', { id, name, version, apps, files: files.length, bytes, chatId: ctx.chatId, requestedBy: ctx.requestedBy, machine: ctx.machine, target: ctx.user.unionId, with: drafts.map(c => c.id) });
+      for (const c of drafts) await this.flow.refreshClaimCard(c.id);
+      return { status: 'awaiting', pageId: id, ...libNote(files), message: `页面已放进应用${drafts.map(c => `「${c.name}」`).join('、')}的认领卡，没有另外发卡片。${ctx.user.email} 在那张卡片上试运行后点「直接生效（仅自己用）」或「提交审核」，页面会和应用一起生效。${libNote(files).warning ?? ''}${kept}` };
+    }
     const card = publishCard({ id, version, imageKey, name, label, apps, embeds: embedNames, requestedBy: ctx.requestedBy, ownerOpenId: ctx.user.openId, files: files.length, bytes, update: !!existing });
     const to = ctx.chatType === 'p2p' ? { unionId: ctx.user.unionId } : ctx.replyTo ? { replyTo: ctx.replyTo, inThread: ctx.inThread } : { chatId: ctx.chatId };
     let messageId: string | undefined;
@@ -263,9 +577,9 @@ export class PageService {
       const code = e?.response?.data?.code;
       throw new AmberError('card_failed', code === 230002 || code === 232011 ? 'Amber 机器人不在这个群里，请先把 Amber 拉进群' : `确认卡片发送失败：${code ?? e?.message}`);
     }
-    this.store.updatePage(id, { pending: { ...pending, messageId: messageId ?? null } });
+    if (this.store.getPage(id)?.pending?.version === version) this.store.updatePage(id, { pending: { ...pending, imageKey, messageId: messageId ?? null } });
     this.store.audit(null, 'page.publish_request', { id, name, version, apps, files: files.length, bytes, chatId: ctx.chatId, requestedBy: ctx.requestedBy, machine: ctx.machine, target: ctx.user.unionId });
-    return { status: 'awaiting', pageId: id, ...libNote(files), message: `已在飞书发出确认卡片，等 ${ctx.user.email} 点「确认发布」。${apps.length ? `页面会调用：${apps.join('、')}。` : ''}${embedNames.length ? `页面嵌入：${embedNames.join('、')}。` : ''}${libNote(files).warning ?? ''}` };
+    return { status: 'awaiting', pageId: id, ...libNote(files), message: `已在飞书发出确认卡片，等 ${ctx.user.email} 点「确认发布」。${apps.length ? `页面会调用：${apps.join('、')}。` : ''}${embedNames.length ? `页面嵌入：${embedNames.join('、')}。` : ''}${libNote(files).warning ?? ''}${kept}` };
   }
 
   /** A screenshot of an upload waiting for confirmation, for its card. Best effort: no browser, no picture. */
@@ -289,52 +603,124 @@ export class PageService {
     if (clicker.unionId !== p.ownerUnionId) throw new AmberError('forbidden', '只有页面的创建人可以确认');
     if (p.chatType === 'group' && cardChatId !== p.chatId) throw new AmberError('forbidden', '请在原来的群里操作');
     const pending = p.pending;
+    if (pending.held) throw new AmberError('closed', '这个页面会和它要用的应用一起生效，请在应用的认领卡上操作');
     const label = this.label(p, pending.version);
     if (!ok) {
-      this.store.updatePage(id, { pending: null });
-      if (p.status === 'pending') this.store.updatePage(id, { status: 'deleted' });
-      this.prune({ ...p, pending: null });
-      this.store.audit(clicker.unionId, 'page.publish_cancel', { id, name: p.name, version: pending.version });
+      this.cancel(p, clicker.unionId);
       return closedCard(`已取消：${label}`, 'grey', `${person(clicker.openId)} 取消了发布${p.status === 'active' ? '，页面保持原来的版本' : ''}。`);
     }
-    // Bind the apps as the person who clicked: their own apps in this chat, or global ones.
-    const caller: Caller = { unionId: clicker.unionId, openId: clicker.openId, chatId: p.chatId, chatType: p.chatType, channel: 'web' };
-    const bound: PageApp[] = [];
-    const missing: string[] = [];
-    for (const name of pending.apps) {
-      try {
-        const c = findVisible(this.store, caller, name);
-        bound.push({ name, commandId: c.id, chatId: c.chatId, line: c.line ?? c.name, global: c.global });
-      } catch { missing.push(name); }
-    }
-    if (missing.length) return closedCard(`没有发布：${label}`, 'red', `找不到你能用的应用：${missing.map(n => `「${sanitizeMarkdown(n, 40)}」`).join('、')}。页面只能调用你自己在这里的应用，或者全局应用。改好后让 agent 重新发布。`);
-    // Embedded pages: each must exist, allow embedding, and be one the person confirming may open.
-    const bad: string[] = [];
-    for (const e of this.embedsIn(p, pending.version)) {
-      const t = this.embedTarget(p, e.page);
-      if (!t) bad.push(`「${sanitizeMarkdown(e.page, 40)}」不存在`);
-      else if (!this.embeddableIn(t)) bad.push(`「${sanitizeMarkdown(this.label(t), 40)}」没有在它的 amber.json 里允许被嵌入（embeddable）`);
-      else if (!(await this.canView(t, clicker.unionId))) bad.push(`你没有「${sanitizeMarkdown(this.label(t), 40)}」的访问权限`);
-    }
-    if (bad.length) return closedCard(`没有发布：${label}`, 'red', `嵌入的页面有问题：${bad.join('；')}。改好后让 agent 重新发布。`);
-    const first = p.status === 'pending';
-    this.store.updatePage(id, { apps: bound, version: pending.version, status: 'active', pending: null, ownerOpenId: clicker.openId ?? p.ownerOpenId });
-    this.prune({ ...p, version: pending.version, pending: null });
-    this.store.audit(clicker.unionId, 'page.publish', { id, name: p.name, version: pending.version, apps: bound.map(a => ({ name: a.name, commandId: a.commandId })) });
-    emitEvent(first ? 'page.published' : 'page.apps_changed', { pageId: id, name: p.name, chatId: p.chatId, chatType: p.chatType, ownerUnionId: p.ownerUnionId });
-    const url = this.url(p);
+    const { why, bound, first } = await this.confirm(p, clicker);
+    if (why) return closedCard(`没有发布：${label}`, 'red', `${why}。改好后让 agent 重新发布。`);
     return {
       schema: '2.0', config: { update_multi: true },
       header: { title: { tag: 'plain_text', content: `Amber · 页面已发布：${label}` }, template: 'green' },
       body: { elements: [
         { tag: 'markdown', content: `由 ${person(clicker.openId)} 确认发布（第 ${pending.version} 版）。${bound.length ? `页面会调用：${bound.map(a => `「${sanitizeMarkdown(a.name, 40)}」`).join('、')}。` : ''}${first ? '\n\n现在只有你能打开。要让群里的人用，在网站上打开这个页面的设置，修改「谁能访问」。' : ''}` },
-        { tag: 'column_set', flex_mode: 'flow', columns: [
-          { tag: 'column', width: 'auto', elements: [{ tag: 'button', text: { tag: 'plain_text', content: '打开页面' }, type: 'primary', behaviors: [{ type: 'open_url', default_url: url }] }] },
-          // Not logged in on the website: a one-time link in your private chat logs you in and opens the page.
-          { tag: 'column', width: 'auto', elements: [{ tag: 'button', text: { tag: 'plain_text', content: '私聊我免登录链接' }, type: 'default', behaviors: [{ type: 'callback', value: { a: 'pg_open', p: id } }] }] },
-        ] },
+        this.openButtons(p),
       ] },
     };
+  }
+  private openButtons(p: PageRow): object {
+    return { tag: 'column_set', flex_mode: 'flow', columns: [
+      { tag: 'column', width: 'auto', elements: [{ tag: 'button', text: { tag: 'plain_text', content: '打开页面' }, type: 'primary', behaviors: [{ type: 'open_url', default_url: this.url(p) }] }] },
+      // Not logged in on the website: a one-time link in your private chat logs you in and opens the page.
+      { tag: 'column', width: 'auto', elements: [{ tag: 'button', text: { tag: 'plain_text', content: '私聊我免登录链接' }, type: 'default', behaviors: [{ type: 'callback', value: { a: 'pg_open', p: p.id } }] }] },
+    ] };
+  }
+
+  /** Makes the upload its owner confirmed live. Returns why it could not. */
+  private async confirm(p: PageRow, by: { unionId: string; openId?: string }): Promise<{ why?: string; bound: PageApp[]; first: boolean }> {
+    const pending = p.pending!, no = (why: string) => ({ why, bound: [], first: false });
+    // Bind the apps as the owner: their own apps in this chat, or global ones.
+    const { bound, missing } = this.bind(p, by, pending.apps);
+    if (missing.length) return no(`找不到你能用的应用：${missing.map(n => `「${sanitizeMarkdown(n, 40)}」`).join('、')}。页面只能调用你自己在这里的应用，或者全局应用`);
+    // Embedded pages: each must exist, allow embedding, and be one the owner may open.
+    const bad = await this.badEmbeds(p, pending.version, by.unionId);
+    if (bad.length) return no(`嵌入的页面有问题：${bad.join('；')}`);
+    // The check above may wait: only what was confirmed, once.
+    const now = this.store.getPage(p.id)!;
+    if (now.status === 'deleted' || now.pending?.version !== pending.version) return no('页面刚刚又更新了，或者已经处理过了');
+    const first = now.status === 'pending';
+    this.goLive(now, pending.version, bound, by.unionId, 'publish', pending.requestedBy, { dev: null, ownerOpenId: by.openId ?? now.ownerOpenId });
+    this.store.audit(by.unionId, 'page.publish', { id: p.id, name: p.name, version: pending.version, apps: bound.map(a => ({ name: a.name, commandId: a.commandId })) });
+    emitEvent(first ? 'page.published' : 'page.apps_changed', { pageId: p.id, name: p.name, chatId: p.chatId, chatType: p.chatType, ownerUnionId: p.ownerUnionId });
+    return { bound, first };
+  }
+  /** Drops the upload waiting for confirmation, and the page itself if it was never live. */
+  private cancel(p: PageRow, by: string | null): void {
+    this.store.updatePage(p.id, { pending: null, ...(p.status === 'pending' ? { status: 'deleted' as const } : {}) });
+    this.prune(p.id);
+    this.store.audit(by, 'page.publish_cancel', { id: p.id, name: p.name, version: p.pending!.version });
+  }
+
+  // ---------- one card for a new app and the page that calls it: the app's claim card (flow.ts)
+
+  /** Apps a page names that its owner has still to claim. */
+  private draftsOf(p: Pick<PageRow, 'chatId' | 'ownerUnionId'>, apps: string[]): CommandRow[] { return apps.flatMap(a => this.store.draftsFor(p.chatId, a, p.ownerUnionId)); }
+  /** Uploads that wait for this app of `owner`. */
+  private heldFor(c: CommandRow, owner: string | undefined): PageRow[] {
+    return this.store.listPages().filter(p => p.status !== 'deleted' && !!p.pending?.held && p.ownerUnionId === owner && p.chatId === c.chatId && p.pending.apps.includes(c.name));
+  }
+  private embedNames(p: Pick<PageRow, 'id' | 'chatId'>, version: number): string[] {
+    return this.embedsIn(p, version).map(e => { const t = this.store.getPage(e.page) ?? this.store.pageByName(p.chatId, e.page); return t ? this.label(t) : e.page; });
+  }
+
+  /** What an app's claim card says about the pages that go live with it. */
+  onClaimCard(c: CommandRow): ClaimPages | undefined {
+    const held = c.status === 'draft' ? this.heldFor(c, this.store.getMeta(c.id).submittedFor) : [];
+    if (!held.length) return undefined;
+    return {
+      seen: held.map(p => `${p.id}:${p.pending!.version}`).join(),
+      elements: held.flatMap(p => {
+        const u = p.pending!, label = this.label(p, u.version), others = this.draftsOf(p, u.apps).filter(d => d.id !== c.id).map(d => d.name);
+        const names = (l: string[]) => l.map(n => `「${sanitizeMarkdown(n, 40)}」`).join('、'), rest = u.apps.filter(a => a !== c.name), embeds = this.embedNames(p, u.version);
+        return [
+          { tag: 'hr' },
+          { tag: 'markdown', content: `**同时${p.status === 'pending' ? '发布' : '更新'}页面**：${sanitizeMarkdown(label, 40)}（${label === p.name ? '' : `英文名 ${p.name}，`}${u.files} 个文件，${sizeText(u.bytes ?? 0)}）\n`
+            + `点「直接生效」或「提交审核」后，页面和应用一起生效${others.length ? `（还要等${names(others)}也认领）` : ''}。${p.status === 'pending' ? '页面只有你能打开，之后可以在网站上设置谁能访问。' : ''}`
+            + (rest.length ? `\n页面还会调用：${names(rest)}。` : '') + (embeds.length ? `\n页面会嵌入：${names(embeds)}。` : '') },
+          ...(u.imageKey ? [previewImage(u.imageKey)] : []),
+        ];
+      }),
+    };
+  }
+
+  /** A draft came after a page that calls it: the page's own card gives way to the app's. */
+  async join(c: CommandRow): Promise<void> {
+    const owner = this.store.getMeta(c.id).submittedFor;
+    const pages = this.store.listPages().filter(p => p.status !== 'deleted' && p.pending && !p.pending.held && p.ownerUnionId === owner && p.chatId === c.chatId && p.pending.apps.includes(c.name));
+    if (!pages.length) return;
+    for (const p of pages) this.store.updatePage(p.id, { pending: { ...p.pending!, held: true, messageId: null } });
+    await this.flow.refreshClaimCard(c.id);
+    for (const p of pages) if (p.pending!.messageId) await this.deps.patch?.(p.pending!.messageId, closedCard(`已合并：${this.label(p, p.pending!.version)}`, 'grey', `这个页面要用的应用「${sanitizeMarkdown(c.name, 40)}」还没认领，请在它的认领卡上操作，页面会和应用一起生效。`));
+  }
+
+  /** The app was claimed or dropped, from a card that showed these pages. Returns what to add to that card. */
+  async onAppClaimed(c: CommandRow, by: { unionId: string; openId?: string }, how: 'live' | 'review' | 'drop'): Promise<unknown[]> {
+    const out: unknown[] = [];
+    for (const p of this.heldFor(c, this.store.getMeta(c.id).submittedFor)) {
+      const name = `页面「${sanitizeMarkdown(this.label(p, p.pending!.version), 40)}」`, say = (content: string) => out.push({ tag: 'markdown', content });
+      const off = async (why: string) => { await this.release(p, by.unionId); say(`${name}没有发布：${why}`); };
+      if (how === 'drop') { await off('它要用的应用已丢弃。'); continue; }
+      if (by.unionId !== p.ownerUnionId) { await off('应用不是由页面的创建人认领的。'); continue; }
+      this.store.updatePage(p.id, { pending: { ...p.pending!, ok: { openId: by.openId } } });
+      const drafts = this.draftsOf(p, p.pending!.apps).map(d => d.name), review = this.reviewing(p);
+      if (drafts.length || review.length) {
+        const names = (l: string[]) => l.map(n => `「${sanitizeMarkdown(n, 40)}」`).join('、');
+        say(`${name}会在应用${[...(drafts.length ? [`${names(drafts)}认领`] : []), ...(review.length ? [`${names(review)}通过审核`] : [])].join('、')}后自动发布。`);
+        continue;
+      }
+      const { why } = await this.confirm(this.store.getPage(p.id)!, by);
+      if (why) await off(`${why}。改好后让 agent 重新发布。`);
+      else { say(`✅ ${name}已发布，只有${p.access === 'owner' ? '你能打开。要给别人用，在网站上设置「谁能访问」。' : '原来能访问的人能打开。'}`); out.push(this.openButtons(p)); }
+    }
+    return out;
+  }
+  private reviewing(p: PageRow): string[] { return p.pending!.apps.filter(a => this.store.inReview(p.chatId, a, p.ownerUnionId)); }
+  /** Drops an upload and takes it off the claim cards that still show it. */
+  private async release(p: PageRow, by: string | null): Promise<void> {
+    this.cancel(p, by);
+    for (const d of this.draftsOf(p, p.pending!.apps)) await this.flow.refreshClaimCard(d.id);
   }
 
   // ---------- embeds: read from the amber.json of the version in question
@@ -345,8 +731,10 @@ export class PageService {
   }
   private embedsIn(p: Pick<PageRow, 'id'>, version: number): EmbedSpec[] { try { return embedsOf(this.manifestFiles(p.id, version)); } catch { return []; } }
   private liveEmbeds(p: PageRow): EmbedSpec[] { return p.status === 'active' ? this.embedsIn(p, p.version) : []; }
-  /** What people see the page called: the title in the amber.json of its live version (or `version`), else its name. */
-  label(p: PageRow, version = p.version || p.pending?.version || 0): string {
+  /** What people see the page called: the name set on the website, else what its files say. */
+  label(p: PageRow, version?: number): string { return p.title ?? this.fileTitle(p, version); }
+  /** The title in the amber.json of its live version (or `version`), else its name. */
+  fileTitle(p: PageRow, version = p.version || p.pending?.version || 0): string {
     try { return pageTitleOf(this.manifestFiles(p.id, version)) ?? p.name; } catch { return p.name; }
   }
   embeddableIn(p: PageRow): Embeddable | undefined {
@@ -394,11 +782,14 @@ export class PageService {
     return (await this.deps.isMember(p.chatId, viewer)) === true;
   }
 
-  /** The command behind a bound app, as it is now (a new version of the same app is picked up). */
-  resolveApp(p: PageRow, name: string): CommandRow {
+  /** The command behind a bound app, as it is now (a new version of the same app is picked up). The page's owner gets their
+   *  own 开发版 of it with `dev`, and where nothing is live. */
+  resolveApp(p: PageRow, name: string, viewer?: string, dev = false): CommandRow {
     const b = p.apps.find(a => a.name === name);
     if (!b) throw new AmberError('not_bound', `这个页面不能调用「${name}」（amber.json 里没有）`);
-    const c = b.global ? this.store.listActiveGlobal().find(g => g.name === b.name) : this.store.activeByName(b.chatId, b.line);
+    const c = this.liveApp(b);
+    const mine = viewer === p.ownerUnionId && (dev || !c) ? this.devApp(p, b) : undefined;
+    if (mine) return mine;
     if (!c) throw new AmberError('not_found', `应用「${name}」已下线`);
     // The owner's own app, still theirs (reassigned apps stop working here), or a global one.
     if (!c.global && c.ownerUnionId !== p.ownerUnionId) throw new AmberError('not_found', `应用「${name}」已经不属于页面的创建人`);
@@ -406,28 +797,66 @@ export class PageService {
   }
 
   /** A viewer's page called an app. Runs it as the viewer. */
-  async run(id: string, viewer: { unionId: string; openId?: string }, app: string, args: Record<string, string>, confirmed: boolean): Promise<RunOutcome> {
-    const p = this.store.getPage(id);
-    if (!p || !(await this.canView(p, viewer.unionId))) throw new AmberError('forbidden', '你没有这个页面的访问权限');
-    const cmd = this.resolveApp(p, app);
+  async run(id: string, viewer: { unionId: string; openId?: string }, app: string, args: Record<string, string>, confirmed: boolean, dev?: { allowNew: boolean }): Promise<RunOutcome & { dev?: true }> {
+    const live = this.store.getPage(id);
+    if (!live || !(await this.canView(live, viewer.unionId))) throw new AmberError('forbidden', '你没有这个页面的访问权限');
+    const p = dev ? this.devOf(live, viewer.unionId) : live;
+    if (!p) throw new AmberError('forbidden', '开发版只有页面的创建人能用，或者它已经发布了，请刷新页面');
+    // An app the owner has not confirmed for this page yet (publishing does): the 开发版 asks before its first run.
+    if (dev && !dev.allowNew && p.apps.some(a => a.name === app) && !live.apps.some(a => a.name === app)) throw new AmberError('needs_new_app', `开发版新增了「${app}」，运行前需要你同意`);
+    const cmd = this.resolveApp(p, app, viewer.unionId, !!dev), devApp = cmd.status !== 'active';
     if (cmd.script.secrets?.length && viewer.unionId !== p.ownerUnionId) throw new AmberError('forbidden', `「${cmd.name}」用到了创建人的密钥，只有页面创建人自己能通过页面调用`);
     if (cmd.options.confirm && !confirmed) throw new AmberError('needs_confirm', `「${cmd.name}」需要确认后执行`);
     const caller: Caller = { unionId: viewer.unionId, openId: viewer.openId, chatId: p.chatId, chatType: p.chatType, channel: 'page', pageId: p.id };
-    this.store.audit(viewer.unionId, 'page.call', { id, page: p.name, app: cmd.name, commandId: cmd.id });
-    return runCommand(this.store, cmd, args, caller, { city: () => this.deps.cityOf(viewer.unionId), signer: this.deps.facts.signer }, { viaForm: true });
+    this.store.audit(viewer.unionId, 'page.call', { id, page: p.name, app: cmd.name, commandId: cmd.id, ...(dev ? { dev: p.version } : {}), ...(devApp ? { devApp: true } : {}) });
+    const r = await runCommand(this.store, cmd, args, caller, { city: () => this.deps.cityOf(viewer.unionId), signer: this.deps.facts.signer }, { viaForm: true, dev: devApp });
+    return devApp ? { ...r, dev: true } : r;
   }
 
-  setAccess(id: string, actor: string, access: unknown, members: unknown): PageRow {
+  /** Who may open it. Sharing a page that calls apps nobody reviewed: `submit` sends those to review, and the page is
+   *  shared once they have passed. */
+  async setAccess(id: string, actor: { unionId: string; openId?: string }, access: unknown, members: unknown, submit = false): Promise<{ page: PageRow; submitted: string[] }> {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
-    if (this.inCenter(id) ? !this.deps.isAdmin?.(actor) : actor !== p.ownerUnionId) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以授权' : '只有页面的创建人可以设置谁能访问');
+    if (!this.canGrant(p, actor.unionId, !!this.deps.isAdmin?.(actor.unionId))) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以授权' : '只有页面的创建人可以设置谁能访问');
     if (access !== 'owner' && access !== 'group' && access !== 'members' && access !== 'people') throw new AmberError('bad_request', '访问范围只能是 owner / group / members / people');
     if (p.chatType === 'p2p' && access !== 'owner' && access !== 'people') throw new AmberError('bad_request', '私聊里的页面只能给指定的人访问');
     const chosen = access === 'members' || access === 'people';
     const list = Array.isArray(members) ? [...new Set(members.map(String).filter(u => /^on_[A-Za-z0-9]+$/.test(u) && u !== p.ownerUnionId))].slice(0, 500) : [];
     if (chosen && !list.length) throw new AmberError('bad_request', '请至少选一个人');
-    this.store.updatePage(id, { access: access as PageAccess, members: chosen ? list : [] });
-    this.store.audit(actor, 'page.access', { id, name: p.name, access, members: chosen ? list : [] });
+    const to = access as PageAccess, who = chosen ? list : [];
+    if (to !== 'owner' && p.access === 'owner' && p.status === 'active') {
+      const cmds = this.waiting(p, p.apps, false, true), names = cmds.filter(c => !c.approved).map(c => c.name);
+      if (names.length && actor.unionId !== p.ownerUnionId) throw new AmberError('needs_review', `应用${names.map(n => `「${n}」`).join('、')}还没有审核，请页面的创建人先提交审核`);
+      if (names.length && !submit) throw new AmberError('needs_review', `应用${names.map(n => `「${n}」`).join('、')}还没有审核，要先提交审核，通过后分享才生效`);
+      if (cmds.length) {
+        const submitted = await this.submitApps(p, cmds, actor, { access: to, members: who });
+        const { done, why } = await this.finish(id);
+        if (why) throw new AmberError('not_shared', `分享没有生效：${why}`);
+        return { page: this.store.getPage(id)!, submitted: done ? [] : submitted };
+      }
+    }
+    this.grant(p, actor.unionId, to, who);
+    return { page: this.store.getPage(id)!, submitted: [] };
+  }
+  /** Sets it, in place of a sharing still waiting for review. */
+  private grant(p: PageRow, by: string, access: PageAccess, members: string[]): void {
+    const r = this.releaseOf(this.store.getPage(p.id)!);
+    this.store.updatePage(p.id, { access, members, release: r?.version !== undefined ? { ...r, access: undefined, members: undefined } : null });
+    this.store.audit(by, 'page.access', { id: p.id, name: p.name, access, members });
+  }
+
+  /** The display name ('' = back to amber.json's) and description people see on the website. At once, also for a page
+   *  others use: neither touches its files or what it may call. */
+  edit(id: string, actor: string, isAdmin: boolean, rawTitle: unknown, rawDescription: unknown): PageRow {
+    const p = this.store.getPage(id);
+    if (!p || p.status !== 'active') throw new AmberError('not_found', '页面不存在');
+    if (!this.canManage(p, actor, isAdmin)) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以编辑' : '只有页面的创建人或管理员可以编辑');
+    const title = String(rawTitle ?? '').replace(/\s+/g, ' ').trim(), description = String(rawDescription ?? '').replace(/\r\n?/g, '\n').trim();
+    if (title.length > 40) throw new AmberError('bad_request', '显示名最多 40 个字');
+    if (description.length > MAX_PAGE_DESCRIPTION) throw new AmberError('bad_request', `说明最多 ${MAX_PAGE_DESCRIPTION} 个字`);
+    this.store.updatePage(id, { title: title || null, description });
+    this.store.audit(actor, 'page.edit', { id, name: p.name, title: title || null, ...(p.title !== (title || null) ? { from: p.title } : {}), description });
     return this.store.getPage(id)!;
   }
 
@@ -472,7 +901,7 @@ export class PageService {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
     if (!this.canManage(p, actor, isAdmin)) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以删除' : '只有页面的创建人或管理员可以删除');
-    this.store.updatePage(id, { status: 'deleted', pending: null });
+    this.store.updatePage(id, { status: 'deleted', pending: null, dev: null, history: [], release: null });
     this.store.setFolder(p.chatId, pageFolderKey(id), '');
     this.store.setFolder(CENTER, pageFolderKey(id), '');
     rmSync(join(this.root, id), { recursive: true, force: true });
@@ -500,6 +929,7 @@ export class PageService {
       // The card's screenshot: only the upload waiting for confirmation.
       if (p.status === 'deleted' || p.pending?.version !== Number(m[2])) return undefined;
     } else if (!(await this.canView(p, viewer))) return undefined;   // the link's viewer must still be allowed
+    else if (p.dev?.version === Number(m[2]) && viewer !== p.ownerUnionId) return undefined;
     const rel = path === '' ? 'index.html' : path;
     if (!PATH.test(rel) || !PAGE_TYPES[extname(rel).toLowerCase()]) return undefined;
     const f = join(this.dir(p.id, Number(m[2])), rel);
@@ -510,17 +940,19 @@ export class PageService {
 
 const sameApps = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join('\u0000') === [...b].sort().join('\u0000');
 
+const sizeText = (bytes: number) => bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`;
+const previewImage = (key: string) => ({ tag: 'img', img_key: key, alt: { tag: 'plain_text', content: '页面预览' }, preview: true, scale_type: 'fit_horizontal' });
+
 function publishCard(o: { id: string; version: number; imageKey?: string; name: string; label: string; apps: string[]; embeds: string[]; requestedBy: string; ownerOpenId?: string; files: number; bytes: number; update: boolean }): object {
-  const size = o.bytes > 1024 * 1024 ? `${(o.bytes / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(o.bytes / 1024))}KB`;
   return {
     schema: '2.0', config: { update_multi: true },
     header: { title: { tag: 'plain_text', content: `Amber · ${o.update ? '页面要调用新的应用或嵌入新的页面' : '发布页面'}：${o.label}` }, template: 'orange' },
     body: { elements: [
-      { tag: 'markdown', content: `${sanitizeMarkdown(o.requestedBy, 40)} 要以 ${person(o.ownerOpenId)} 的名义${o.update ? '更新' : '发布'}页面「${sanitizeMarkdown(o.label, 40)}」（${o.label === o.name ? '' : `英文名 ${o.name}，`}${o.files} 个文件，${size}）。\n\n`
+      { tag: 'markdown', content: `${sanitizeMarkdown(o.requestedBy, 40)} 要以 ${person(o.ownerOpenId)} 的名义${o.update ? '更新' : '发布'}页面「${sanitizeMarkdown(o.label, 40)}」（${o.label === o.name ? '' : `英文名 ${o.name}，`}${o.files} 个文件，${sizeText(o.bytes)}）。\n\n`
         + (o.apps.length ? `页面会调用这些应用：${o.apps.map(a => `「${sanitizeMarkdown(a, 40)}」`).join('、')}。每次调用都以打开页面的人自己的身份执行。` : '页面不调用任何应用。')
         + (o.embeds.length ? `\n\n页面会嵌入这些页面：${o.embeds.map(a => `「${sanitizeMarkdown(a, 40)}」`).join('、')}。打开的人没有某个页面的权限时，那一块显示无权限提示。` : '')
         + (o.update ? '' : '\n\n确认后只有你能打开，之后可以在网站上设置群里谁能访问。') },
-      ...(o.imageKey ? [{ tag: 'img', img_key: o.imageKey, alt: { tag: 'plain_text', content: '页面预览' }, preview: true, scale_type: 'fit_horizontal' }] : []),
+      ...(o.imageKey ? [previewImage(o.imageKey)] : []),
       { tag: 'column_set', flex_mode: 'flow', columns: [
         { tag: 'column', width: 'auto', elements: [{ tag: 'button', text: { tag: 'plain_text', content: '确认发布' }, type: 'primary', behaviors: [{ type: 'callback', value: { a: 'pg_ok', p: o.id, v: String(o.version) } }] }] },
         { tag: 'column', width: 'auto', elements: [{ tag: 'button', text: { tag: 'plain_text', content: '取消' }, type: 'default', behaviors: [{ type: 'callback', value: { a: 'pg_no', p: o.id, v: String(o.version) } }] }] },

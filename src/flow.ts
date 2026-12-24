@@ -5,7 +5,7 @@
 // - Every configured reviewer must approve the exact spec_hash (D16); any reject rejects.
 import type * as lark from '@larksuiteoapi/node-sdk';
 import { randomUUID } from 'node:crypto';
-import type { Store, CommandRow, ParamDef, Script, CommandOptions } from './db.ts';
+import type { Store, CommandRow, ParamDef, Script, CommandOptions, LiveHow } from './db.ts';
 import { normalizeOptions } from './db.ts';
 import { computeSpecHash } from './db.ts';
 import { validateScript, describeServices, describeRequires, missingRequires, parseEnv } from './runner.ts';
@@ -14,9 +14,10 @@ import { describeSecrets } from './secrets.ts';
 import type { FeishuReview } from './feishu-review.ts';
 import { emitEvent, appEvent } from './events.ts';
 import type { Caller, CallerFacts, Block } from './engine.ts';
-import { runCommand, AmberError, dropOrphanSettings, executorHub, selfUseBlockers } from './engine.ts';
+import { runCommand, AmberError, dropOrphanSettings, executorHub, selfUseBlockers, DEV_MARK, ENV_NOT_GLOBAL } from './engine.ts';
 import { sanitizeMarkdown, person, renderBlocks, buttonRow, cardFooter, withFooter } from './cards.ts';
 import { lineDiff } from './diff.ts';
+import { diffFile, type FileDiff } from './textdiff.ts';
 import { normFolder, appFolderKey } from './folder.ts';
 
 function log(...a: unknown[]): void { console.log(new Date().toISOString(), ...a); }
@@ -52,6 +53,10 @@ function shell(title: string, template: string, elements: unknown[]): object {
 }
 function btn(text: string, value: Record<string, string>, type: 'primary' | 'default' | 'danger' = 'default', extra: Record<string, unknown> = {}): object {
   return { tag: 'button', text: { tag: 'plain_text', content: text }, type, behaviors: [{ type: 'callback', value }], ...extra };
+}
+
+function withMore(card: any, elements: unknown[]): object {
+  return elements.length ? { ...card, body: { ...card.body, elements: [...card.body.elements, ...elements] } } : card;
 }
 
 /** Only what Amber understands: unknown scopes, and a configuration item that would take the caller's city, are refused. */
@@ -123,7 +128,10 @@ function changePanels(c: CommandRow, prev: CommandRow): unknown[] {
   return els;
 }
 
-export function claimCard(c: CommandRow, trial?: { by?: string; blocks?: Block[]; error?: string; selfUse?: boolean }, submittedBy?: string, prev?: CommandRow, notifyOpenId?: string): object {
+/** Pages on a claim card: what to say about them, and which uploads that shows (`seen` comes back with the click). */
+export interface ClaimPages { elements: unknown[]; seen: string }
+
+export function claimCard(c: CommandRow, trial?: { by?: string; blocks?: Block[]; error?: string; selfUse?: boolean; whyDev?: string }, submittedBy?: string, prev?: CommandRow, notifyOpenId?: string, pages?: ClaimPages): object {
   const who = (submittedBy ? `**${sanitizeMarkdown(submittedBy, 80)}**` : 'agent') + (notifyOpenId ? `（替 ${person(notifyOpenId)}）` : '');
   const intro = prev
     ? `${who} 提交了「${sanitizeMarkdown(c.name, 40)}」的**新版本**，等待认领。审核通过后会替换当前版本（${prev.specHash.slice(0, 8)}）。只有原创建人可以认领。\n<font color="grey">请确认这是你让 agent 做的；不认识的草稿直接点「丢弃」。</font>`
@@ -133,7 +141,9 @@ export function claimCard(c: CommandRow, trial?: { by?: string; blocks?: Block[]
     { tag: 'markdown', content: specSummary(c) },
     ...(prev ? changePanels(c, prev) : []),
     ...codePanels(c),
+    ...(pages?.elements ?? []),
   ];
+  const seen: Record<string, string> = pages ? { pv: pages.seen } : {};
   if (trial?.error) els.push({ tag: 'markdown', content: `❌ 试运行失败：${sanitizeMarkdown(trial.error, 300)}` });
   if (trial?.blocks) {
     els.push({ tag: 'markdown', content: `**试运行结果**（由 ${person(trial.by)} 执行）` });
@@ -144,12 +154,14 @@ export function claimCard(c: CommandRow, trial?: { by?: string; blocks?: Block[]
   if (c.script.services?.['data-mcp']) els.push({ tag: 'markdown', content: '<font color="grey">试运行时数据服务每次查询最多返回 500 行，结果可能不全（脚本输入里 trial 为 true）；正式执行不限行数，单次返回最多 4MB。</font>' });
   if (c.script.secrets?.length) els.push({ tag: 'markdown', content: c.script.secretsOptional ? '<font color="grey">这个应用的密钥可以只填一部分，也可以先不填：点「设置密钥」，Amber 会私聊你填写。</font>' : '<font color="grey">这个应用需要密钥：先点「设置密钥」，Amber 会私聊你填写，再试运行。</font>' });
   const buttons: unknown[] = [];
-  // Self-use: an app that reaches nothing beyond what its creator's agent already can may go live for them alone.
-  if (trial?.blocks && trial.selfUse) {
-    els.push({ tag: 'markdown', content: (c.script.env ? `<font color="grey">执行位置 ${sanitizeMarkdown(c.script.env, 80)} 是提交它的 agent 自己的环境（试运行时已验证），不算扩权。</font>\n` : '') + '<font color="grey">这个应用没有用到个人飞书身份、密钥、外网或其他需要审核的服务，可以「直接生效（仅自己用）」：只有你本人能执行，不能设为全局、上架、复制或转给别人。要给别人用就「提交审核」。</font>' });
-    buttons.push(btn('直接生效（仅自己用）', { a: 'claim_self', c: c.id }, 'primary'));
-    buttons.push(btn('提交审核', { a: 'claim_submit', c: c.id }));
-  } else if (trial?.blocks) buttons.push(btn('提交审核', { a: 'claim_submit', c: c.id }, 'primary'));
+  // Both choices are always there. 直接生效: an app that reaches nothing beyond what its creator's agent already can, and
+  // that nobody else uses, goes live for its creator alone; any other is saved as their 开发版.
+  if (trial?.blocks) {
+    if (!trial.selfUse) els.push({ tag: 'markdown', content: `<font color="grey">点「直接生效（仅自己用）」会存为**开发版**：只有你本人能手动执行，操作的是真实数据，别人看不到。${trial.whyDev ? `原因：${sanitizeMarkdown(trial.whyDev, 200)}。` : ''}点「提交审核」，通过后正式生效。</font>` });
+    else els.push({ tag: 'markdown', content: (c.script.env ? `<font color="grey">执行位置 ${sanitizeMarkdown(c.script.env, 80)} 是提交它的 agent 自己的环境（试运行时已验证），不算扩权。</font>\n` : '') + '<font color="grey">这个应用没有用到个人飞书身份、密钥、外网或其他需要审核的服务，可以「直接生效（仅自己用）」：只有你本人能执行，不能设为全局、上架、复制或转给别人。要给别人用就「提交审核」。</font>' });
+    buttons.push(btn('直接生效（仅自己用）', { a: 'claim_self', c: c.id, ...seen }, 'primary'));
+    buttons.push(btn('提交审核', { a: 'claim_submit', c: c.id, ...seen }));
+  }
   // Secrets are typed in the clicker's private chat with Amber, never on this card (D48).
   if (c.script.secrets?.length) buttons.push(btn('设置密钥', { a: 'sec_form', c: c.id }));
   buttons.push(btn('丢弃', { a: 'claim_drop', c: c.id }, 'danger'));
@@ -173,6 +185,14 @@ export function claimCard(c: CommandRow, trial?: { by?: string; blocks?: Block[]
     els.push(buttonRow([btn('试运行', { a: 'claim_try', c: c.id }, trial?.blocks ? 'default' : 'primary'), ...buttons]));
   }
   return shell(prev ? `待认领（新版本）：${c.name}` : `待认领：${c.name}`, 'orange', els);
+}
+
+/** After 「直接生效」 saved a 开发版: what it is, and what can be done with it. */
+export function devSavedCard(c: CommandRow, o: { by?: string; hasLive: boolean; note?: string; approved?: boolean; webUrl?: string }): object {
+  return shell(`已存为开发版：${c.name}`, 'orange', [
+    { tag: 'markdown', content: `${o.note ? `${o.note}\n\n` : ''}${DEV_MARK}「${sanitizeMarkdown(c.name, 40)}」别人还看不到${o.hasLive ? '，别人和定时任务用的仍是原来的版本' : ''}。只有 ${person(o.by)} 能手动执行，操作的是真实数据。` },
+    buttonRow([btn('打开开发版', { a: 'dev_open', c: c.id }, 'primary'), ...(o.approved ? [] : [btn('提交审核', { a: 'claim_submit', c: c.id })]), btn('丢弃', { a: 'claim_drop', c: c.id }, 'danger')]),
+  ]);
 }
 
 export function reviewCard(c: CommandRow, creatorOpenIdForReviewer: string | undefined, state: { approved: number; total: number; mine?: string; policy?: 'all' | 'any' }): object {
@@ -324,11 +344,13 @@ export class Flow {
     if (claimerId) prev = same.find(c => c.ownerUnionId === claimerId);
     else if (same.length === 1) prev = same[0];
     else if (same.length > 1) throw new AmberError('ambiguous', `这里有好几个叫「${d.name}」的应用，提交时请带上 claimer（让你固化的那个人的邮箱），Amber 才知道是谁的那个的新版本`);
+    // Nothing live yet, only the claimer's 开发版: the next version of that.
+    if (!prev && claimerId) prev = this.store.devVersions(claimerId).filter(c => c.chatId === d.chatId && c.name === d.name && !this.store.activeByName(c.chatId, c.line)).at(-1);
     // The claimer's own unclaimed drafts of this name here give way to the new submission. Only drafts
     // that this one person may claim (p2p): a group draft may be anyone's, and one under review stays.
     const supersedes = claimerId && d.chatType === 'p2p' ? this.store.draftsForClaimer(d.chatId, d.name, claimerId) : [];
     // A brand-new app takes its name as its line when that is free here; otherwise a line of its own.
-    const line = prev ? prev.line : this.store.activeByName(d.chatId, d.name) || this.store.nameInProgress(d.chatId, d.name, supersedes) ? `${d.name}#${randomUUID().slice(0, 8)}` : d.name;
+    const line = prev ? prev.line : this.store.lineTaken(d.chatId, d.name, supersedes) ? `${d.name}#${randomUUID().slice(0, 8)}` : d.name;
     if (prev && this.store.nameInProgress(d.chatId, line, supersedes)) throw new AmberError('name_taken', `「${d.name}」已有一个版本在认领或审核中，请等它结束（或在认领卡上丢弃）后再提交`);
     // A brand-new app: one in progress per name here at a time.
     if (!prev && this.store.nameDraftInProgress(d.chatId, d.name, supersedes)) throw new AmberError('name_taken', `「${d.name}」已有一个版本在认领或审核中，请等它结束（或在认领卡上丢弃）后再提交`);
@@ -360,14 +382,14 @@ export class Flow {
     if (d.script.env && d.envProof) this.store.setMeta(row.id, { envProof: d.envProof });
     // A brand-new app has a line of its own: filing it moves nobody else's app.
     if (folder && !prev) this.store.setFolder(d.chatId, appFolderKey(row), folder);
-    this.store.setMeta(row.id, { expectedClaimer: expectedClaimer ?? null, originMessageId: d.originMessageId ?? null, submittedBy: d.submittedBy ?? null, replaces: prev?.id ?? null });
+    this.store.setMeta(row.id, { expectedClaimer: expectedClaimer ?? null, submittedFor: claimerId ?? null, originMessageId: d.originMessageId ?? null, submittedBy: d.submittedBy ?? null, replaces: prev?.id ?? null });
     this.store.audit(null, 'draft.submit', { id: row.id, name: row.name, chatId: row.chatId, chatType: d.chatType, submittedBy: d.submittedBy, machine: d.machine ?? null, specHash: row.specHash, replaces: prev?.id ?? null });
     // Group: claim card in the group (only members can click). p2p: Amber can't enter the agent's DM, so the claim card goes to the claimer's DM with Amber.
     let claimMessageId: string | undefined;
     try {
       claimMessageId = d.chatType === 'p2p'
-        ? await this.send({ unionId: expectedClaimer }, claimCard(row, undefined, d.submittedBy, prev))
-        : await this.send(d.originMessageId ? { replyTo: d.originMessageId, inThread: !!d.inThread } : { chatId: d.chatId }, claimCard(row, undefined, d.submittedBy, prev, notifyOpenId));
+        ? await this.send({ unionId: expectedClaimer }, this.claimCardOf(row))
+        : await this.send(d.originMessageId ? { replyTo: d.originMessageId, inThread: !!d.inThread } : { chatId: d.chatId }, this.claimCardOf(row, undefined, notifyOpenId));
     } catch (e: any) {
       const code = e?.response?.data?.code;
       this.store.setStatus(row.id, 'rejected');
@@ -375,6 +397,7 @@ export class Flow {
       throw new AmberError('claim_card_failed', code === 230002 || code === 232011 ? 'Amber 机器人不在这个群里，请先把 Amber 拉进群' : `认领卡发送失败：${code ?? e?.message}`);
     }
     if (claimMessageId) this.store.setMeta(row.id, { claimMessageId });
+    await this.pages.join(row).catch(e => log('page not joined', row.id, (e as Error).message));
     for (const id of superseded) {
       this.store.audit(null, 'draft.superseded', { id, by: row.id, submittedBy: d.submittedBy });
       const old = this.store.getMeta(id).claimMessageId;
@@ -406,19 +429,19 @@ export class Flow {
         return;
       }
       for (const o of approved) this.store.recordReview(c.id, c.specHash, o, 'approve', null);
-      const replaced = await this.activate(c, { via: 'feishu_approval', instanceCode });
+      const { replaced, live } = await this.approved(c, { via: 'feishu_approval', instanceCode });
       const where = c.scopeType === 'p2p' ? '在你和 Amber 的私聊里' : '在本群 @Amber';
-      if (meta.claimMessageId) await this.patch(meta.claimMessageId, shell(`已生效：${c.name}`, 'green', [
+      if (meta.claimMessageId) await this.patch(meta.claimMessageId, !live ? this.approvedCard(c) : shell(`已生效：${c.name}`, 'green', [
         { tag: 'markdown', content: `✅ 飞书审批已通过（${approved.size} 位审核人同意），应用「${sanitizeMarkdown(c.name, 40)}」现已生效${replaced ? `，已替换旧版本（${replaced.specHash.slice(0, 8)}）` : ''}。${where}发「${sanitizeMarkdown(c.name, 40)}」即可使用。${rv.docUrl ? `\n\n[查看代码文档](${rv.docUrl})` : ''}` },
       ]));
-      await note(`**${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC：飞书审批通过，应用已生效。**`);
+      await note(`**${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC：飞书审批通过，${live ? '应用已生效' : '等待发布'}。**`);
     } else if (inst.status === 'REJECTED' || inst.status === 'CANCELED' || inst.status === 'DELETED') {
-      this.store.setStatus(c.id, 'rejected');
-      dropOrphanSettings(this.store, c.chatId, c.line, null);
+      const back = this.rejected(c, null);
       const why = inst.status === 'REJECTED' ? `审核人驳回${inst.comments.length ? `：${inst.comments.join('；')}` : ''}` : '审批已撤回';
       this.store.audit(null, 'review.feishu_closed', { id: c.id, instanceCode, status: inst.status });
       emitEvent('app.rejected', appEvent(c, { reason: why }));
-      if (meta.claimMessageId) await this.patch(meta.claimMessageId, shell(`未通过：${c.name}`, 'red', [{ tag: 'markdown', content: sanitizeMarkdown(why, 500) }]));
+      if (meta.claimMessageId) await this.patch(meta.claimMessageId, back ? this.devCard(c, `❌ 没有通过审核：${sanitizeMarkdown(why, 500)}`) : shell(`未通过：${c.name}`, 'red', [{ tag: 'markdown', content: sanitizeMarkdown(why, 500) }]));
+      await this.onRejected(c, why).catch(e => log('onRejected failed', (e as Error).message));
       await note(`**${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC：${why}。**`);
     }
   }
@@ -439,11 +462,34 @@ export class Flow {
     if (undeclared) throw new AmberError('requires_missing', `这个草稿缺少声明，请先点「丢弃」，再让 agent 补上后重新提交。${undeclared}`);
   }
 
+  /** Page uploads that call an app still to be claimed: shown on its claim card and settled with it (pages.ts). */
+  pages: { on(c: CommandRow): ClaimPages | undefined; join(c: CommandRow): Promise<void>; claimed(c: CommandRow, by: Pick<Caller, 'unionId' | 'openId'>, how: 'live' | 'review' | 'drop'): Promise<unknown[]> } =
+    { on: () => undefined, join: async () => {}, claimed: async () => [] };
+  /** A trial run of this draft is under way: its card is replaced when it ends (bot.ts). */
+  trying: (id: string) => boolean = () => false;
+
+  private claimCardOf(c: CommandRow, trial?: Parameters<typeof claimCard>[1], notifyOpenId?: string): object {
+    return claimCard(c, trial, this.store.getMeta(c.id).submittedBy, this.prevOf(c.id), notifyOpenId, this.pages.on(c));
+  }
+  /** The claim card as it should look now, with the latest successful trial. */
+  private async claimCardNow(c: CommandRow): Promise<object> {
+    const m = this.store.getMeta(c.id), out = m.trialBy ? this.store.lastTrialResult(c.id) : undefined;
+    return this.claimCardOf(c, out === undefined ? undefined : { by: await this.openIdOf(m.trialBy!), blocks: [{ kind: 'markdown', text: out }], ...this.selfUseView(c) },
+      c.scopeType === 'group' && m.submittedFor ? await this.openIdOf(m.submittedFor) : undefined);
+  }
+  /** What a claim card shows besides the app has changed. */
+  async refreshClaimCard(id: string): Promise<void> {
+    const c = this.store.getCommand(id), to = this.store.getMeta(id).claimMessageId;
+    if (!c || c.status !== 'draft' || !to || this.trying(id)) return;
+    const card = await this.claimCardNow(c);
+    if (this.store.getCommand(id)!.status === 'draft' && !this.trying(id)) await this.patch(to, card);
+  }
+
   /** Claim card for a trial run that was refused before it could run: the buttons stay, so the draft can still be dropped. */
   trialRefusedCard(id: string, error: string): object {
     const c = this.store.getCommand(id);
     if (!c || c.status !== 'draft') return shell('Amber', 'grey', [{ tag: 'markdown', content: error }]);
-    return claimCard(c, { error }, this.store.getMeta(c.id).submittedBy, this.prevOf(c.id));
+    return this.claimCardOf(c, { error });
   }
 
   /** Claim card for a trial run whose result card Feishu refused to show: keeps the buttons, drops the results. */
@@ -452,16 +498,17 @@ export class Flow {
     if (!c || c.status !== 'draft') return shell('Amber', 'grey', [{ tag: 'markdown', content: '这张认领卡已失效（草稿已提交、丢弃或不存在）。' }]);
     const meta = this.store.getMeta(c.id);
     const trial = meta.trialBy === caller.unionId
-      ? { by: caller.openId, blocks: [{ kind: 'markdown' as const, text: '⚠️ 试运行成功了，但结果在飞书卡片里显示不了（飞书拒收了这张卡）。提交审核时，完整结果会写进审核文档。' }], selfUse: this.selfUseAllowed(c) }
+      ? { by: caller.openId, blocks: [{ kind: 'markdown' as const, text: '⚠️ 试运行成功了，但结果在飞书卡片里显示不了（飞书拒收了这张卡）。提交审核时，完整结果会写进审核文档。' }], ...this.selfUseView(c) }
       : { error: '试运行结果在飞书卡片里显示不了（飞书拒收了这张卡）' };
-    return claimCard(c, trial, meta.submittedBy, this.prevOf(c.id));
+    return this.claimCardOf(c, trial);
   }
 
-  /** The active version this draft replaces, if it is still active. */
+  /** The live version of the same app, which this one replaces when it goes live. Not only the one it was submitted
+   *  against: going back to an earlier version changes which one is live. */
   prevOf(id: string): CommandRow | undefined {
-    const r = this.store.getMeta(id).replaces;
-    const p = r ? this.store.getCommand(r) : undefined;
-    return p && p.status === 'active' ? p : undefined;
+    const c = this.store.getCommand(id), r = this.store.getMeta(id).replaces;
+    const p = c ? this.store.activeByName(c.chatId, c.line) : undefined;
+    return p && p.id !== id && (p.id === r || p.ownerUnionId === c!.ownerUnionId || (!!r && this.store.getCommand(r)?.ownerUnionId === p.ownerUnionId)) ? p : undefined;
   }
 
   /** A new version keeps the command's secrets and configuration: only its creator may claim (and trial-run) it.
@@ -479,13 +526,20 @@ export class Flow {
   /** Self-use without review (config selfUse): the services such an app may use. undefined = off. */
   selfUseServices: string[] | undefined;
 
-  /** May this draft go live without review, for its claimer's own use? Not a new version of a global or listed app:
-   *  others run those, so their new versions are reviewed. */
+  /** Do people other than its creator use this app: global, listed, or called by a page others use? (bot.ts) */
+  inUse: (c: CommandRow) => boolean = () => false;
+
+  /** May this draft go live without review, for its claimer's own use? Not when others use the app: they keep the live
+   *  version until a new one is reviewed. */
   selfUseAllowed(c: CommandRow): boolean {
-    if (!this.selfUseServices || selfUseBlockers(c.script, this.selfUseServices, { envProven: this.envProvenFor(c) }).length) return false;
-    const r = this.store.getMeta(c.id).replaces;
-    const prev = r ? this.store.getCommand(r) : undefined;
-    return !(prev && (prev.global || this.isListed(prev)));
+    return !!this.selfUseServices && !selfUseBlockers(c.script, this.selfUseServices, { envProven: this.envProvenFor(c) }).length && !this.inUse(c);
+  }
+  /** For the claim card: what 「直接生效」 will do, and why it only saves a 开发版. */
+  private selfUseView(c: CommandRow): { selfUse: boolean; whyDev?: string } {
+    if (this.selfUseAllowed(c)) return { selfUse: true };
+    if (this.inUse(c)) return { selfUse: false, whyDev: '这个应用有别人在用' };
+    const why = this.selfUseServices ? selfUseBlockers(c.script, this.selfUseServices, { envProven: this.envProvenFor(c) }) : [];
+    return { selfUse: false, ...(why.length ? { whyDev: why.join('、') } : {}) };
   }
 
   /** The draft runs in an environment it proved it came from (its executor confirmed the proof on the latest successful
@@ -502,26 +556,149 @@ export class Flow {
   /** Amber Store (#4): is this command an app's original (its new versions become the app's)? */
   isListed: (c: CommandRow) => boolean = () => false;
 
-  private async activate(c: CommandRow, via: Record<string, unknown>): Promise<CommandRow | undefined> {
+  /** A version was approved: it may be what a page waits for (pages.ts). */
+  onApproved: (c: CommandRow) => Promise<void> = async () => {};
+  onRejected: (c: CommandRow, why: string) => Promise<void> = async () => {};
+
+  /** Makes a version live in place of the current one. No waiting in here, so several can switch in one go. */
+  private swap(c: CommandRow, how: LiveHow, via: Record<string, unknown>): CommandRow | undefined {
     const prev = this.prevOf(c.id);
     if (prev) {
       // Retire first: only one active command per name per chat.
       this.store.setStatus(prev.id, 'retired');
-      // A new version stays global, unless it now runs in an executor environment (ENV_NOT_GLOBAL).
-      if (prev.global && !c.script.env) this.store.setGlobal(c.id, true);
       this.store.audit(null, 'command.replace', { old: prev.id, oldSpec: prev.specHash, new: c.id, newSpec: c.specHash });
     }
-    this.store.setStatus(c.id, 'active');
+    // A new version stays global, unless it now runs in an executor environment (ENV_NOT_GLOBAL).
+    this.store.setGlobal(c.id, !!prev?.global && !c.script.env);
+    // An older 开发版 is overtaken; a newer one stays.
+    for (const d of this.store.devVersions(c.ownerUnionId)) {
+      if (d.id !== c.id && d.status === 'dev' && d.chatId === c.chatId && d.line === c.line && d.createdAt <= c.createdAt) this.store.setStatus(d.id, 'rejected');
+    }
+    this.store.setLive(c.id, how);
     this.store.audit(null, 'command.active', { id: c.id, specHash: c.specHash, ...via });
+    return prev;
+  }
+  private async handOver(prev: CommandRow | undefined, id: string): Promise<void> {
+    if (prev) await this.onReplaced(prev, this.store.getCommand(id)!).catch(e => log('onReplaced failed', (e as Error).message));
+  }
+
+  private async activate(c: CommandRow, via: Record<string, unknown>, how: LiveHow = 'review'): Promise<CommandRow | undefined> {
+    const prev = this.swap(c, how, via);
     emitEvent('app.approved', appEvent(this.store.getCommand(c.id)!, { newVersion: !!prev }));
-    if (prev) await this.onReplaced(prev, this.store.getCommand(c.id)!).catch(e => log('onReplaced failed', (e as Error).message));
+    await this.handOver(prev, c.id);
     return prev;
   }
 
+  /** Review passed: live now — or, submitted through a page, once that page is published. */
+  private async approved(c: CommandRow, via: Record<string, unknown>): Promise<{ replaced?: CommandRow; live: boolean }> {
+    let replaced: CommandRow | undefined;
+    if (this.store.getCommand(c.id)!.hold) {
+      this.store.setApproved(c.id);
+      this.store.audit(null, 'command.approved', { id: c.id, specHash: c.specHash, ...via });
+    } else replaced = await this.activate(c, via);
+    await this.onApproved(this.store.getCommand(c.id)!).catch(e => log('onApproved failed', (e as Error).message));
+    return { replaced, live: this.store.getCommand(c.id)!.status === 'active' };
+  }
+
+  /** Not approved: a 开发版 is one again (true); anything else ends here. */
+  private rejected(c: CommandRow, actor: string | null): boolean {
+    if (this.store.getCommand(c.id)!.devAt) { this.store.setDev(c.id); return true; }
+    this.store.setStatus(c.id, 'rejected');
+    dropOrphanSettings(this.store, c.chatId, c.line, actor);
+    return false;
+  }
+
+  private devCard(c: CommandRow, note?: string, approved = false): object {
+    return devSavedCard(c, { by: this.store.getMeta(c.id).ownerOpenId, hasLive: !!this.prevOf(c.id), note, approved });
+  }
+  private approvedCard(c: CommandRow): object { return this.devCard(c, '✅ 已通过审核，发布后生效。', true); }
+
+  /** Approved 开发版s go live at the same moment, together with `alongside` (the page that needs them). */
+  async goLiveTogether(cmds: CommandRow[], by: string, alongside: () => void = () => {}): Promise<void> {
+    const done: { prev?: CommandRow; id: string }[] = [];
+    this.store.atomically(() => {
+      for (const { id } of cmds) {
+        const c = this.store.getCommand(id);
+        if (!c || c.status !== 'dev' || !c.approved) throw new AmberError('changed', `应用「${c?.name ?? id}」还没有通过审核，或者刚刚又更新了`);
+        if (computeSpecHash(c) !== c.specHash) throw new AmberError('spec_mismatch', `应用「${c.name}」的定义与审核通过的版本不一致`);
+        done.push({ prev: this.swap(c, 'review', { via: 'publish', by }), id });
+      }
+      alongside();
+    });
+    for (const d of done) emitEvent('app.approved', appEvent(this.store.getCommand(d.id)!, { newVersion: !!d.prev }));
+    for (const d of done) await this.handOver(d.prev, d.id);
+  }
+
+  /** A self-use version (live, never reviewed) to be reviewed as it is: a copy goes through review and takes its place. */
+  reviewCopy(live: CommandRow): CommandRow {
+    const c = this.store.insertCommand({ scopeType: live.scopeType, chatId: live.chatId, ownerUnionId: live.ownerUnionId, name: live.name, description: live.description,
+      params: live.params, script: live.script, options: live.options, status: 'draft', line: live.line });
+    const m = this.store.getMeta(live.id);
+    this.store.setMeta(c.id, { ownerOpenId: m.ownerOpenId ?? null, submittedBy: m.submittedBy ?? null, trialBy: live.ownerUnionId, replaces: live.id, expectedClaimer: live.ownerUnionId });
+    return this.store.getCommand(c.id)!;
+  }
+
+  // ---------- the versions of an app that were live, for its creator
+
+  /** Numbered in the order they were made; the 开发版 comes next. */
+  numbered(c: CommandRow): Map<string, number> {
+    const before = new Set(this.store.versionsOf(c.id).map(v => v.id));   // from a former creator, for an app that changed hands
+    const live = this.store.commandsInChatNamed(c.chatId, c.line).filter(v => (v.ownerUnionId === c.ownerUnionId || before.has(v.id)) && (v.status === 'active' || v.status === 'retired')).sort((a, b) => a.createdAt - b.createdAt);
+    return new Map(live.map((v, i) => [v.id, i + 1]));
+  }
+  private rows(c: CommandRow): { v: CommandRow; n: number; dev: boolean }[] {
+    const nums = this.numbered(c);
+    const live = [...nums].map(([id, n]) => ({ v: this.store.getCommand(id)!, n, dev: false })).filter(x => x.v.ownerUnionId === c.ownerUnionId).sort((a, b) => Number(b.v.status === 'active') - Number(a.v.status === 'active') || (b.v.liveAt ?? b.v.createdAt) - (a.v.liveAt ?? a.v.createdAt)).slice(0, 10);
+    const dev = this.store.devVersions(c.ownerUnionId).filter(d => d.chatId === c.chatId && d.line === c.line).at(-1);
+    return [...(dev ? [{ v: dev, n: nums.size + 1, dev: true }] : []), ...live];
+  }
+  versions(c: CommandRow) {
+    const used = this.inUse(c);
+    const view = (x: { v: CommandRow; n: number }) => ({ version: x.n, at: x.v.liveAt ?? x.v.devAt ?? x.v.createdAt, requestedBy: this.store.getMeta(x.v.id).submittedBy ?? null });
+    const all = this.rows(c), dev = all.find(x => x.dev);
+    return {
+      dev: dev ? { ...view(dev), state: dev.v.status === 'pending' ? 'pending' : dev.v.approved ? 'approved' : 'dev' } : null,
+      history: all.filter(x => !x.dev).map(x => ({ ...view(x), how: x.v.liveHow ?? (x.v.selfApproved ? 'self' : 'review'), live: x.v.status === 'active',
+        ...(used && x.v.selfApproved && x.v.status !== 'active' ? { off: '这个版本没有审核过，有别人在用时不能回滚到它' } : {}) })),
+    };
+  }
+  /** Code and definition, from one version to another. */
+  compare(c: CommandRow, from: number, to: number): { files: FileDiff[] } {
+    const files = (n: number) => {
+      const v = this.rows(c).find(x => x.n === n)?.v;
+      if (!v) throw new AmberError('not_found', `V${n} 已经不在了`);
+      const { code, ...run } = v.script;
+      return [Buffer.from(code), Buffer.from(JSON.stringify({ 说明: v.description, 参数: v.params, 选项: v.options, 运行方式: run }, null, 2))];
+    };
+    const a = files(from), b = files(to);
+    return { files: ['代码', '设置'].map((f, i) => { const d = diffFile(f + '.txt', a[i], b[i]); return d && { ...d, path: f }; }).filter(f => f !== undefined) };
+  }
+  /** The creator goes back to a version that was live. Code only: settings, configuration and data stay as they are. */
+  async rollback(c: CommandRow, actor: string, version: number): Promise<CommandRow> {
+    if (c.ownerUnionId !== actor) throw new AmberError('forbidden', '只有应用的创建人可以回滚');
+    if (c.status !== 'active') throw new AmberError('bad_request', '还没有生效的版本，不能回滚');
+    if (this.store.installOf(c.id)) throw new AmberError('bad_request', '从 Amber Store 安装的应用不能回滚');
+    const t = this.rows(c).find(x => !x.dev && x.n === version)?.v;
+    if (!t) throw new AmberError('not_found', '这个版本已经不在了');
+    if (t.id === c.id) throw new AmberError('bad_request', '现在用的就是这个版本');
+    if (computeSpecHash(t) !== t.specHash) throw new AmberError('spec_mismatch', '这个版本的定义和当时生效的不一致，不能回滚');
+    try { validateScript(t.script); } catch (e) { throw new AmberError('invalid_script', `这个版本不符合现在的要求，不能回滚：${(e as Error).message}`); }
+    if (t.selfApproved && !this.selfUseAllowed(t)) throw new AmberError('review_required', '这个版本没有审核过，现在不能回滚到它');
+    if (c.global && t.script.env) throw new AmberError('env_not_global', ENV_NOT_GLOBAL);
+    const prev = this.swap(t, 'rollback', { via: 'rollback', by: actor });
+    this.store.audit(actor, 'command.rollback', { id: t.id, name: t.name, from: c.id, version });
+    await this.handOver(prev, t.id);
+    return this.store.getCommand(t.id)!;
+  }
+
   /** Claim-card actions. `caller.chatId` is the chat where the card was clicked. */
-  async onClaimAction(action: string, cmdId: string, caller: Caller, facts: CallerFacts, form: Record<string, string> = {}): Promise<object> {
+  async onClaimAction(action: string, cmdId: string, caller: Caller, facts: CallerFacts, form: Record<string, string> = {}, seen = ''): Promise<object> {
     const c = this.store.getCommand(cmdId);
-    if (!c || c.status !== 'draft') return shell('Amber', 'grey', [{ tag: 'markdown', content: '这张认领卡已失效（草稿已提交、丢弃或不存在）。' }]);
+    // A 开发版 can still be submitted for review or dropped, by its creator.
+    const dev = c?.status === 'dev' && (action === 'claim_submit' || action === 'claim_drop');
+    if (!c || (c.status !== 'draft' && !dev)) return shell('Amber', 'grey', [{ tag: 'markdown', content: '这张认领卡已失效（草稿已提交、丢弃或不存在）。' }]);
+    if (dev && c.ownerUnionId !== caller.unionId) throw new AmberError('forbidden', '开发版只有创建人可以操作');
+    if (dev && action === 'claim_submit' && c.approved) throw new AmberError('approved', '已经通过审核了，请在网站上发布');
     const meta = this.store.getMeta(c.id);
     if (meta.expectedClaimer && meta.expectedClaimer !== caller.unionId) throw new AmberError('not_claimer', '只有指定的认领人可以操作');
     if (c.scopeType === 'group' && caller.chatId !== c.chatId) throw new AmberError('wrong_chat', '只能在草稿所属的群里认领');
@@ -529,7 +706,7 @@ export class Flow {
       this.store.setStatus(c.id, 'rejected');
       this.store.audit(caller.unionId, 'draft.drop', { id: c.id });
       dropOrphanSettings(this.store, c.chatId, c.line, caller.unionId);
-      return shell(`已丢弃：${c.name}`, 'grey', [{ tag: 'markdown', content: `由 ${person(caller.openId)} 丢弃。` }]);
+      return shell(`已丢弃：${c.name}`, 'grey', [{ tag: 'markdown', content: `由 ${person(caller.openId)} 丢弃。` }, ...(dev ? [] : await this.pages.claimed(c, caller, 'drop'))]);
     }
     if (action !== 'claim_drop') this.checkOwnerForNewVersion(c, caller);
     this.checkDeclared(c);
@@ -539,76 +716,100 @@ export class Flow {
       this.store.setMeta(c.id, { trialBy: null, envProven: null });
       try {
         const r = await runCommand(this.store, c, form, caller, facts, { trial: true, envProof: meta.envProof });
-        if (!r.ok) return claimCard(c, { error: r.error }, meta.submittedBy, this.prevOf(c.id));
+        if (!r.ok) return this.claimCardOf(c, { error: r.error });
         this.store.setMeta(c.id, { trialBy: caller.unionId, envProven: r.envProven ? '1' : null });
-        return claimCard(c, { by: caller.openId, blocks: r.blocks, selfUse: this.selfUseAllowed(c) }, meta.submittedBy, this.prevOf(c.id));
+        return this.claimCardOf(c, { by: caller.openId, blocks: r.blocks, ...this.selfUseView(c) });
       } catch (e) {
-        return claimCard(c, { error: e instanceof AmberError ? e.message : (e as Error).message }, meta.submittedBy, this.prevOf(c.id));
+        return this.claimCardOf(c, { error: e instanceof AmberError ? e.message : (e as Error).message });
       }
     }
+    // The click also publishes the pages on the card: only as this person saw them.
+    if (!dev && (this.pages.on(c)?.seen ?? '') !== seen) return this.claimCardNow(c);
     if (action === 'claim_self') {
       if (meta.trialBy !== caller.unionId) throw new AmberError('trial_first', '请先由你本人试运行成功');
       if (computeSpecHash(c) !== c.specHash) throw new AmberError('spec_mismatch', '定义已变化，请重新提交');
-      if (!this.selfUseAllowed(c)) throw new AmberError('review_required', '这个应用需要审核后才能生效，请点「提交审核」');
+      if (!this.selfUseAllowed(c)) {
+        const pending = this.store.devVersions(caller.unionId).some(d => d.chatId === c.chatId && d.line === c.line && d.status === 'pending');
+        if (pending) throw new AmberError('in_review', `「${c.name}」有一个版本正在审核，等它结束后再存开发版`);
+        this.store.atomically(() => {
+          for (const d of this.store.devVersions(caller.unionId)) if (d.chatId === c.chatId && d.line === c.line) this.store.setStatus(d.id, 'rejected');
+          this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
+          this.store.setDev(c.id);
+          this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash, dev: true });
+        });
+        return withMore(this.devCard(c), await this.pages.claimed(c, caller, 'live'));
+      }
       this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
       this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash, selfUse: true });
       this.store.setSelfApproved(c.id, true);
-      await this.activate(c, { via: 'self_use', by: caller.unionId });
+      await this.activate(c, { via: 'self_use', by: caller.unionId }, 'self');
       const where = c.scopeType === 'p2p' ? '在你和 Amber 的私聊里' : '在本群 @Amber';
       return shell(`已生效（仅自己用）：${c.name}`, 'green', [
         { tag: 'markdown', content: `✅ ${person(caller.openId)} 已认领，应用「${sanitizeMarkdown(c.name, 40)}」已生效，**只有你本人能执行**（未经审核）。${where}发「${sanitizeMarkdown(c.name, 40)}」即可使用。\n<font color="grey">要设为全局、上架、复制或转给别人，请让 agent 重新提交并选「提交审核」。</font>` },
+        ...await this.pages.claimed(c, caller, 'live'),
       ]);
     }
     if (action === 'claim_submit') {
-      if (meta.trialBy !== caller.unionId) throw new AmberError('trial_first', '请先由你本人试运行成功，再提交审核');
-      if (computeSpecHash(c) !== c.specHash) throw new AmberError('spec_mismatch', '定义已变化，请重新提交');
-      if (this.reviewers.length === 0) throw new AmberError('no_reviewers', '审核人名单未配置或无法解析，暂时不能提交审核');
-      // Checked before anything changes: a draft that cannot be submitted stays a draft.
-      if (this.review?.enabled) {
-        if (!caller.openId) throw new AmberError('no_open_id', '无法识别认领人');
-        if (this.reviewerOpenIds.length !== this.reviewers.length) throw new AmberError('no_reviewers', '审核人名单无法解析成飞书账号，暂时不能提交审核');
-      }
-      // All or nothing: a draft whose submission could not be recorded in full stays a draft.
-      this.store.atomically(() => {
-        this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
-        this.store.setStatus(c.id, 'pending');
-        this.store.setSubmission(c.id, caller.unionId);
-        this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash });
-      });
-      // Asked only now: before the status changed, another trial could have started meanwhile.
-      const name = await this.nameNow(caller.unionId).catch(() => undefined);
-      if (name) try { this.store.nameSubmission(c.id, name); } catch (e) { log('submitter not named', c.id, (e as Error).message); }
-      const fresh = this.store.getCommand(c.id)!;
-      if (this.review?.enabled) {
-        try {
-          const creator = name ?? (await this.nameOf(caller.unionId)) ?? '认领人';
-          const prevC = this.prevOf(c.id);
-          const doc = await this.review.createDoc(fresh, { creator, submittedBy: meta.submittedBy, trial: this.store.lastTrialResult(c.id), prev: prevC, listed: !!prevC && this.isListed(prevC) });
-          const instance = await this.review.startApproval(fresh, caller.openId!, this.reviewerOpenIds, doc.url, creator, this.prevOf(c.id));
-          this.store.setReview(c.id, { instance, docUrl: doc.url, docId: doc.docId });
-          this.store.audit(caller.unionId, 'review.feishu_started', { id: c.id, instance, doc: doc.url });
-          log('feishu review started', c.id, instance);
-          emitEvent('app.review_started', appEvent(fresh, { newVersion: !!prevC }));
-          return shell(`审核中：${c.name}`, 'yellow', [
-            { tag: 'markdown', content: `${person(caller.openId)} 已认领并提交审核。\n已发起飞书审批「Amber命令申请」，需要${reviewRuleText(this.policy, this.reviewers.length)}同意后生效。\n\n**完整代码与试运行结果**：[查看文档](${doc.url})` },
-          ]);
-        } catch (e) {
-          // Roll back to draft so the claimer can retry.
-          this.store.atomically(() => { this.store.setStatus(c.id, 'draft'); this.store.setSubmission(c.id, null); });
-          log('feishu review failed', (e as Error).message);
-          throw new AmberError('feishu_review_failed', `发起飞书审批失败：${(e as Error).message.slice(0, 200)}`);
-        }
-      }
-      for (const r of this.reviewers) {
-        try { await this.send({ unionId: r }, reviewCard(fresh, caller.openId, { approved: 0, total: this.reviewers.length, policy: this.policy })); }
-        catch (e: any) { log('review card send failed', r.slice(0, 8), e?.response?.data?.code ?? e?.message); }
-      }
-      emitEvent('app.review_started', appEvent(fresh, { newVersion: !!this.prevOf(c.id) }));
-      return shell(`审核中：${c.name}`, 'yellow', [
-        { tag: 'markdown', content: `${person(caller.openId)} 已认领并提交审核。需要${reviewRuleText(this.policy, this.reviewers.length)}通过后生效。` },
-      ]);
+      const card = await this.submit(c, caller);
+      return dev ? card : withMore(card, await this.pages.claimed(c, caller, 'review'));
     }
     throw new AmberError('unknown', '未知操作');
+  }
+
+  /** Sends a claimed version to review. `hold`: once approved it waits for a page to be published with it. */
+  async submit(c: CommandRow, caller: Pick<Caller, 'unionId' | 'openId'>, hold = false): Promise<object> {
+    const before = c.status, meta = this.store.getMeta(c.id);
+    if (this.store.commandsInChatNamed(c.chatId, c.line).some(v => v.id !== c.id && v.status === 'pending')) throw new AmberError('in_review', `「${c.name}」已有一个版本在审核中，请等它结束后再提交`);
+    if (meta.trialBy !== caller.unionId) throw new AmberError('trial_first', '请先由你本人试运行成功，再提交审核');
+    if (computeSpecHash(c) !== c.specHash) throw new AmberError('spec_mismatch', '定义已变化，请重新提交');
+    if (this.reviewers.length === 0) throw new AmberError('no_reviewers', '审核人名单未配置或无法解析，暂时不能提交审核');
+    // Checked before anything changes: a draft that cannot be submitted stays a draft.
+    if (this.review?.enabled) {
+      if (!caller.openId) throw new AmberError('no_open_id', '无法识别认领人');
+      if (this.reviewerOpenIds.length !== this.reviewers.length) throw new AmberError('no_reviewers', '审核人名单无法解析成飞书账号，暂时不能提交审核');
+    }
+    // All or nothing: a draft whose submission could not be recorded in full stays a draft.
+    this.store.atomically(() => {
+      this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
+      this.store.setStatus(c.id, 'pending');
+      this.store.setHold(c.id, hold);
+      // Submitted before and turned down: that round no longer counts.
+      this.store.clearReviews(c.id);
+      this.store.setSubmission(c.id, caller.unionId);
+      this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash });
+    });
+    // Asked only now: before the status changed, another trial could have started meanwhile.
+    const name = await this.nameNow(caller.unionId).catch(() => undefined);
+    if (name) try { this.store.nameSubmission(c.id, name); } catch (e) { log('submitter not named', c.id, (e as Error).message); }
+    const fresh = this.store.getCommand(c.id)!;
+    if (this.review?.enabled) {
+      try {
+        const creator = name ?? (await this.nameOf(caller.unionId)) ?? '认领人';
+        const prevC = this.prevOf(c.id);
+        const doc = await this.review.createDoc(fresh, { creator, submittedBy: meta.submittedBy, trial: this.store.lastTrialResult(c.id) ?? (meta.replaces && prevC?.specHash === c.specHash ? this.store.lastTrialResult(prevC.id) : undefined), prev: prevC, listed: !!prevC && this.isListed(prevC) });
+        const instance = await this.review.startApproval(fresh, caller.openId!, this.reviewerOpenIds, doc.url, creator, this.prevOf(c.id));
+        this.store.setReview(c.id, { instance, docUrl: doc.url, docId: doc.docId });
+        this.store.audit(caller.unionId, 'review.feishu_started', { id: c.id, instance, doc: doc.url });
+        log('feishu review started', c.id, instance);
+        emitEvent('app.review_started', appEvent(fresh, { newVersion: !!prevC }));
+        return shell(`审核中：${c.name}`, 'yellow', [
+          { tag: 'markdown', content: `${person(caller.openId)} 已认领并提交审核。\n已发起飞书审批「Amber命令申请」，需要${reviewRuleText(this.policy, this.reviewers.length)}同意后生效。\n\n**完整代码与试运行结果**：[查看文档](${doc.url})` },
+        ]);
+      } catch (e) {
+        // Back to what it was, so the claimer can retry.
+        this.store.atomically(() => { this.store.setStatus(c.id, before); this.store.setHold(c.id, false); this.store.setSubmission(c.id, null); });
+        log('feishu review failed', (e as Error).message);
+        throw new AmberError('feishu_review_failed', `发起飞书审批失败：${(e as Error).message.slice(0, 200)}`);
+      }
+    }
+    for (const r of this.reviewers) {
+      try { await this.send({ unionId: r }, reviewCard(fresh, caller.openId, { approved: 0, total: this.reviewers.length, policy: this.policy })); }
+      catch (e: any) { log('review card send failed', r.slice(0, 8), e?.response?.data?.code ?? e?.message); }
+    }
+    emitEvent('app.review_started', appEvent(fresh, { newVersion: !!this.prevOf(c.id) }));
+    return shell(`审核中：${c.name}`, 'yellow', [
+      { tag: 'markdown', content: `${person(caller.openId)} 已认领并提交审核。需要${reviewRuleText(this.policy, this.reviewers.length)}通过后生效。` },
+    ]);
   }
 
   async onReviewAction(action: string, cmdId: string, specHash: string, reason: string, caller: Caller): Promise<object> {
@@ -626,14 +827,14 @@ export class Flow {
     const approved = reviews.filter(r => r.decision === 'approve').length;
     const meta = this.store.getMeta(c.id);
     if (decision === 'reject') {
-      this.store.setStatus(c.id, 'rejected');
+      const back = this.rejected(c, caller.unionId);
       emitEvent('app.rejected', appEvent(c, { reason: reason.trim() }));
-      dropOrphanSettings(this.store, c.chatId, c.line, caller.unionId);
-      if (meta.claimMessageId) await this.patch(meta.claimMessageId, shell(`已驳回：${c.name}`, 'red', [{ tag: 'markdown', content: `审核人驳回：${sanitizeMarkdown(reason.trim(), 300)}` }]));
+      await this.onRejected(c, reason.trim()).catch(e => log('onRejected failed', (e as Error).message));
+      if (meta.claimMessageId) await this.patch(meta.claimMessageId, back ? this.devCard(c, `❌ 没有通过审核：${sanitizeMarkdown(reason.trim(), 300)}`) : shell(`已驳回：${c.name}`, 'red', [{ tag: 'markdown', content: `审核人驳回：${sanitizeMarkdown(reason.trim(), 300)}` }]));
     } else if (reviewPassed(this.policy, this.reviewers, reviews.filter(r => r.decision === 'approve').map(r => r.reviewer))) {
-      await this.activate(c, { via: 'card_review' });
+      const { live } = await this.approved(c, { via: 'card_review' });
       const where = c.scopeType === 'p2p' ? '在你和 Amber 的私聊里' : '在本群 @Amber';
-      if (meta.claimMessageId) await this.patch(meta.claimMessageId, shell(`已生效：${c.name}`, 'green', [
+      if (meta.claimMessageId) await this.patch(meta.claimMessageId, !live ? this.approvedCard(c) : shell(`已生效：${c.name}`, 'green', [
         { tag: 'markdown', content: `✅ 应用「${sanitizeMarkdown(c.name, 40)}」已通过审核（${reviewRuleText(this.policy, this.reviewers.length)}），现已生效。${where}发「${sanitizeMarkdown(c.name, 40)}」即可使用。` },
       ]));
     } else if (meta.claimMessageId) {

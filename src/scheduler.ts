@@ -299,9 +299,11 @@ export class Scheduler {
    *  confirm what they themselves just made live (12-11, 康志平's list #13). */
   async onCommandReplaced(prev: CommandRow, next: CommandRow): Promise<void> {
     for (const s of this.store.schedulesOfCommand(prev.id)) {
-      if (next.selfApproved && s.creatorUnionId === next.ownerUnionId && next.options.schedulable) {
+      const same = next.specHash === prev.specHash;   // the very same definition, now reviewed: nothing to confirm
+      if ((next.selfApproved || same) && s.creatorUnionId === next.ownerUnionId && next.options.schedulable) {
         try {
           this.rebind(s, next.id, { unionId: s.creatorUnionId, chatId: s.chatId, chatType: s.chatType, channel: 'schedule' }, { auto: true });
+          if (same && !next.selfApproved) continue;
           const n = this.store.getSchedule(s.id)!;
           // Good news, not an error: a plain notice (12-11: the error card showed it with ❌ and a 返回 button).
           await this.deps.send({ unionId: s.creatorUnionId }, infoCard(`定时任务已自动换绑：${next.name}`, `你把应用「${next.name}」更新到了新版本 ${next.specHash.slice(0, 8)}（仅自己用），定时任务 ${s.id}（${describeRule(s.rule)}）已自动改用新版本，参数和时间不变${n.status === 'active' ? `，下次 ${formatAt(n.nextRunAt, n.rule.tz)}` : '（任务仍是暂停状态）'}。`)).catch((e: any) => log('notify creator failed', s.id, e?.response?.data?.code ?? e?.message));

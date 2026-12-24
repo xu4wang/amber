@@ -112,7 +112,7 @@ export function apiHandler(flow: Flow, agent: AgentGate, jwks: () => object, inf
       if (path === '/v1/commands/show') return reply(200, { ok: true, command: agent.show(ctx, String(body.command ?? '')) });
       if (path === '/v1/commands/retire') return reply(200, { ok: true, ...(await agent.commandChange(ctx, String(body.command ?? ''), 'retire')) });
       if (path === '/v1/commands/scope') return reply(200, { ok: true, ...(await agent.commandChange(ctx, String(body.command ?? ''), body.global ? 'scope_global' : 'scope_local')) });
-      if (path === '/v1/runs') return reply(200, { ok: true, ...(await agent.run(ctx, String(body.command ?? ''), body.args ?? {})) });
+      if (path === '/v1/runs') return reply(200, { ok: true, ...(await agent.run(ctx, String(body.command ?? ''), body.args ?? {}, body.dev === true)) });
       if (path === '/v1/schedules/list') return reply(200, { ok: true, schedules: agent.schedules(ctx) });
       if (path === '/v1/schedules') return reply(200, { ok: true, ...(await agent.scheduleAdd(ctx, String(body.command ?? ''), body.args ?? {}, String(body.at ?? ''), body.tz)) });
       // Triggers: a new one waits for its owner's confirmation; pausing is safe, so the agent may do it directly.
