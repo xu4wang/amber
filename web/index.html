@@ -1123,6 +1123,17 @@ function pagePane({ pg, scope }, part = 'info') {
   }
 }
 
+// The site may be plain http, where navigator.clipboard does not exist.
+function copyText(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch {}
+  ta.remove();
+  return ok;
+}
+
 // Adding people takes an approval in Feishu (config pageRequests.required): the page's name to fill in there, and the form.
 function requestBox(pg) {
   return `<div class="pg-request"><p>加人要走飞书审批，通过后 Amber 自动加上。去掉人直接在上面取消勾选，再点保存。</p>
@@ -1675,8 +1686,7 @@ document.addEventListener('click', async ev => {
   }
   const copyBtn = ev.target.closest('[data-pg-copy]');
   if (copyBtn) {
-    try { await navigator.clipboard.writeText(copyBtn.dataset.pgCopy); toast('已复制'); } catch { prompt('复制报表名称', copyBtn.dataset.pgCopy); }
-    return;
+    return toast(copyText(copyBtn.dataset.pgCopy) ? '已复制' : '没有复制成功，请选中名称手动复制');
   }
   if (ev.target.closest('[data-pg-review]')) {
     const it = ITEMS.get(SEL);
@@ -2067,14 +2077,8 @@ async function pageMenuDo(key, op) {
   const it = ITEMS.get(key);
   if (!it) return;
   if (op === 'link') {
-    // The site may be plain http, where navigator.clipboard does not exist.
-    const url = new URL(it.pg.url, location.href).href, ta = document.createElement('textarea');
-    ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
-    document.body.appendChild(ta); ta.select();
-    let ok = false;
-    try { ok = document.execCommand('copy'); } catch {}
-    ta.remove();
-    return ok ? toast('链接已复制') : prompt('复制这个链接', url);
+    const url = new URL(it.pg.url, location.href).href;
+    return copyText(url) ? toast('链接已复制') : prompt('复制这个链接', url);
   }
   if (op === 'delete') {
     if (!confirm(`删除页面「${it.pg.title}」？链接立即失效，页面文件一起删除，应用不受影响。`)) return;
