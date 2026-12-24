@@ -104,7 +104,7 @@ test('page versions: a shared page is updated through a 开发版', async () => 
   } finally { await env.close(); }
 });
 
-test('page versions: ten are kept; pages from before start with the one they have', async () => {
+test('page versions: a month is kept, ten at least; pages from before start with the one they have', async () => {
   const { env, bob, login, post, publish, confirm, open, get } = await setup();
   try {
     await publish('v1');
@@ -120,9 +120,15 @@ test('page versions: ten are kept; pages from before start with the one they hav
     assert.equal((await open(bobC, `/p/${id}/`)).html, 'v1');
     for (let i = 3; i <= 14; i++) assert.equal((await publish(`v${i}`)).version, i);
     h = JSON.parse((await get(bobC, `${api}/versions`)).text).history;
-    assert.deepEqual(h.map((x: any) => x.version), [14, 13, 12, 11, 10, 9, 8, 7, 6, 5]);
+    assert.equal(h.length, 14, 'all from the last 30 days');
+    // The same versions, 31 days later: the latest ten stay.
+    const p = env.amber.store.getPage(id)!;
+    env.amber.store.updatePage(id, { history: p.history.map(x => ({ ...x, at: x.at - 31 * 86400_000 })) });
+    await publish('v15');
+    h = JSON.parse((await get(bobC, `${api}/versions`)).text).history;
+    assert.deepEqual(h.map((x: any) => x.version), [15, 14, 13, 12, 11, 10, 9, 8, 7, 6]);
     assert.equal(readdirSync(join(env.cfg.dataDir, 'pages', id)).length, 10, 'the files of the others are gone');
-    assert.equal((await post(bobC, `${api}/rollback`, { version: 4 })).status, 404);
+    assert.equal((await post(bobC, `${api}/rollback`, { version: 5 })).status, 404);
   } finally { await env.close(); }
 });
 

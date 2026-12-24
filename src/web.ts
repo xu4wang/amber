@@ -676,7 +676,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         if ((m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/(submit|golive|drop|rollback)$/.exec(url.pathname))) {
           const t = await target(store, deps, who.unionId, String(body.scope ?? ''), m[1], false, m[2] !== 'rollback'), c = t.cmd;
           if (c.ownerUnionId !== who.unionId) throw new AmberError('forbidden', '只有应用的创建人可以操作');
-          if (m[2] === 'rollback') { const n = await deps.flow.rollback(c, who.unionId, Number(body.version)); return json(res, 200, { ok: true, commandId: n.id }); }
+          if (m[2] === 'rollback') { const r = await deps.flow.rollback(c, person, Number(body.version), body.submit === true); return json(res, 200, { ok: true, commandId: r.cmd.id, submitted: r.submitted }); }
           if (c.status !== 'dev') throw new AmberError('closed', c.status === 'pending' ? '这个版本正在审核' : '这个应用没有开发版，可能已经发布过了');
           if (m[2] === 'golive') { await deps.flow.goLiveTogether([c], who.unionId); return json(res, 200, { ok: true }); }
           if (m[2] === 'submit' && c.approved) throw new AmberError('closed', '已经通过审核，可以直接发布');
