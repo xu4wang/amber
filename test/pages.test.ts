@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeEnv, activate, script, urlButton, button, GROUP, claimsService, callForClaims } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
-import { checkFiles, appsOf, outputBlocks } from '../src/pages.ts';
+import { checkFiles, appsOf, outputBlocks, pageTitleOf } from '../src/pages.ts';
 import { markdownWithCharts } from '../src/cards.ts';
 import { secretVault } from '../src/engine.ts';
 
@@ -281,4 +281,43 @@ test('pages: runs from before page ids are matched to their page once', async ()
   const pageOf = (id: string) => ((st as any).db.prepare('SELECT page_id FROM runs WHERE id = ?').get(id) as { page_id: string | null }).page_id;
   assert.deepEqual(['r1', 'r2', 'r3', 'r4', 'r5'].map(pageOf), ['aaaaaaaa', 'bbbbbbbb', null, null, null]);
   assert.equal(st.pageUsage().get('aaaaaaaa')!.calls, 1);
+});
+
+test('pages: a display name from amber.json, shown everywhere; the name stays the identifier', async () => {
+  assert.equal(pageTitleOf(checkFiles([file('index.html', '')])), undefined);
+  assert.equal(pageTitleOf(checkFiles([file('index.html', ''), file('amber.json', '{"title":" 公司\\n经营 "}')])), '公司 经营');
+  assert.throws(() => pageTitleOf(checkFiles([file('index.html', ''), file('amber.json', '{"title":5}')])), /title/);
+  assert.throws(() => pageTitleOf(checkFiles([file('index.html', ''), file('amber.json', JSON.stringify({ title: '长'.repeat(41) }))])), /40 字/);
+  const env = await makeEnv();
+  const { fake, bob } = env;
+  const web = `http://127.0.0.1:${env.webPort}`;
+  const publish = (json: object, name = 'ops-board') => env.api('POST', '/v1/pages', { chatId: GROUP, chatType: 'group', user: bob.email, label: 'TestBot', name, files: [file('index.html', '<h1>x</h1>'), file('amber.json', JSON.stringify(json))] });
+  try {
+    await env.dm(bob, '登录');
+    const cookie = (await fetch(urlButton(fake.sent.at(-1)!.card)!, { redirect: 'manual' })).headers.get('set-cookie')!.split(';')[0];
+    const seen = async (id: string) => ({
+      tab: /<title>(.*?)<\/title>/.exec(await (await fetch(`${web}/p/${id}/`, { headers: { cookie } })).text())![1],
+      row: (await (await fetch(`${web}/web/api/overview`, { headers: { cookie } })).json()).groups.find((g: any) => g.chatId === GROUP).pages.find((x: any) => x.id === id),
+    });
+    assert.equal((await publish({ title: '公司经营看板 $& <b>' })).body.status, 'awaiting');
+    const card = fake.sent.at(-1)!;
+    assert.match(JSON.stringify(card.card), /公司经营看板/);
+    assert.match(JSON.stringify(card.card), /英文名 ops-board/);
+    assert.match(JSON.stringify(await env.click(bob, card.id, button(card.card, 'pg_ok')!)), /页面已发布：公司经营看板/);
+    const id = env.amber.store.pageByName(GROUP, 'ops-board')!.id;
+    let s = await seen(id);
+    assert.equal(s.tab, '公司经营看板 $&amp; &lt;b&gt;', 'escaped, and taken literally');
+    assert.equal(s.row.title, '公司经营看板 $& <b>');
+    assert.equal(s.row.name, 'ops-board');
+    // Renamed like any content change: at once, same page, same link.
+    assert.equal((await publish({ title: '经营总览' })).body.status, 'updated');
+    s = await seen(id);
+    assert.deepEqual([s.tab, s.row.title, s.row.name], ['经营总览', '经营总览', 'ops-board']);
+    assert.equal((await publish({ title: '长'.repeat(41) })).status, 400);
+    assert.equal((await seen(id)).tab, '经营总览', 'a refused upload changes nothing');
+    // Without one: the name, as before.
+    assert.equal((await publish({})).body.status, 'updated');
+    s = await seen(id);
+    assert.deepEqual([s.tab, s.row.title], ['ops-board', 'ops-board']);
+  } finally { await env.close(); }
 });
