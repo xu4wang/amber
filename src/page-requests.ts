@@ -24,6 +24,9 @@ export interface PageRequestConfig {
   handleNode?: string;
   /** What they are told to do, below what was asked for. */
   handleNote?: string;
+  /** Feishu's own number of the approval (`id` or `pid` in the address of its edit page): the website links to the form with it, or
+   *  else to the list of all forms. */
+  formId?: string;
   /** open_ids told instead of the people of that node (to try it out). */
   notifyTo?: string[];
 }
@@ -34,8 +37,10 @@ export interface PageRequestProgress {
   /** Stopped by one of them (union_id): nobody is added, whatever becomes of the approval. */
   stopped?: { by: string; at: number };
   openedAt?: number;
-  /** The list (listOf) someone at the last node was shown last, before finishing it or by confirming it afterwards. */
-  listed?: string;
+  /** By open_id: the list (listOf) each was shown last, and when it had arrived. */
+  listed?: Record<string, { list: string; at: number }>;
+  /** Who finished the last node without having seen the list, and may confirm it; and the list one of them confirmed. */
+  finishers?: string[]; confirmed?: string;
   /** Notices sent (or given up on), as kind:recipient; failed attempts by the same key. */
   told?: string[]; tries?: Record<string, number>;
 }
@@ -79,6 +84,7 @@ export function pageRequestsOf(v: unknown): PageRequestConfig {
   if (o.required !== undefined && typeof o.required !== 'boolean') throw new Error('config.json: pageRequests.required must be true or false');
   if (o.required && (typeof o.handleNode !== 'string' || !o.handleNode.trim())) throw new Error('config.json: pageRequests.required needs handleNode');
   if (o.handleNote !== undefined && typeof o.handleNote !== 'string') throw new Error('config.json: pageRequests.handleNote must be text');
+  if (o.formId !== undefined && !(typeof o.formId === 'string' && /^\d{6,30}$/.test(o.formId))) throw new Error('config.json: pageRequests.formId must be the number in the address of the edit page (id=…), as text');
   if (o.notifyTo !== undefined && !(Array.isArray(o.notifyTo) && o.notifyTo.length && o.notifyTo.every(x => /^ou_[A-Za-z0-9]+$/.test(String(x))))) throw new Error('config.json: pageRequests.notifyTo must be open_ids');
   return o as unknown as PageRequestConfig;
 }
@@ -101,9 +107,10 @@ export interface PageRequestDeps {
   send(to: { unionId?: string; openId?: string }, card: object): Promise<unknown>;
 }
 
-/** The form in Feishu, opened from a link. */
-export const requestFormUrl = (code: string): string => `https://applink.feishu.cn/client/mini_program/open?mode=appCenter&appId=cli_9cb844403dbb9108&path=${encodeURIComponent(`pc/pages/create-form/index?id=${code}`)}`;
-const requestUrl = (instance: string): string => `https://applink.feishu.cn/client/mini_program/open?mode=appCenter&appId=cli_9cb844403dbb9108&path=${encodeURIComponent(`pc/pages/in-process/index?enableTrusteeship=true&instanceId=${instance}`)}`;
+/** Feishu's approval app: the form (it knows them by number only, not by code), and one request, whoever looks at it. */
+const APPROVAL_APP = 'https://applink.feishu.cn/client/mini_program/open?appId=cli_9cb844403dbb9108';
+export const requestFormUrl = (formId?: string): string => `${APPROVAL_APP}&mode=appCenter&width=1136&height=750&path=${encodeURIComponent(formId ? `pc/pages/create-form/index?id=${formId}` : 'pc/pages/create/index')}`;
+const requestUrl = (instance: string): string => `${APPROVAL_APP}&mode=sidebar-semi&path=${encodeURIComponent(`pages/detail/index?instanceId=${instance}`)}`;
 const REMIND_MS = 3600_000, MAX_TRIES = 5;
 /** Monday to Friday, 9:30 to 18:30 in China: when people are reminded. */
 export function workingHours(at: number): boolean {
@@ -196,7 +203,7 @@ export class PageRequests {
   }
 
   /** Each recipient hears each thing once. A notice that keeps failing is given up on. Returns whether all are settled. */
-  private async tell(instance: string, kind: string, to: (string | null)[], card: () => Promise<object>, sent?: (p: PageRequestProgress) => void): Promise<boolean> {
+  private async tell(instance: string, kind: string, to: (string | null)[], card: () => Promise<object>, sent?: (p: PageRequestProgress, who: string) => void): Promise<boolean> {
     let settled = true;
     for (const who of new Set(to)) {
       const key = `${kind}:${who}`;
@@ -206,7 +213,7 @@ export class PageRequests {
       catch (e) { log('notice failed', instance, kind, (e as Error).message); }
       this.mark(instance, p => {
         const tries = ok ? 0 : (p.tries?.[key] ?? 0) + 1;
-        if (ok) sent?.(p);
+        if (ok) sent?.(p, who);
         if (tries) (p.tries ??= {})[key] = tries; else if (p.tries) delete p.tries[key];
         if (ok || tries >= MAX_TRIES) (p.told ??= []).push(key); else settled = false;
       });
@@ -227,7 +234,7 @@ export class PageRequests {
       const to = this.cfg.notifyTo ?? turn;
       if (to.some(o => !progress.handlers?.includes(o))) this.mark(instance, p => { p.handlers = [...new Set([...(p.handlers ?? []), ...to])]; p.remindedAt ??= Date.now(); });
       // Sent again when it says something else, e.g. an app has declared what it uses since.
-      await this.tell(instance, `turn ${list}`, to, () => this.handleCard(row, serial, 'turn'), p => { p.listed = list; });
+      await this.tell(instance, `turn ${list}`, to, () => this.handleCard(row, serial, 'turn'), (p, who) => { (p.listed ??= {})[who] = { list, at: Date.now() }; });
       const last = this.store.getPageRequest(instance)!.progress.remindedAt ?? 0;
       if (Date.now() - last >= REMIND_MS && workingHours(Date.now())) {
         this.mark(instance, p => { p.remindedAt = Date.now(); });
@@ -238,13 +245,17 @@ export class PageRequests {
     }
 
     const handlers = progress.handlers ?? [];
+    // Whoever handed it on (TRANSFERRED) did not finish it. Where one is enough, the others may read DONE as well.
+    const by = (s: string) => tasks.filter(t => t.open_id && t.status === s), finished = by('APPROVED').length ? by('APPROVED') : by('DONE');
     if (row.status === 'APPROVED' && !progress.openedAt) {
-      const off = data.problems.length ? '单子有问题，见审批单的评论' : !ready(data) ? '有应用还没有声明用到的表' : !tasks.some(t => t.open_id && (t.status === 'APPROVED' || t.status === 'DONE')) || tasks.some(t => t.status === 'PENDING' || t.status === 'REJECTED') ? '审批没有经过管理员办理' : undefined;
+      const off = data.problems.length ? '单子有问题，见审批单的评论' : !ready(data) ? '有应用还没有声明用到的表' : !finished.length || tasks.some(t => t.status === 'PENDING' || t.status === 'REJECTED') ? '审批没有经过管理员办理' : undefined;
       if (off) return this.tell(instance, 'refused', [...handlers, data.initiator], async () => this.card(row, serial, '没有加进报表名单', 'red', `审批已通过，但${off}。请处理后重新提交一张单。`));
-      // Finished before they were shown this list (Amber was away, or it changed since): one of them confirms it here.
-      if (progress.listed !== list) {
-        const to = this.cfg.notifyTo ?? tasks.filter(t => t.open_id).map(t => String(t.open_id));
-        this.mark(instance, p => { p.handlers = [...new Set([...(p.handlers ?? []), ...to])]; });
+      // Whoever finished it must have had this very list before that (Amber may have been away, the list may have changed,
+      // or the task may have been handed on just before). Otherwise they confirm it here.
+      const saw = (t: any) => { const l = progress.listed?.[String(t.open_id)], end = Number(t.end_time ?? 0); return l?.list === list && end > 0 && l.at <= end; };
+      if (progress.confirmed !== list && !finished.every(saw)) {
+        const to = this.cfg.notifyTo ?? finished.map(t => String(t.open_id));
+        this.mark(instance, p => { p.handlers = [...new Set([...(p.handlers ?? []), ...to])]; p.finishers = to; });
         await this.tell(instance, `confirm ${list}`, to, () => this.handleCard(row, serial, 'confirm'));
         return false;
       }
@@ -277,13 +288,13 @@ export class PageRequests {
     return this.tell(row.instance, 'withdrawn', row.progress.handlers ?? [], async () => this.card(row, serial, `审批单${what}`, 'orange', `${opened ? '人员已经加进报表名单，不会自动去掉。' : '不会把人加进报表名单。'}如果已经开通了数据权限，请决定要不要收回。`));
   }
 
-  /** By someone of the last node: they have checked the list on the card, after the approval had passed. */
+  /** By whoever finished the last node: they have checked the list on the card, after the approval had passed. */
   confirm(instance: string, who: { unionId: string; openId?: string }, list: string): void {
     const row = this.store.getPageRequest(instance);
-    if (!row || !who.openId || !row.progress.handlers?.includes(who.openId)) throw new AmberError('forbidden', '只有办理这张单的管理员可以确认');
+    if (!row || !who.openId || !row.progress.finishers?.includes(who.openId)) throw new AmberError('forbidden', '只有点了「已办理」的管理员可以确认');
     if (row.progress.stopped) throw new AmberError('stopped', '这张单已经停止');
     if (list !== listOf(row.data)) throw new AmberError('conflict', '清单已经变了，请看最新的那张卡片');
-    this.mark(instance, p => { p.listed = list; });
+    this.mark(instance, p => { p.confirmed = list; });
     this.store.audit(who.unionId, 'page.request_confirmed', { instance, list });
   }
 

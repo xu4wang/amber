@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeEnv, activate, script, button, GROUP, type Env } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
-import { pageRequestsOf, workingHours } from '../src/page-requests.ts';
+import { pageRequestsOf, requestFormUrl, workingHours } from '../src/page-requests.ts';
 
 const CFG = { code: 'PAGES', pagesField: 'w-pages', peopleField: 'w-people', commentAs: 'ou_alice', required: true, handleNode: '办理' };
 const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表' } };
@@ -26,7 +26,7 @@ function ask(env: Env, pages: string, people: any[]): string {
 }
 const poll = (env: Env) => (env.amber.bot as any).pollApprovals();
 /** Alice is the one who handles requests. */
-const turn = (env: Env, id: string, status = 'PENDING') => { env.fake.approvals.get(id)!.tasks = [{ open_id: 'ou_carol', status: 'APPROVED', node_name: '审批' }, { open_id: 'ou_alice', status, node_name: '办理' }]; };
+const turn = (env: Env, id: string, status = 'PENDING') => { env.fake.approvals.get(id)!.tasks = [{ open_id: 'ou_carol', status: 'APPROVED', node_name: '审批' }, { open_id: 'ou_alice', status, node_name: '办理', end_time: status === 'PENDING' ? '0' : String(Date.now()) }]; };
 const handled = (env: Env, id: string) => { turn(env, id, 'APPROVED'); env.fake.approvals.get(id)!.status = 'APPROVED'; };
 const heard = (env: Env, to: any, what: RegExp) => env.fake.sent.filter(s => (s.to.openId === to.openId || s.to.unionId === to.unionId) && what.test(FakeFeishu.text(s.card)));
 const members = (env: Env, id: string) => { const p = env.amber.store.getPage(id)!; return [p.access, p.members]; };
@@ -35,6 +35,9 @@ const daily = async (env: Env) => { await activate(env, { chatId: GROUP, chatTyp
 test('page requests: the config of the last node is checked', () => {
   assert.equal(pageRequestsOf(CFG).handleNode, '办理');
   for (const bad of [{ required: 'yes' }, { handleNode: undefined }, { notifyTo: [] }, { notifyTo: ['x'] }, { handleNote: 1 }]) assert.throws(() => pageRequestsOf({ ...CFG, ...bad }), /pageRequests/);
+  assert.throws(() => pageRequestsOf({ ...CFG, formId: 'ABC-1' }), /formId/);
+  assert.match(decodeURIComponent(requestFormUrl('678236754')), /create-form\/index\?id=678236754$/);
+  assert.match(decodeURIComponent(requestFormUrl()), /pages\/create\/index$/);
   assert.equal(workingHours(Date.parse('2026-12-24T10:00:00+08:00')), true);
   assert.equal(workingHours(Date.parse('2026-12-24T18:30:00+08:00')), false);
   assert.equal(workingHours(Date.parse('2026-12-26T10:00:00+08:00')), false, 'Saturday');
@@ -100,11 +103,33 @@ test('page requests: finished without the list, or only handed on, nobody is add
     assert.deepEqual(members(env, 'aaaaaaa1'), ['owner', []]);
     const cards = heard(env, env.alice, /等你核对清单/); assert.equal(cards.length, 1);
     const ok = button(cards[0].card, 'preq_ok')!;
-    assert.match(JSON.stringify(await env.click(env.carol, cards[0].id, ok)), /只有办理这张单的管理员/);
+    assert.match(JSON.stringify(await env.click(env.carol, cards[0].id, ok)), /只有点了「已办理」的管理员/);
     assert.match(JSON.stringify(await env.click(env.alice, cards[0].id, { ...ok, l: 'other' })), /清单已经变了/);
     assert.match(JSON.stringify(await env.click(env.alice, cards[0].id, ok)), /已确认/);
     await poll(env);
     assert.deepEqual(members(env, 'aaaaaaa1'), ['people', ['on_carol']]);
+  } finally { await env.close(); }
+});
+
+test('page requests: handed on, the one who finished it must have seen the list, and nobody else confirms it', async () => {
+  const env = await setup();
+  try {
+    await daily(env);
+    const onto = (id: string) => { const now = String(Date.now()); Object.assign(env.fake.approvals.get(id)!, { status: 'APPROVED', tasks: [
+      { open_id: 'ou_alice', status: 'TRANSFERRED', node_name: '办理', end_time: now }, { open_id: 'ou_carol', status: 'APPROVED', node_name: '办理', end_time: now }] }); };
+    const id = ask(env, 'daily', [{ openId: 'ou_bob' }, env.carol]); turn(env, id); await poll(env);
+    onto(id); await poll(env);
+    assert.deepEqual(members(env, 'aaaaaaa1'), ['owner', []], 'alice had the list, carol finished it');
+    assert.equal(heard(env, env.alice, /等你核对清单/).length, 0);
+    const card = heard(env, env.carol, /等你核对清单/)[0], ok = button(card.card, 'preq_ok')!;
+    assert.match(JSON.stringify(await env.click(env.alice, card.id, ok)), /只有点了「已办理」的管理员/);
+    await env.click(env.carol, card.id, ok); await poll(env);
+    assert.deepEqual(members(env, 'aaaaaaa1'), ['people', ['on_carol']]);
+    // The list arrived after it was finished.
+    page(env, 'aaaaaaa2', 'late'); const late = ask(env, 'late', [env.carol]); turn(env, late); await poll(env);
+    handled(env, late); env.fake.approvals.get(late)!.tasks.at(-1)!.end_time = '1000'; await poll(env);
+    assert.deepEqual(members(env, 'aaaaaaa2'), ['owner', []]);
+    assert.equal(heard(env, env.alice, /等你核对清单/).length, 1);
   } finally { await env.close(); }
 });
 
@@ -115,6 +140,20 @@ test('page requests: people chosen from the group lose the page with the group, 
     page(env, 'aaaaaaa1', 'daily', [], { access: 'members', members: ['on_carol'] });
     await pages.setAccess('aaaaaaa1', { unionId: 'on_bob' }, 'people', ['on_carol']);
     assert.deepEqual(members(env, 'aaaaaaa1'), ['members', ['on_carol']]);
+    // Someone outside the group is let in by a request: that is for them alone.
+    await pages.open(['aaaaaaa1'], ['on_dave'], { instance: 'I', still: () => true });
+    const can = (u: string) => pages.canView(env.amber.store.getPage('aaaaaaa1')!, u);
+    assert.deepEqual([await can('on_dave'), await can('on_carol')], [true, true]);
+    env.fake.chats.get(GROUP)!.members.delete('on_carol'); (env.amber.bot as any).memberCache.clear();
+    assert.deepEqual([await can('on_dave'), await can('on_carol')], [true, false]);
+    await pages.setAccess('aaaaaaa1', { unionId: 'on_bob' }, 'people', ['on_carol']);
+    assert.deepEqual([await can('on_dave'), env.amber.store.getPage('aaaaaaa1')!.direct], [false, []]);
+    // The same from 'the whole group', whose extra people were let in by a request.
+    env.fake.chats.get(GROUP)!.members.add('on_carol'); (env.amber.bot as any).memberCache.clear();
+    page(env, 'aaaaaaa2', 'team', [], { access: 'group', members: ['on_dave'] });
+    await pages.setAccess('aaaaaaa2', { unionId: 'on_bob' }, 'people', ['on_carol', 'on_dave']);
+    const p = env.amber.store.getPage('aaaaaaa2')!;
+    assert.deepEqual([p.access, p.members, p.direct], ['members', ['on_carol', 'on_dave'], ['on_dave']]);
   } finally { await env.close(); }
 });
 
@@ -151,6 +190,9 @@ test('page requests: the website takes people off but adds nobody', async () => 
     turn(env, id); await poll(env);
     assert.equal(heard(env, env.alice, /办理/).length, 0, 'notifyTo stands in for the people of the node');
     handled(env, id); await poll(env);
+    assert.deepEqual(members(env, 'aaaaaaa2'), ['group', []], 'alice finished it without the list: dave confirms');
+    const card = heard(env, { openId: 'ou_dave' }, /等你核对清单/)[0];
+    (env.amber.bot as any).pageRequests.confirm(id, { unionId: 'on_dave', openId: 'ou_dave' }, button(card.card, 'preq_ok')!.l); await poll(env);
     assert.deepEqual(members(env, 'aaaaaaa2'), ['group', ['on_dave']]);
     assert.equal(await pages.canView(env.amber.store.getPage('aaaaaaa2')!, 'on_dave'), true);
     await pages.setAccess('aaaaaaa2', me, 'group', []);

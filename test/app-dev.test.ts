@@ -272,3 +272,21 @@ test('app versions: the creator goes back to a version that was live; in use, on
     assert.equal(store.listActiveByChat(GROUP).filter(x => x.name === '回').length, 1);
   } finally { await env.close(); }
 });
+
+test('rollback: a version from before a service asked for `requires` does not go to review without it', async () => {
+  const services: any = { stock: { audience: 'stock', tcpPort: 1 } };
+  const t = await ready({ services, selfUse: { services: ['stock'] } });
+  const { store, st, bobC } = t;
+  try {
+    const v1 = await t.save('旧', 'print("一")', { services: { stock: { calls: 1 } } });
+    assert.equal(st(v1.id), 'active');
+    const v2 = await t.say('旧', 'print("二")');
+    const p = await t.page(['旧']);
+    await t.post(bobC, `${p.api}/access`, { access: 'group' });
+    services.stock.requires = '用到的表';
+    const r = (await t.post(bobC, `/web/api/commands/${v2}/rollback`, { scope, version: 1, submit: true })).body;
+    assert.equal(r.error, 'requires_missing', JSON.stringify(r));
+    assert.equal(st(v2), 'active');
+    assert.equal(store.listAll().filter(c => c.name === '旧' && (c.status === 'pending' || c.status === 'dev')).length, 0);
+  } finally { await t.env.close(); }
+});

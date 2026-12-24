@@ -971,7 +971,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
       if (m === undefined) membershipUnknown = true;
       if (m !== true) {
         // Not in the group (or not known): only the pages shared with this person by name, which they open without it.
-        const shared = allPages.filter(p => p.chatId === chatId && !inCenter.has(pageFolderKey(p.id)) && (p.access === 'people' || p.access === 'group') && p.members.includes(unionId))
+        const shared = allPages.filter(p => p.chatId === chatId && !inCenter.has(pageFolderKey(p.id)) && (p.access === 'people' || p.access === 'group' || p.direct.includes(unionId)) && p.members.includes(unionId))
           .map(p => pageView(store, deps, p, unionId));
         if (!shared.length) return null;
         return { chatId, name: (await deps.chatName(chatId)) ?? chatId, commands: [], schedules: [], pages: shared, dirs: [] };

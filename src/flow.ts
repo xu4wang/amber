@@ -459,7 +459,7 @@ export class Flow {
   /** A draft from before a service began to ask for `requires`: it is not live yet, so it has to declare like a new one. */
   checkDeclared(c: CommandRow): void {
     const undeclared = missingRequires(c.script);
-    if (undeclared) throw new AmberError('requires_missing', `这个草稿缺少声明，请先点「丢弃」，再让 agent 补上后重新提交。${undeclared}`);
+    if (undeclared) throw new AmberError('requires_missing', `这个${c.status === 'draft' ? '草稿缺少声明，请先点「丢弃」，再' : '版本缺少声明，不能提交审核。请'}让 agent 补上后重新提交。${undeclared}`);
   }
 
   /** Page uploads that call an app still to be claimed: shown on its claim card and settled with it (pages.ts). */
@@ -774,6 +774,7 @@ export class Flow {
     if (this.store.commandsInChatNamed(c.chatId, c.line).some(v => v.id !== c.id && v.status === 'pending')) throw new AmberError('in_review', `「${c.name}」已有一个版本在审核中，请等它结束后再提交`);
     if (meta.trialBy !== caller.unionId) throw new AmberError('trial_first', '请先由你本人试运行成功，再提交审核');
     if (computeSpecHash(c) !== c.specHash) throw new AmberError('spec_mismatch', '定义已变化，请重新提交');
+    this.checkDeclared(c);   // here as well, for every way in: an old version sent to review by a rollback or a page
     if (this.reviewers.length === 0) throw new AmberError('no_reviewers', '审核人名单未配置或无法解析，暂时不能提交审核');
     // Checked before anything changes: a draft that cannot be submitted stays a draft.
     if (this.review?.enabled) {

@@ -784,6 +784,7 @@ export class PageService {
     if (p.chatType !== 'group' || p.access === 'owner') return false;
     if (p.access === 'group' && p.members.includes(viewer)) return true;   // added through a request, besides the group
     if (p.access === 'members' && !p.members.includes(viewer)) return false;
+    if (p.access === 'members' && p.direct.includes(viewer)) return true;
     return (await this.deps.isMember(p.chatId, viewer)) === true;
   }
 
@@ -831,9 +832,9 @@ export class PageService {
     if (chosen && !list.length) throw new AmberError('bad_request', '请至少选一个人');
     // People added to a page the whole group may open stay (or are taken off here).
     // Turned into 'people', those who leave the group would keep the page: nobody approved that.
-    const to = this.requestUrl && p.access === 'members' && access === 'people' ? 'members' : access as PageAccess, who = chosen ? list : access === 'group' && p.access === 'group' ? p.members.filter(u => list.includes(u)) : [];
+    const to = this.requestUrl && (p.access === 'members' || p.access === 'group') && access === 'people' ? 'members' : access as PageAccess, who = chosen ? list : access === 'group' && p.access === 'group' ? p.members.filter(u => list.includes(u)) : [];
     if (this.requestUrl && chosen) {
-      for (const u of who) if (!(await this.canView(p, u))) throw new AmberError('needs_request', '加人要先提交飞书审批，通过后 Amber 自动加上');
+      for (const u of who) if (!(p.access === 'members' && to === 'members' && p.members.includes(u)) && !(await this.canView(p, u))) throw new AmberError('needs_request', '加人要先提交飞书审批，通过后 Amber 自动加上');
       const now = this.store.getPage(id)!;
       if (now.access !== p.access || JSON.stringify(now.members) !== JSON.stringify(p.members)) throw new AmberError('conflict', '名单刚刚有变化，请刷新后再改');
     }
@@ -848,7 +849,7 @@ export class PageService {
         return { page: this.store.getPage(id)!, submitted: done ? [] : submitted };
       }
     }
-    this.grant(p, actor.unionId, to, who);
+    this.grant(p, actor.unionId, to, who, {}, p.access === 'group' ? p.members : p.direct);
     return { page: this.store.getPage(id)!, submitted: [] };
   }
 
@@ -864,37 +865,33 @@ export class PageService {
 
   /** Adds people to several pages, to all of them or none. Returns why it cannot be done now (`wait`: it may be later). */
   async open(ids: string[], people: string[], by: { instance: string; still: () => boolean }): Promise<{ why: string; wait: boolean; page?: PageRow } | undefined> {
-    const plan: { p: PageRow; access: PageAccess; members: string[] }[] = [];
+    const plan: { p: PageRow; access: PageAccess; members: string[]; direct: string[] }[] = [];
     for (const id of ids) {
       const p = this.store.getPage(id);
       if (p?.status !== 'active') return { why: `报表「${p ? this.label(p) : id}」已经删除`, wait: false };
       const names = this.unreviewed(p);
       if (names.length) return { why: `报表「${this.label(p)}」的应用${names.map(n => `「${n}」`).join('、')}还没有审核，请创建人先提交审核`, wait: true, page: p };
       const add = people.filter(u => u !== p.ownerUnionId);
-      const kept: string[] = [];
-      // The older 'members' asks for the group as well: only those still in it move along to the list by name.
-      for (const u of p.access === 'owner' ? [] : p.members) if (p.access !== 'members' || await this.canView(p, u)) kept.push(u);
-      const members = [...new Set([...kept, ...add])];
+      const members = [...new Set([...(p.access === 'owner' ? [] : p.members), ...add])];
       if (members.length > MAX_MEMBERS) return { why: `报表「${this.label(p)}」的名单最多 ${MAX_MEMBERS} 人`, wait: false };
-      // 'members' stays as it is while everyone added is in the group: those who leave it lose the page.
-      const inGroup = p.access === 'members' && (await Promise.all(add.map(u => this.canView({ ...p, members }, u)))).every(Boolean);
-      if (add.length) plan.push({ p, access: p.access === 'group' ? 'group' : inGroup ? 'members' : 'people', members });
+      // On the older 'members' only those let in now may be outside the group: the others were not asked for.
+      if (add.length) plan.push({ p, access: p.access === 'group' || p.access === 'members' ? p.access : 'people', members, direct: [...new Set([...p.direct, ...add])] });
     }
     this.store.atomically(() => {
       if (!by.still()) return;
-      for (const { p, access, members } of plan) {
+      for (const { p, access, members, direct } of plan) {
         const now = this.store.getPage(p.id)!;
         if (now.status !== 'active' || now.access !== p.access || JSON.stringify(now.members) !== JSON.stringify(p.members)) throw new Error(`page ${p.id} changed meanwhile`);
-        this.grant(now, null, access, members, { request: by.instance });
+        this.grant(now, null, access, members, { request: by.instance }, direct);
       }
     });
     return undefined;
   }
 
   /** Sets it, in place of a sharing still waiting for review. */
-  private grant(p: PageRow, by: string | null, access: PageAccess, members: string[], more: object = {}): void {
+  private grant(p: PageRow, by: string | null, access: PageAccess, members: string[], more: object = {}, direct = p.direct): void {
     const r = this.releaseOf(this.store.getPage(p.id)!);
-    this.store.updatePage(p.id, { access, members, release: r?.version !== undefined ? { ...r, access: undefined, members: undefined } : null });
+    this.store.updatePage(p.id, { access, members, direct: access === 'members' ? direct.filter(u => members.includes(u)) : [], release: r?.version !== undefined ? { ...r, access: undefined, members: undefined } : null });
     this.store.audit(by, 'page.access', { id: p.id, name: p.name, access, members, ...more });
   }
 

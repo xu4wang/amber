@@ -115,7 +115,10 @@ export interface PageApp { name: string; commandId: string; chatId: string; line
 export type PageAccess = 'owner' | 'group' | 'members' | 'people';
 export interface PageRow {
   id: string; name: string; chatId: string; chatType: ScopeType; ownerUnionId: string; ownerOpenId: string | null;
-  access: PageAccess; members: string[]; apps: PageApp[]; version: number; status: 'pending' | 'active' | 'deleted';
+  access: PageAccess; members: string[];
+  /** With access 'members': those of them who were let in by a request, and need not be in the group. */
+  direct: string[];
+  apps: PageApp[]; version: number; status: 'pending' | 'active' | 'deleted';
   /** An upload waiting for the owner's confirmation (new page, or the apps it calls changed). */
   pending: PagePending | null;
   /** 开发版: an upload to a page other people use, seen by its owner only until they publish it. */
@@ -454,6 +457,7 @@ export class Store {
     const pageCols = (this.db.prepare('PRAGMA table_info(pages)').all() as { name: string }[]).map(c => c.name);
     if (!pageCols.includes('dev_json')) this.db.exec('ALTER TABLE pages ADD COLUMN dev_json TEXT');
     if (!pageCols.includes('history_json')) this.db.exec('ALTER TABLE pages ADD COLUMN history_json TEXT');
+    if (!pageCols.includes('direct_json')) this.db.exec(`ALTER TABLE pages ADD COLUMN direct_json TEXT NOT NULL DEFAULT '[]'`);
     if (!pageCols.includes('release_json')) this.db.exec('ALTER TABLE pages ADD COLUMN release_json TEXT');
     if (!pageCols.includes('title')) this.db.exec('ALTER TABLE pages ADD COLUMN title TEXT');
     if (!pageCols.includes('description')) this.db.exec(`ALTER TABLE pages ADD COLUMN description TEXT NOT NULL DEFAULT ''`);
@@ -1203,7 +1207,7 @@ export class Store {
     if (!r) return undefined;
     return {
       id: String(r.id), name: String(r.name), chatId: String(r.chat_id), chatType: r.chat_type as ScopeType, ownerUnionId: String(r.owner_union_id), ownerOpenId: (r.owner_open_id as string) ?? null,
-      access: r.access as PageAccess, members: JSON.parse(String(r.members_json)), apps: JSON.parse(String(r.apps_json)), version: Number(r.version), status: r.status as PageRow['status'],
+      access: r.access as PageAccess, members: JSON.parse(String(r.members_json)), direct: JSON.parse(String(r.direct_json ?? '[]')), apps: JSON.parse(String(r.apps_json)), version: Number(r.version), status: r.status as PageRow['status'],
       pending: r.pending_json ? JSON.parse(String(r.pending_json)) : null,
       dev: r.dev_json ? JSON.parse(String(r.dev_json)) : null, history: r.history_json ? JSON.parse(String(r.history_json)) : [],
       release: r.release_json ? JSON.parse(String(r.release_json)) : null,
@@ -1280,11 +1284,12 @@ export class Store {
     this.db.prepare(`INSERT INTO pages (id, name, chat_id, chat_type, owner_union_id, owner_open_id, status, pending_json, created_at, updated_at) VALUES (?,?,?,?,?,?,'pending',?,?,?)`)
       .run(p.id, p.name, p.chatId, p.chatType, p.ownerUnionId, p.ownerOpenId, p.pending ? JSON.stringify(p.pending) : null, now, now);
   }
-  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'release' | 'title' | 'description' | 'ownerOpenId'>>): void {
+  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'direct' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'release' | 'title' | 'description' | 'ownerOpenId'>>): void {
     const cols: string[] = [], args: (string | number | null)[] = [];
     const set = (c: string, v: string | number | null) => { cols.push(`${c} = ?`); args.push(v); };
     if (f.access !== undefined) set('access', f.access);
     if (f.members !== undefined) set('members_json', JSON.stringify(f.members));
+    if (f.direct !== undefined) set('direct_json', JSON.stringify(f.direct));
     if (f.apps !== undefined) set('apps_json', JSON.stringify(f.apps));
     if (f.version !== undefined) set('version', f.version);
     if (f.status !== undefined) set('status', f.status);
