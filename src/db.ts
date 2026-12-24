@@ -106,8 +106,16 @@ export interface PageRow {
   access: PageAccess; members: string[]; apps: PageApp[]; version: number; status: 'pending' | 'active' | 'deleted';
   /** An upload waiting for the owner's confirmation (new page, or the apps it calls changed). */
   pending: { version: number; apps: string[]; embeds?: string[]; requestedBy: string; machine: string; messageId?: string | null; at: number } | null;
+  /** 开发版: an upload to a page other people use, seen by its owner only until they publish it. */
+  dev: PageDev | null;
+  /** Versions that have been live (the current one included), the latest to go live first. */
+  history: PageVersion[];
   createdAt: number; updatedAt: number;
 }
+export interface PageDev { version: number; apps: string[]; requestedBy: string; machine: string; at: number }
+/** `apps` is what the owner confirmed for that version; `by` null = an agent's content-only update; `requestedBy` = the
+ *  agent that uploaded it (not known for pages from before versions were kept). */
+export interface PageVersion { version: number; apps: PageApp[]; at: number; by: string | null; how: 'publish' | 'update' | 'rollback'; requestedBy?: string }
 
 /** Usage of one page app: calls through it (runs) and opens of it. */
 export interface PageUsage { calls: number; ok: number; failed: number; callers: number; lastCallAt: number | null; opens: number; openers: number; lastOpenAt: number | null }
@@ -407,6 +415,9 @@ export class Store {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     )`);
+    const pageCols = (this.db.prepare('PRAGMA table_info(pages)').all() as { name: string }[]).map(c => c.name);
+    if (!pageCols.includes('dev_json')) this.db.exec('ALTER TABLE pages ADD COLUMN dev_json TEXT');
+    if (!pageCols.includes('history_json')) this.db.exec('ALTER TABLE pages ADD COLUMN history_json TEXT');
     this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS pages_chat_name ON pages(chat_id, name) WHERE status != 'deleted'`);
     // Triggers: events are written first, then each matching trigger gets a delivery that is retried until done.
     this.db.exec(`CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL)`);
@@ -1090,7 +1101,9 @@ export class Store {
     return {
       id: String(r.id), name: String(r.name), chatId: String(r.chat_id), chatType: r.chat_type as ScopeType, ownerUnionId: String(r.owner_union_id), ownerOpenId: (r.owner_open_id as string) ?? null,
       access: r.access as PageAccess, members: JSON.parse(String(r.members_json)), apps: JSON.parse(String(r.apps_json)), version: Number(r.version), status: r.status as PageRow['status'],
-      pending: r.pending_json ? JSON.parse(String(r.pending_json)) : null, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
+      pending: r.pending_json ? JSON.parse(String(r.pending_json)) : null,
+      dev: r.dev_json ? JSON.parse(String(r.dev_json)) : null, history: r.history_json ? JSON.parse(String(r.history_json)) : [],
+      createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
     };
   }
   folderOf(chatId: string, key: string): string { return ((this.db.prepare('SELECT folder FROM folders WHERE chat_id = ? AND key = ?').get(chatId, key) as { folder?: string } | undefined)?.folder) ?? ''; }
@@ -1162,7 +1175,7 @@ export class Store {
     this.db.prepare(`INSERT INTO pages (id, name, chat_id, chat_type, owner_union_id, owner_open_id, status, pending_json, created_at, updated_at) VALUES (?,?,?,?,?,?,'pending',?,?,?)`)
       .run(p.id, p.name, p.chatId, p.chatType, p.ownerUnionId, p.ownerOpenId, p.pending ? JSON.stringify(p.pending) : null, now, now);
   }
-  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'apps' | 'version' | 'status' | 'pending' | 'ownerOpenId'>>): void {
+  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'ownerOpenId'>>): void {
     const cols: string[] = [], args: (string | number | null)[] = [];
     const set = (c: string, v: string | number | null) => { cols.push(`${c} = ?`); args.push(v); };
     if (f.access !== undefined) set('access', f.access);
@@ -1171,8 +1184,11 @@ export class Store {
     if (f.version !== undefined) set('version', f.version);
     if (f.status !== undefined) set('status', f.status);
     if (f.pending !== undefined) set('pending_json', f.pending ? JSON.stringify(f.pending) : null);
+    if (f.dev !== undefined) set('dev_json', f.dev ? JSON.stringify(f.dev) : null);
+    if (f.history !== undefined) set('history_json', JSON.stringify(f.history));
     if (f.ownerOpenId !== undefined) set('owner_open_id', f.ownerOpenId);
-    set('updated_at', Date.now());
+    // Saving a 开发版 changes nothing for the people using the page.
+    if (Object.keys(f).some(k => k !== 'dev' && k !== 'pending')) set('updated_at', Date.now());
     this.db.prepare(`UPDATE pages SET ${cols.join(', ')} WHERE id = ?`).run(...args, id);
   }
 

@@ -4,7 +4,7 @@
 //   r.json      the first ```json block's data, when the app prints one
 //   Amber.render(element, r)   shows the result the way Amber's cards do (text, tables, charts)
 //   Amber.open(url)            opens a link on the network allow list (Feishu by default) in a new tab
-//   Amber.me()                 { name, page, embedded }
+//   Amber.me()                 { name, page, embedded, dev }
 // Embedding other pages (amber.json "embeds"; the embedded page allows it with "embeddable"):
 //   const h = await Amber.embed(element, 'key', { height, tools })   the embedded page; clicking a blank spot of it shows
 //                                           icons at its left: click filter on/off, open the original page, plus your own
@@ -54,6 +54,10 @@
     waiting.set(id, { ok, fail });
     SHELL.postMessage(Object.assign({ amber: 1, id, page: PAGE_ID }, msg), AMBER);
   });
+
+  // On a 开发版 exported files say so, not to be taken for the published page's.
+  let isDev = false;
+  if (!EMBEDDED && SHELL !== window) ask({ type: 'me' }).then(m => { isDev = !!m.dev; }, () => {});
 
   // A small status line Amber shows while an app runs, and when it fails (the page may hide it: Amber.quiet = true).
   let tip;
@@ -262,7 +266,7 @@
     ];
     const a = document.createElement('a');
     a.href = URL.createObjectURL(zip(files));
-    a.download = String(filename || '导出').replace(/[\\/:*?"<>|]/g, ' ').slice(0, 80) + '.xlsx';
+    a.download = ((isDev ? '【开发版】' : '') + String(filename || '导出')).replace(/[\\/:*?"<>|]/g, ' ').slice(0, 80) + '.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   };

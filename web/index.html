@@ -299,6 +299,22 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .themebtn .i-sun, :root[data-theme="dark"] .themebtn .i-moon { display: none; }
 :root[data-theme="dark"] .themebtn .i-sun { display: inline; }
 /* Page settings: apps it calls, who may open it (option cards), chosen members. */
+.pg-vers { width: 100%; border-collapse: collapse; }
+.pg-vers th, .pg-vers td { text-align: left; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
+.pg-vers .ops button { margin-right: 14px; }
+.pg-vers .ops button:disabled { opacity: .4; cursor: not-allowed; }
+.ver-cmp { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+.ver-cmp .btn { margin-right: 8px; }
+.cmp-file { margin: 0 0 16px; }
+.cmp-file summary { cursor: pointer; padding: 6px 0; }
+.cmp-code { overflow: auto; max-height: 520px; border: 1px solid var(--line-2); background: var(--panel); }
+.cmp-code table { border-collapse: collapse; min-width: 100%; font: 12px/1.6 ui-monospace, Menlo, monospace; }
+.cmp-code td { padding: 0 8px; white-space: pre; }
+.cmp-code .n { color: var(--muted); text-align: right; user-select: none; width: 1%; }
+.cmp-code .t { user-select: none; width: 1%; }
+.cmp-code .add { background: rgba(46,160,67,.16); }
+.cmp-code .del { background: rgba(218,54,51,.14); }
+.cmp-code .gap td { text-align: center; color: var(--muted); background: var(--bg); }
 .pg-apps { list-style: none; margin: 0; padding: 0; }
 .pg-apps li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 0; border-top: 1px solid var(--line-2); }
 .pg-apps li:first-child { border-top: none; padding-top: 0; }
@@ -982,7 +998,7 @@ const AUDIT_LABEL = {
   'config.delete': '删除配置项', 'config.drop_all': '删除全部配置项', 'secret.delete': '删除密钥', 'request.cancel': '取消确认请求',
   'review.feishu_check_failed': '飞书审批状态查询失败', 'schedule.missed': '定时任务错过（Amber 未运行）', 'web.logout_all': '退出所有网站登录',
   'trigger.request': '请求新建触发器', 'trigger.create': '新建触发器', 'trigger.cancel': '取消新建触发器', 'trigger.pause': '暂停触发器', 'trigger.resume': '恢复触发器', 'trigger.delete': '删除触发器', 'trigger.deliver_failed': '触发器通知发送失败',
-  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
+  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.dev_save': '保存页面开发版', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
   'startup.seed': '首次启动写入默认设置', 'startup.interrupted_runs': '重启时标记中断的执行', 'startup.unrunnable': '发现不能执行的应用',
 };
 let AUDIT = { rows: [], cat: '', q: '', chat: '', trigger: '', done: false, categories: [], chats: [] };
@@ -1025,10 +1041,11 @@ async function auditPane(more = false) {
 let PGSEC = 'view';
 function pagePane({ pg, scope }, part = 'info') {
   const pane = document.getElementById('pane');
-  pane.classList.toggle('viewing', part === 'view');
+  pane.classList.toggle('viewing', part === 'view' || part === 'dev');
   // Clicking a page opens it here, on the right (the page's own shell, framed by the website).
-  if (part === 'view') {
-    pane.innerHTML = `<div class="pg-view-head">${backBtn}<b>${esc(pg.title)}</b><a href="${esc(pg.url)}" target="_blank" rel="noopener" title="在新标签页打开" aria-label="在新标签页打开">↗</a></div><iframe class="pg-view" src="${esc(pg.url)}" title="${esc(pg.title)}"></iframe>`;
+  if (part === 'view' || part === 'dev') {
+    const url = pg.url + (part === 'dev' ? 'dev/' : '');
+    pane.innerHTML = `<div class="pg-view-head">${backBtn}<b>${esc(pg.title)}</b><a href="${esc(url)}" target="_blank" rel="noopener" title="在新标签页打开" aria-label="在新标签页打开">↗</a></div><iframe class="pg-view" src="${esc(url)}" title="${esc(pg.title)}"></iframe>`;
     return;
   }
   const ACC = { owner: '仅我', group: '群里所有人', members: '指定的群成员', people: '指定的人' };
@@ -1056,8 +1073,10 @@ function pagePane({ pg, scope }, part = 'info') {
       <div class="pg-foot"><p class="note" style="margin:0">每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。</p>
         <button class="btn primary" data-pg="access">保存</button></div>`
       : `<p>${ACC[pg.access]}${chosen ? `（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
+    ${part === 'versions' ? '<div class="box" id="pg-versions"><p class="note">加载中……</p></div>' : ''}
     ${part === 'folder' ? (pg.canDelete ? moveBox(pg) : folderBox('page', pg.folder, false, scope)) : ''}`;
   if (part === 'info' && pg.usage !== undefined) loadPageUsage(pg);
+  if (part === 'versions') loadPageVersions(pg);
   if (part === 'access' && pg.canGrant) {
     let loaded = false;
     const show = async () => {
@@ -1203,6 +1222,66 @@ function pageUsageLine(u) {
   if (!u || (!u.calls && !u.opens)) return '<p class="note">还没有人通过这个页面调用应用，也没有打开记录。</p>';
   return `<p>调用 <b>${u.calls}</b> 次（成功 ${u.ok}，失败 ${u.failed}），${u.callers} 人调用过${u.lastCallAt ? `，最近一次 ${fmtTime(u.lastCallAt)}` : ''}。<br>打开 <b>${u.opens}</b> 次，${u.openers} 人打开过${u.lastOpenAt ? `，最近一次 ${fmtTime(u.lastOpenAt)}` : ''}。</p>`;
 }
+// The owner's versions: the 开发版 and those that were live. Ticking one allows going back to it.
+let VERS = null;
+async function loadPageVersions(pg) {
+  const r = await fetch(`/web/api/pages/${pg.id}/versions`).then(x => x.json()).catch(() => ({ ok: false }));
+  const box = document.getElementById('pg-versions');
+  if (!box) return;
+  if (!r.ok) { box.innerHTML = `<p class="note">${esc(r.message || '读不到版本记录')}</p>`; return; }
+  VERS = r;
+  drawVersions();
+}
+const VER_HOW = { publish: '发布', update: '直接更新', rollback: '回滚' };
+const verList = () => [...(VERS.dev ? [{ ...VERS.dev, dev: true }] : []), ...VERS.history];
+const verName = v => `V${v.version}${v.dev ? '（开发版）' : v.live ? '（生产版）' : ''}`;
+function drawVersions() {
+  const act = (op, v, label, off = '') => `<button type="button" class="lnk" data-pgv="${op}" data-v="${v}"${off ? ` disabled title="${off}"` : ''}>${label}</button>`;
+  const many = verList().length > 1;
+  document.getElementById('pg-versions').innerHTML = `<h3>版本历史</h3><div style="overflow-x:auto"><table class="pg-vers"><thead><tr><th></th><th>版本</th><th>提交人</th><th>方式</th><th>时间</th><th>操作</th></tr></thead><tbody>
+    ${verList().map(v => `<tr><td>${v.dev || v.live ? '' : `<input type="checkbox" data-pgv-pick="${v.version}" aria-label="选中 V${v.version}">`}</td><td><b>${verName(v)}</b></td><td>${esc(v.requestedBy || '--')}</td><td>${v.dev ? '未发布' : VER_HOW[v.how] || ''}</td><td>${fmtTime(v.at)}</td>
+      <td class="ops">${act('rollback', v.version, '回滚', v.dev ? '还没有发布过，不能回滚' : v.live ? '现在用的就是这个版本' : '先勾选这个版本')}${many ? act('compare', v.version, '对比') : ''}</td></tr>`).join('')}
+    </tbody></table></div><p class="note">勾选一个版本后可以回滚。最多保留最近 10 个生效过的版本，回滚只换页面，不改应用和已经写入的数据。</p>`;
+}
+// What changed between two versions, file by file. Opened from a row: that version against the live one.
+async function drawCompare(pg, from, to) {
+  const box = document.getElementById('pg-versions');
+  const pick = (id, cur) => `<select id="${id}">${verList().map(v => `<option value="${v.version}"${v.version === cur ? ' selected' : ''}>${verName(v)}</option>`).join('')}</select>`;
+  box.innerHTML = `<h3>版本对比</h3><div class="ver-cmp"><button type="button" class="btn small" data-pgv="list">← 返回列表</button><span>从</span>${pick('cmp-from', from)}<span>到</span>${pick('cmp-to', to)}</div><div id="cmp-out"><p class="note">加载中……</p></div>`;
+  for (const id of ['cmp-from', 'cmp-to']) document.getElementById(id).onchange = () => drawCompare(pg, Number(document.getElementById('cmp-from').value), Number(document.getElementById('cmp-to').value));
+  const r = await fetch(`/web/api/pages/${pg.id}/compare?from=${from}&to=${to}`).then(x => x.json()).catch(() => ({ ok: false }));
+  const out = document.getElementById('cmp-out');
+  // Another pair may have been picked meanwhile.
+  if (!out || Number(document.getElementById('cmp-from').value) !== from || Number(document.getElementById('cmp-to').value) !== to) return;
+  if (!r.ok) { out.innerHTML = `<p class="note">${esc(r.message || '对比失败')}</p>`; return; }
+  const ST = { added: '新增', removed: '删除', changed: '修改' };
+  const line = l => `<tr class="${l.t === '+' ? 'add' : l.t === '-' ? 'del' : ''}"><td class="n">${l.a ?? ''}</td><td class="n">${l.b ?? ''}</td><td class="t">${l.t}</td><td>${esc(l.s)}</td></tr>`;
+  out.innerHTML = r.files.length ? r.files.map(f => `<details class="cmp-file" open><summary><b>${esc(f.path)}</b> <span class="chip">${ST[f.status]}</span> <span class="note">+${f.added} −${f.removed}</span></summary>
+    ${f.note ? `<p class="note">${esc(f.note)}</p>` : ''}${f.hunks.length ? `<div class="cmp-code"><table>${f.hunks.map(h => h.map(line).join('')).join('<tr class="gap"><td colspan="4">⋯</td></tr>')}</table></div>` : ''}</details>`).join('')
+    : '<p class="note">这两个版本的文件完全一样。</p>';
+}
+async function pageVersionDo(pg, op, version) {
+  if (op === 'list') return drawVersions();
+  if (op === 'compare') {
+    // Older to newer: against the live version; the live one against the one before it.
+    const live = VERS.history.find(h => h.live).version;
+    const other = version !== live ? live : (VERS.history.find(h => !h.live) || VERS.dev).version;
+    return drawCompare(pg, Math.min(version, other), Math.max(version, other));
+  }
+  if (!confirm(`回滚到 V${version}？能打开这个页面的人都会看到那一版。`)) return;
+  const r = await post(`/web/api/pages/${pg.id}/rollback`, { version }).catch(e => ({ ok: false, message: e.message }));
+  if (!r.ok) alert(r.message || '操作失败');
+  else if (r.missing?.length) alert(`已回滚。这一版用到的应用现在不能用了：${r.missing.join('、')}`);
+  else toast('已回滚');
+  await reload(SEL);
+}
+// Published from the bar of a 开发版 open on the right: that frame goes to the published page by itself.
+addEventListener('message', async ev => {
+  if (ev.origin !== location.origin || !ev.data || typeof ev.data.amberPagePublished !== 'string') return;
+  PGSEC = 'view';
+  await reload(SEL);
+});
+
 async function loadPageUsage(pg) {
   const r = await fetch(`/web/api/pages/${pg.id}/usage`).then(x => x.json()).catch(() => ({ ok: false }));
   const box = document.getElementById('pg-usage');
@@ -1503,6 +1582,22 @@ document.addEventListener('click', async ev => {
     toast('已移动');
     // The page's row now sits elsewhere in the tree (报表中心 rows have their own key).
     await reload('pg:' + (toCenter ? 'c:' : '') + it.pg.id);
+    return;
+  }
+  const verPick = ev.target.closest('[data-pgv-pick]');
+  if (verPick) {   // one at a time: 回滚 is on for the ticked one only
+    document.querySelectorAll('[data-pgv-pick]').forEach(c => { if (c !== verPick) c.checked = false; });
+    document.querySelectorAll('[data-pgv=rollback]').forEach(b => {
+      if (!document.querySelector(`[data-pgv-pick="${b.dataset.v}"]`)) return;   // the live one and the 开发版
+      b.disabled = !(verPick.checked && b.dataset.v === verPick.dataset.pgvPick);
+      b.title = b.disabled ? '先勾选这个版本' : '';
+    });
+    return;
+  }
+  const verBtn = ev.target.closest('[data-pgv]');
+  if (verBtn) {
+    const it = ITEMS.get(SEL);
+    if (it && it.kind === 'page') await pageVersionDo(it.pg, verBtn.dataset.pgv, Number(verBtn.dataset.v));
     return;
   }
   const pgBtn = ev.target.closest('[data-pg]');
@@ -1842,6 +1937,8 @@ const ICON = {
   info: '<circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4M8 4.9v.1"/>',
   access: '<circle cx="6" cy="5.5" r="2.4"/><path d="M1.8 13.5c.4-2.4 2.1-3.8 4.2-3.8s3.8 1.4 4.2 3.8M10.8 3.4a2.3 2.3 0 0 1 0 4.4M12.4 9.9c1 .6 1.6 1.9 1.8 3.6"/>',
   folder: '<path d="M1.8 4.2V12.6h12.4V5.4H7.6L6.2 3.6H1.8z"/>',
+  dev: '<path d="M5.4 4.6 1.8 8l3.6 3.4M10.6 4.6 14.2 8l-3.6 3.4"/>',
+  versions: '<path d="M2.6 5.2A6 6 0 1 1 2 8M2.2 2.6v2.8H5M8 4.8V8l2.2 1.4"/>',
   link: '<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>',
   delete: '<path d="M2.8 4.4h10.4M6.4 4.4V2.8h3.2v1.6M4.2 4.4l.6 8.8h6.4l.6-8.8"/>',
 };
@@ -1860,7 +1957,7 @@ function pageMenu(btn) {
   // In 报表中心 only admins grant, move and delete: others see those greyed out.
   const OFF = '报表中心的页面只有管理员可以操作';
   const may = (on, op, label, cls = '') => on ? item(op, label, cls) : pg.inCenter ? item(op, label, cls + ' off').replace('<button ', `<button disabled title="${OFF}" `) : '';
-  m.innerHTML = item('info', '页面信息') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
+  m.innerHTML = item('info', '页面信息') + (pg.hasDev ? item('dev', '打开开发版') : '') + (pg.mine ? item('versions', '版本历史') : '') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
     + item('link', '复制链接') + (pg.canDelete || pg.inCenter ? '<hr>' + may(pg.canDelete, 'delete', '删除', 'danger') : '');
   document.body.appendChild(m);
   btn.classList.add('on');

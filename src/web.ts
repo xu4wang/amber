@@ -303,22 +303,28 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
 
       // The shell for a page app: a frame around the page, relaying its calls (web/page-shell.html). Opened in a tab of
       // its own or in the website's right-hand pane.
-      const pm = req.method === 'GET' ? /^\/p\/([0-9a-f]{8})(\/?)$/.exec(url.pathname) : null;
+      const pm = req.method === 'GET' ? /^\/p\/([0-9a-f]{8})(\/dev)?(\/?)$/.exec(url.pathname) : null;
       if (pm && deps.pages && pagesOrigin) {
-        if (!pm[2]) return send(res, 301, 'text/plain', '', { location: `/p/${pm[1]}/` });
+        if (!pm[3]) return send(res, 301, 'text/plain', '', { location: `/p/${pm[1]}${pm[2] ?? ''}/` });
         // Framable by Amber's own website like the page itself: in the right-hand pane a DENY showed only the browser's "refused to connect".
         const note = (title: string, text: string) => send(res, 200, 'text/html; charset=utf-8', `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Amber</title><body style="font:16px/1.7 system-ui,sans-serif;padding:40px 16px;max-width:560px;margin:auto"><h2>${title}</h2><p>${text}</p>`,
           { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'", 'x-frame-options': 'SAMEORIGIN' });
         if (!who) return note('请先登录 Amber', '回到飞书里这个页面的卡片，点「私聊我免登录链接」，在私聊里一点就能打开。也可以私聊 Amber 发送「登录」，登录后回到这个页面刷新。');
         const p = store.getPage(pm[1]);
         if (!p || !(await deps.pages.canView(p, who.unionId))) return note('打不开这个页面', '页面不存在，或者你没有访问权限。需要的话请联系页面的创建人。');
-        noteOpen(p, who.unionId);
-        const embeds = await deps.pages.embedsFor(p, who.unionId, pagesOrigin, u => deps.nameOf(u));
+        // 开发版: for the owner only; everyone else is pointed to the published page.
+        const dev = pm[2] ? deps.pages.devOf(p, who.unionId) : undefined;
+        if (pm[2] && !dev) return p.ownerUnionId === who.unionId ? send(res, 302, 'text/plain', '', { location: `/p/${p.id}/` })
+          : note('这是开发版', `开发版只有页面的创建人能打开。<a href="/p/${p.id}/">打开生产版</a>`);
+        if (!dev) noteOpen(p, who.unionId);
+        const embeds = await deps.pages.embedsFor(dev ?? p, who.unionId, pagesOrigin, u => deps.nameOf(u));
         // Opened from a page that embeds this one (打开原页面): a way back, when the viewer may open that page.
         const from = /^[0-9a-f]{8}$/.test(url.searchParams.get('from') ?? '') ? store.getPage(url.searchParams.get('from')!) : undefined;
-        const back = from && from.id !== p.id && (await deps.pages.canView(from, who.unionId)) ? { url: `/p/${from.id}/`, name: deps.pages.label(from) } : null;
-        const data = JSON.stringify({ id: p.id, name: p.name, src: `${pagesOrigin}/c/${deps.pages.token(p, who.unionId)}/`, pagesOrigin, me: (await deps.nameOf(who.unionId)) ?? '', allowHosts: getGlobalAllowHosts(store), embeds, back }).replace(/</g, '\\u003c');
-        return send(res, 200, 'text/html; charset=utf-8', shellTpl.replace('__TITLE__', () => escHtml(deps.pages!.label(p))).replace('__PAGE_DATA__', () => data), {
+        const back = from && from.id !== p.id && (await deps.pages.canView(from, who.unionId)) ? { url: `/p/${from.id}/${url.searchParams.get('dev') === '1' && deps.pages.devOf(from, who.unionId) ? 'dev/' : ''}`, name: deps.pages.label(from) } : null;
+        const title = dev ? `【开发版】${deps.pages.label(p, dev.version)}` : deps.pages.label(p);
+        const draft = p.dev && p.ownerUnionId === who.unionId ? deps.pages.versions(p.id, who.unionId).dev : null;
+        const data = JSON.stringify({ id: p.id, name: p.name, dev: !!dev, draft, src: `${pagesOrigin}/c/${deps.pages.token(dev ?? p, who.unionId)}/`, pagesOrigin, me: (await deps.nameOf(who.unionId)) ?? '', allowHosts: getGlobalAllowHosts(store), embeds, back }).replace(/</g, '\\u003c');
+        return send(res, 200, 'text/html; charset=utf-8', shellTpl.replace('__TITLE__', () => escHtml(title)).replace('__PAGE_DATA__', () => data), {
           'content-security-policy': `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-src ${pagesOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
           // Framed only by Amber's own website (clicking a page there opens it in the right-hand pane).
           'x-frame-options': 'SAMEORIGIN',
@@ -411,6 +417,10 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           return json(res, 200, { ok: true, categories: Object.entries(AUDIT_CATEGORIES).map(([k, v]) => ({ key: k, label: v.label })), ...(chatList ? { chats: chatList } : {}),
             rows: await Promise.all(rows.map(async r => { const cid = commandOfRow(r.detail); return { ...r, actorName: r.actor ? actorNames.get(r.actor) : null, refs: await refsOf(r.detail), app: cid ? await appOf(cid) : undefined, detail: r.detail.length > 2000 ? r.detail.slice(0, 2000) + '…' : r.detail }; })) });
         }
+        const pv = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/versions$/.exec(url.pathname) : null;
+        if (pv) return json(res, 200, { ok: true, ...deps.pages!.versions(pv[1], who.unionId) });
+        const pc = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/compare$/.exec(url.pathname) : null;
+        if (pc) return json(res, 200, { ok: true, ...deps.pages!.compare(pc[1], who.unionId, Number(url.searchParams.get('from')), Number(url.searchParams.get('to'))) });
         const pu = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/usage$/.exec(url.pathname) : null;
         if (pu) {
           // How a page is used: its creator and admins only (the same people who see who may open it).
@@ -537,16 +547,18 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           deps.triggers.change(m[1], who.unionId, m[2] as 'pause' | 'resume' | 'delete');
           return json(res, 200, { ok: true });
         }
-        if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|delete|folder|center)$/.exec(url.pathname))) {
+        if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|delete|folder|center|publish|rollback)$/.exec(url.pathname))) {
           const id = m[1];
           if (m[2] === 'access') { const p = deps.pages.setAccess(id, who.unionId, body.access, body.members); return json(res, 200, { ok: true, access: p.access, members: p.members }); }
           if (m[2] === 'delete') { deps.pages.remove(id, who.unionId, deps.isAdmin(who.unionId)); return json(res, 200, { ok: true }); }
+          if (m[2] === 'publish') { const p = await deps.pages.publishDev(id, { unionId: who.unionId, openId: who.openId ?? undefined }, Number(body.version)); return json(res, 200, { ok: true, version: p.version }); }
+          if (m[2] === 'rollback') return json(res, 200, { ok: true, ...deps.pages.rollback(id, who.unionId, Number(body.version)) });
           if (m[2] === 'folder') return json(res, 200, { ok: true, folder: deps.pages.setFolder(id, who.unionId, deps.isAdmin(who.unionId), body.folder) });
           if (m[2] === 'center') return json(res, 200, { ok: true, folder: deps.pages.setCenter(id, who.unionId, deps.isAdmin(who.unionId), body.folder) });
           rateLimit(who.unionId);
           const args: Record<string, string> = {};
           for (const [k, v] of Object.entries(body.args ?? {})) if (v !== null && v !== undefined) args[k] = String(v).slice(0, 2000);
-          const run = deps.pages.run(id, { unionId: who.unionId, openId: who.openId ?? undefined }, String(body.app ?? ''), args, body.confirm === true);
+          const run = deps.pages.run(id, { unionId: who.unionId, openId: who.openId ?? undefined }, String(body.app ?? ''), args, body.confirm === true, body.dev === true ? { allowNew: body.allowNew === true } : undefined);
           return await longRun(res, who.unionId, run, r => ({ ok: r.ok, runId: r.runId, markdown: r.markdown, ...outputBlocks(r.markdown), error: r.error, elapsedMs: r.elapsedMs }));
         }
         if (url.pathname === '/web/api/run') {
@@ -995,7 +1007,7 @@ function usageOf(store: Store): Map<string, PageUsage> {
 function pageView(store: Store, deps: WebDeps, p: PageRow, viewer: string) {
   const mine = p.ownerUnionId === viewer, admin = deps.isAdmin(viewer);
   return {
-    id: p.id, name: p.name, title: deps.pages!.label(p), version: p.version, updatedAt: p.updatedAt, mine, url: `/p/${p.id}/`,
+    id: p.id, name: p.name, title: deps.pages!.label(p), version: p.version, updatedAt: p.updatedAt, mine, url: `/p/${p.id}/`, hasDev: mine && !!p.dev,
     canDelete: deps.pages!.canManage(p, viewer, admin), canGrant: deps.pages!.canGrant(p, viewer, admin), inCenter: deps.pages!.inCenter(p.id),
     folder: store.folderOf(p.chatId, pageFolderKey(p.id)),
     center: store.folderOf(CENTER, pageFolderKey(p.id)), group: p.chatType === 'group',

@@ -107,7 +107,10 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     assert.equal((await viaHost(carolC, host.id)).back, null, 'no way back to a page they may not open');
 
     // The embedded page withdraws: the host shows a notice instead.
-    await publish('trade', { apps: ['订单数'] }, '<h1>不再允许</h1>');
+    const draft = await publish('trade', { apps: ['订单数'] }, '<h1>不再允许</h1>');
+    assert.equal(draft.body.status, 'dev_saved', 'embedded by another page: people use it');
+    assert.equal((await shellData(bobC, host.id)).embeds.orders.denied, undefined, 'not before it is published');
+    assert.equal((await post(bobC, `/web/api/pages/${trade.id}/publish`, { version: draft.body.version })).body.ok, true);
     assert.equal((await shellData(bobC, host.id)).embeds.orders.denied, 'not_embeddable');
   } finally { await env.close(); }
 });
