@@ -224,3 +224,25 @@ test('page requests: declaring what was missing must not change what the same ap
     }
   } finally { await env.close(); }
 });
+
+test('page requests: a declaration counts only when it is the same app, not another one under its name', async () => {
+  const env = await setup();
+  try {
+    setServices({ stock: { audience: 'stock', tcpPort: 1 } } as any);
+    await activate(env, app('老', { stock: { calls: 1 } }), env.bob);
+    setServices(SERVICES as any);
+    await activate(env, app('别的', { stock: { calls: 1, requires: ['库.别的'] } }), env.bob);
+    page(env, 'p1', 'old', ['老']);
+    const id = ask(env, env.bob, 'old', [env.carol]);
+    await poll(env);
+    const before = got(env, id).data;
+    env.amber.store.updatePage('p1', { version: 2, apps: [{ name: '老', chatId: GROUP, line: '别的', global: false }] as any });
+    await poll(env); await poll(env);
+    const d = got(env, id).data;
+    assert.equal(ready(d), false);
+    assert.deepEqual(d.pages, before.pages);
+    assert.equal(env.fake.comments.length, 2);
+    assert.match(env.fake.comments[1].text, /请拒绝后重新提交[^]*「老」已经换成另一个应用/);
+    assert.doesNotMatch(env.fake.comments[1].text, /库\.别的/);
+  } finally { await env.close(); }
+});

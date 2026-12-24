@@ -128,8 +128,9 @@ export class PageRequests {
   }
 
   /** The creator was asked to declare what an app needs. Only those apps are read again: what the others declared stays as
-   *  recorded, whatever they have become. A page is updated once none of its apps is missing, and the new findings are posted. A new version that
-   *  also changes what the app had declared before is another request: this one stops. */
+   *  recorded, whatever they have become. A page is updated once none of its apps is missing, and the new findings are posted.
+   *  This stops, for another request, when the page now uses another app under that name, or when the new version also
+   *  changes what the app had declared before. */
   private declaredSince(row: PageRequestRow): PageRequestRow {
     let changed = false;
     const problems: string[] = [];
@@ -142,6 +143,11 @@ export class PageRequests {
       for (const u of p.undeclared) {
         let c: CommandRow;
         try { c = this.deps.resolveApp(now, u.app); } catch { return p; }
+        if (c.id !== u.commandId && !this.store.versionsOf(c.id).some(v => v.id === u.commandId)) {
+          problems.push(`报表「${short(p.label)}」的应用「${short(u.app)}」已经换成另一个应用`);
+          changed = true;
+          return p;
+        }
         const missing = p.undeclared.filter(x => x.commandId === u.commandId).map(x => x.service);
         if (said(c, missing) !== said(this.store.getCommand(u.commandId), missing)) {
           problems.push(`报表「${short(p.label)}」的应用「${short(u.app)}」补声明时，原来声明的内容也变了`);
