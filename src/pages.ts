@@ -36,7 +36,7 @@ import { sanitizeMarkdown, person, closedCard } from './cards.ts';
 import { diffFile, type FileDiff } from './textdiff.ts';
 import { emitEvent } from './events.ts';
 import type { Flow, ClaimPages } from './flow.ts';
-import { normFolder, pageFolderKey, CENTER } from './folder.ts';
+import { normFolder, pageFolderKey, CENTER, isNewDir } from './folder.ts';
 import { checkBase, devLabel, type CurrentVersion } from './base.ts';
 
 export const MAX_PAGE_FILES = 200;
@@ -569,8 +569,9 @@ export class PageService {
   async publish(ctx: PublishCtx, rawName: string, rawFiles: unknown, rawFolder?: unknown, base?: unknown): Promise<object> {
     const was = this.store.pageByName(ctx.chatId, String(rawName ?? '').trim()), now = was && was.ownerUnionId === ctx.user.unionId ? this.current(was) : undefined;
     if (now) checkBase(base, now.cur, { ...now, what: `页面「${was!.name}」`, how: `amber page current ${was!.name} --out <新目录>` });
+    const folder = normFolder(rawFolder), fresh = isNewDir(this.store, ctx.chatId, ctx.chatType, ctx.user.unionId, folder) && !(was && this.inCenter(was.id));
     const r = await this.upload(ctx, rawName, rawFiles, rawFolder);
-    return { ...r, base: now?.cur.hash ?? null };
+    return { ...r, base: now?.cur.hash ?? null, ...(fresh ? { newFolder: folder } : {}) };
   }
   private async upload(ctx: PublishCtx, rawName: string, rawFiles: unknown, rawFolder?: unknown): Promise<object> {
     const name = String(rawName ?? '').trim();

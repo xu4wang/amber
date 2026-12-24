@@ -25,7 +25,7 @@ import { showFingerprint } from './exec-proto.ts';
 import { describeRule, formatAt, defaultTz, timezones } from './schedule-rule.ts';
 import { CARD_FOOTER_KEY, CARD_FOOTER_MAX, DEFAULT_CARD_FOOTER, cleanFooter } from './cards.ts';
 import { getLimits, saveLimits, timeoutLabel, DEFAULT_LIMITS, TIMEOUT_BOUNDS, CONCURRENCY_BOUNDS, getLocalAllowHosts, getGlobalAllowHosts, saveAllowHosts, checkAllowHosts, FEISHU_HOSTS, SLOTS } from './limits.ts';
-import { normFolder, movedPath, appFolderKey, pageFolderKey, CENTER } from './folder.ts';
+import { normFolder, movedPath, appFolderKey, pageFolderKey, CENTER, p2pDirs, allDirs, moveTree, mayRemove } from './folder.ts';
 
 export const LOGIN_TTL_MS = 5 * 60_000;
 const SESSION_TTL_MS = 7 * 24 * 3600_000;
@@ -608,25 +608,36 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           }
           return json(res, 200, { ok: true, users: out });
         }
-        // 目录管理 (admins): make, rename or remove a folder in a group. Removing one moves what is in it up a level.
+        // Folders: a group's members make and rename them, whoever made one (or an admin) moves or removes it; in 我的私聊
+        // they are one's own; 报表中心's folders, and moving a folder there, are for admins. Removing one moves what is in it up a level.
         if (url.pathname === '/web/api/folders') {
-          if (!deps.isAdmin(who.unionId)) throw new AmberError('forbidden', '只有管理员可以管理目录');
-          const chatId = String(body.chatId ?? ''), op = String(body.op ?? '');
-          if (chatId !== CENTER && !/^oc_[A-Za-z0-9]{1,64}$/.test(chatId)) throw new AmberError('bad_request', '要选一个群');
+          const admin = deps.isAdmin(who.unionId), op = String(body.op ?? '');
+          const chatId = body.chatId === 'p2p' ? p2pDirs(who.unionId) : String(body.chatId ?? ''), own = body.chatId === 'p2p';
+          if (!own && chatId !== CENTER && !/^oc_[A-Za-z0-9]{1,64}$/.test(chatId)) throw new AmberError('bad_request', '要选一个群');
+          if (!admin && !own) {
+            if (chatId === CENTER) throw new AmberError('forbidden', '只有管理员可以管理报表中心的目录');
+            const member = await deps.isMember(chatId, who.unionId);
+            if (member !== true) throw new AmberError('forbidden', member === undefined ? '暂时读不到群成员，请稍后再试' : '只有群成员可以管理这个群的目录');
+          }
           const path = normFolder(body.path);
           if (op === 'add') {
             if (!path) throw new AmberError('bad_folder', '要填目录名');
-            store.addDir(chatId, path);
+            const makers = store.dirMakers(chatId);
+            if ([...makers.keys()].some(d => d === path || d.startsWith(path + '/'))) throw new AmberError('bad_folder', `已经有「${path}」这个目录`);
+            // One that exists because something is filed in it, maybe unseen by this person, is not theirs for asking.
+            store.addDir(chatId, path, allDirs(store, chatId).has(path) && !mayRemove(store, chatId, path, who.unionId) ? null : who.unionId);
             store.audit(who.unionId, 'folder.add', { chatId, path });
             return json(res, 200, { ok: true, path });
           }
           if (!path) throw new AmberError('bad_folder', '要选一个目录');
+          if (!allDirs(store, chatId).has(path)) throw new AmberError('bad_folder', `没有「${path}」这个目录，可能已经改名或删除，请刷新页面`);
           const parent = path.split('/').slice(0, -1).join('/');
           if (op === 'rename') {
             const name = normFolder(body.name);
             if (!name || name.includes('/')) throw new AmberError('bad_folder', '新名字只写这一层的名字，不带 /');
             const to = parent ? parent + '/' + name : name;
-            const moved = store.moveFolders(chatId, f => movedPath(f, path, to));
+            if (to !== path && allDirs(store, chatId).has(to)) throw new AmberError('bad_folder', `已经有「${to}」这个目录`);
+            const moved = moveTree(store, chatId, f => movedPath(f, path, to));
             store.audit(who.unionId, 'folder.rename', { chatId, path, to, moved });
             return json(res, 200, { ok: true, path: to, moved });
           }
@@ -634,16 +645,20 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
             // The whole folder, with its sub-folders and what is in them, under another folder ('' = the top level).
             // Within its own tree it moves; from a group to 报表中心 its pages and made folders move there, keeping the
             // same structure (apps cannot go there: they stay in the group, in the same folders).
-            const toChat = String(body.toChat ?? chatId), toParent = normFolder(body.to);
+            const toChat = own || body.toChat === undefined ? chatId : String(body.toChat), toParent = normFolder(body.to);
+            if (!admin && toChat !== chatId) throw new AmberError('forbidden', '只有管理员可以把目录移到报表中心');
+            if (!admin && !mayRemove(store, chatId, path, who.unionId)) throw new AmberError('forbidden', '只有建这个目录的人和管理员可以移动');
             if (toChat !== chatId && !(toChat === CENTER && chatId !== CENTER)) throw new AmberError('bad_request', '只能在同一个群里移动，或者从群移到报表中心');
             const name = path.split('/').pop()!, to = toParent ? toParent + '/' + name : name;
             if (toChat === chatId && (toParent === path || toParent.startsWith(path + '/'))) throw new AmberError('bad_folder', '不能移到它自己下面');
             if (toChat === chatId && to === path) return json(res, 200, { ok: true, path, moved: 0 });
             const filed = store.filedIn(chatId), under = (f: string) => f === path || f.startsWith(path + '/');
-            const deepest = Math.max(0, ...[...filed.values(), ...store.dirsOf(chatId)].filter(under).map(f => f.split('/').length - path.split('/').length));
+            const deepest = Math.max(0, ...[...filed.values(), ...allDirs(store, chatId)].filter(under).map(f => f.split('/').length - path.split('/').length));
             if (to.split('/').length + deepest > 3) throw new AmberError('bad_folder', '移过去会超过 3 层目录');
             if (toChat === chatId) {
-              const moved = store.moveFolders(chatId, f => movedPath(f, path, to));
+              if (allDirs(store, chatId).has(to)) throw new AmberError('bad_folder', `那里已经有「${to}」这个目录`);
+              const moved = moveTree(store, chatId, f => movedPath(f, path, to));
+              if (parent && !allDirs(store, chatId).has(parent)) store.addDir(chatId, parent);   // the level it left stays
               store.audit(who.unionId, 'folder.move', { chatId, path, to, moved });
               return json(res, 200, { ok: true, path: to, moved });
             }
@@ -668,7 +683,10 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           if (op === 'delete') {
             // A page is in 报表中心 only while filed under a folder there: a top-level folder must be emptied first.
             if (chatId === CENTER && !parent && [...store.filedIn(CENTER).values()].some(f => f === path || f.startsWith(path + '/'))) throw new AmberError('bad_folder', '目录里还有报表，先把它们移到别的目录');
-            const moved = store.moveFolders(chatId, f => movedPath(f, path, parent));
+            if (!admin && !mayRemove(store, chatId, path, who.unionId)) throw new AmberError('forbidden', '只有建这个目录的人和管理员可以删除');
+            // The level above stays, even when nothing else is in it; it does not become this folder's maker's.
+            if (store.dirMakers(chatId).has(path)) { store.removeDir(chatId, path); if (parent) store.addDir(chatId, parent); }
+            const moved = moveTree(store, chatId, f => movedPath(f, path, parent));
             store.audit(who.unionId, 'folder.delete', { chatId, path, moved });
             return json(res, 200, { ok: true, path: parent, moved });
           }
@@ -957,8 +975,14 @@ async function groupsOf(deps: WebDeps, unionId: string): Promise<{ chatId: strin
   return all.filter((_, i) => inIt[i] === true).map(g => ({ chatId: g.chatId, name: g.name || g.chatId }));
 }
 
+/** Of the folders someone sees in a group, those they may not remove. */
+function keepDirs(store: Store, chatId: string, seen: string[], unionId: string): string[] {
+  const all = new Set(seen.filter(Boolean).flatMap(f => f.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))));
+  return [...all].filter(p => !mayRemove(store, chatId, p, unionId));
+}
+
 async function overview(store: Store, deps: WebDeps, unionId: string) {
-  const groups: { chatId: string; name: string; commands: unknown[]; schedules: unknown[]; pages: unknown[]; dirs: string[] }[] = [];
+  const groups: { chatId: string; name: string; commands: unknown[]; schedules: unknown[]; pages: unknown[]; dirs: string[]; keepDirs: string[] }[] = [];
   const admin = deps.isAdmin(unionId);
   let membershipUnknown = false;
   const allPages = deps.pages ? store.listPages().filter(p => p.status === 'active') : [];
@@ -977,7 +1001,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
         const shared = allPages.filter(p => p.chatId === chatId && !inCenter.has(pageFolderKey(p.id)) && (p.access === 'people' || p.access === 'group' || p.direct.includes(unionId)) && p.members.includes(unionId))
           .map(p => pageView(store, deps, p, unionId));
         if (!shared.length) return null;
-        return { chatId, name: (await deps.chatName(chatId)) ?? chatId, commands: [], schedules: [], pages: shared, dirs: [] };
+        return { chatId, name: (await deps.chatName(chatId)) ?? chatId, commands: [], schedules: [], pages: shared, dirs: [], keepDirs: [], outside: true };
       }
     }
     const commands = [...store.listActiveByChat(chatId).filter(c => c.scopeType === 'group' && (admin || c.ownerUnionId === unionId)),
@@ -985,7 +1009,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
     const schedules = store.schedulesInChat(chatId).filter(s => admin || s.creatorUnionId === unionId);
     const pages = pagesIn(chatId);
     const dirs = store.dirsOf(chatId);
-    if (!commands.length && !schedules.length && !pages.length && !(admin && dirs.length)) return null;
+    if (!commands.length && !schedules.length && !pages.length && !dirs.length) return null;
     // For admins: which of them lost their creator (#4), so they can be offered to someone else.
     const orphans = new Set<string>();
     if (admin) await Promise.all(commands.map(async c => { if (await deps.isOrphan(c) === true) orphans.add(c.id); }));
@@ -995,6 +1019,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
       schedules: schedules.map(s => schView(store, s, unionId, deps.isAdmin)),
       pages,
       dirs,
+      keepDirs: admin ? [] : keepDirs(store, chatId, [...dirs, ...commands.map(c => store.folderOf(chatId, appFolderKey(c))), ...pages.map(p => p.folder)], unionId),
     };
   }));
   for (const g of found) if (g) groups.push(g);
@@ -1012,6 +1037,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
       commands: [...store.listActiveP2pByOwner(unionId), ...devOnly(store, { unionId, chatId: `p2p:${unionId}`, chatType: 'p2p', channel: 'web' })].map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps, deps.flow)),
       schedules: store.schedulesByCreator(unionId).filter(s => s.chatType === 'p2p').map(s => schView(store, s, unionId)),
       pages: allPages.filter(p => p.chatType === 'p2p' && p.ownerUnionId === unionId && !inCenter.has(pageFolderKey(p.id))).map(p => pageView(store, deps, p, unionId)),
+      dirs: store.dirsOf(p2pDirs(unionId)),
     },
     groups,
     global: store.listActiveGlobal().map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps, deps.flow)),

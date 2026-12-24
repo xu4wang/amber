@@ -19,6 +19,8 @@ usage:
                                                the file may leave out chatId/claimer (this chat and --user are
                                                used) and keep its code in a file ("codeFile": "app.py"), e.g.
                                                amber submit samples/weather/app.json --user me@example.com
+  amber folders                                the folders of this chat on the website (made by people, or holding
+                                               --user's things): look before using --folder
   amber current <command> --out <new dir>      before changing an app: which version is current for --user (their
                                                开发版, else the live one), and the copy of it kept on this machine
                                                (every submission is kept), ready to edit and submit from <new dir>.
@@ -471,6 +473,10 @@ def read_files(root):
     return out
 
 
+def new_folder(r):
+    return "\n目录「%s」原来没有，已新建。如果是名字写错了，请告诉用户在网站上移动。" % r["newFolder"] if r.get("newFolder") else ""
+
+
 def read_marks(where):
     try:
         return read_config(os.path.join(where, MARK))
@@ -636,7 +642,7 @@ def main(argv):
         source.setdefault("script", {}).pop("code", None)
         source["script"]["codeFile"] = "app.py"
         keep(where, key, r, {"app.json": json.dumps(source, ensure_ascii=False, indent=2).encode("utf-8"), "app.py": str(sc.get("code") or "").encode("utf-8")})
-        return out(r, opts, "已提交草稿 %s，Amber 已发出认领卡。" % r.get("id"))
+        return out(r, opts, "已提交草稿 %s，Amber 已发出认领卡。%s" % (r.get("id"), new_folder(r)))
     if cmd == "wait":
         if len(pos) < 2:
             raise Usage()
@@ -695,7 +701,10 @@ def main(argv):
         keep(root, key, r, {f["path"]: base64.b64decode(f["data"]) for f in files})
         if not r.get("ok"):
             return out(r, opts)
-        return out(r, opts, r.get("message") or r.get("status"))
+        return out(r, opts, (r.get("message") or r.get("status")) + new_folder(r))
+    if cmd == "folders":
+        r = call("POST", "/v1/folders", ctx)
+        return out(r, opts, "\n".join(r.get("folders") or []) or "这里还没有目录。")
     if cmd == "current":
         if len(pos) < 2:
             raise Usage()

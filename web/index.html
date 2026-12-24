@@ -210,7 +210,15 @@ details.node > .empty-leaf { padding: 6px 8px 6px 20px; }
 .leaf:hover .more, .leaf .more.on { visibility: visible; }
 .leaf .more { background: var(--hover); }
 .leaf .more:hover, .leaf .more.on { background: var(--line); color: var(--ink); }
-@media (hover: none) { .leaf .more { visibility: visible; } }
+@media (hover: none) { .leaf .more, summary .more { visibility: visible; } }
+/* The ⋮ of a folder (and of a group or 我的私聊) stands where its count is, while the pointer is on it. */
+details.node > summary { position: relative; }
+summary .more { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); letter-spacing: 0; font-weight: 400; width: 22px; height: 22px; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: var(--hover); color: var(--muted); font-size: 16px; line-height: 22px; cursor: pointer; visibility: hidden; }
+summary:hover .more, summary .more.on { visibility: visible; }
+summary .more:hover, summary .more.on { background: var(--line); color: var(--ink); }
+summary:has(.more):hover .count, summary:has(.more.on) .count { visibility: hidden; }
+.dir-edit { flex: 1; min-width: 0; font: inherit; font-weight: 400; padding: 3px 6px; border: 1px solid var(--accent); background: var(--panel); color: var(--ink); }
+.dir-new-row { display: flex; padding: 5px 8px 5px 20px; margin-left: 13px; border-left: 2px solid var(--line); }
 .menu { position: fixed; z-index: 50; min-width: 168px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.12); padding: 4px 0; font-size: 13px; }
 .menu button { letter-spacing: 0; font-weight: 400; text-transform: none; border-radius: 0; line-height: 1.4; display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; padding: 7px 14px; cursor: pointer; }
 .menu button:hover { background: var(--hover); }
@@ -560,7 +568,7 @@ function cmdLeaf(c, scope) {
   // The 开发版 of a live app has no row of its own: opened from the live one, and not remembered in the address.
   if (c.devView && !ITEMS.has('dev:' + c.devView.id)) ITEMS.set('dev:' + c.devView.id, { kind: 'cmd', c: c.devView, scope: c.devView.scope, live: key });
   return `<div class="leaf" data-key="${esc(key)}" data-search="${esc((c.name + ' ' + (c.description || '') + ' ' + (c.folder || '')).toLowerCase())}">
-    <span class="name">${esc(c.name)}</span>${c.dev ? '<span class="chip warn">开发版</span>' : ''}${c.listed ? '<span class="chip accent">已上架</span>' : ''}${c.installed ? '<span class="chip">来自 Store</span>' : ''}${c.orphan ? '<span class="chip warn">创建人已离群</span>' : ''}${c.options.confirm ? '<span class="chip warn">需确认</span>' : ''}</div>`;
+    <span class="name">${esc(c.name)}</span>${c.dev ? '<span class="chip warn">开发版</span>' : ''}${c.listed ? '<span class="chip accent">已上架</span>' : ''}${c.installed ? '<span class="chip">来自 Store</span>' : ''}${c.orphan ? '<span class="chip warn">创建人已离群</span>' : ''}${c.options.confirm ? '<span class="chip warn">需确认</span>' : ''}${moreBtn(key)}</div>`;
 }
 
 // A schedule sits under the command it runs: the command is "what", the schedule is "when".
@@ -586,10 +594,17 @@ function pageLeaf(pg, scope) {
   return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="chip">页面</span>${moreBtn(key)}</div>`;
 }
 
+// The ⋮ of a folder, or of the tree it is made in (path '').
+function dirMore(scope, path, canDelete = false) {
+  const key = 'd:' + scope + '/' + path;
+  ITEMS.set(key, { kind: 'dir', scope, path, canDelete });
+  return moreBtn(key);
+}
+
 // The folders people filed apps and pages under ("财务/上账"), inside a chat's node: sub-folders first, then the rest.
-function filed(scope, entries, dirs = []) {
+function filed(scope, entries, dirs = [], can = false, keep = []) {
   const root = { subs: new Map(), items: [], n: 0 };
-  for (const d of dirs) {   // folders an admin made, shown even while empty
+  for (const d of dirs) {   // folders made by hand, shown even while empty
     let at = root;
     for (const part of d.split('/').filter(Boolean)) {
       if (!at.subs.has(part)) at.subs.set(part, { subs: new Map(), items: [], n: 0 });
@@ -607,30 +622,22 @@ function filed(scope, entries, dirs = []) {
     at.items.push(e.html);
   }
   const draw = (at, path) => [...at.subs.entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh'))
-    .map(([name, sub]) => node(scope + '/' + path + name, `<span class="fold">${esc(name)}</span><span class="count">${sub.n}</span>`, draw(sub, path + name + '/'))).join('') + at.items.join('');
+    .map(([name, sub]) => node(scope + '/' + path + name, `<span class="fold">${esc(name)}</span><span class="count">${sub.n}</span>${can ? dirMore(scope, path + name, !keep.includes(path + name)) : ''}`, draw(sub, path + name + '/') || '<div class="empty-leaf">空目录</div>')).join('') + at.items.join('');
   return draw(root, '');
 }
 
-function folder(title, scope, cmds, schs, pages = [], dirs = []) {
+function folder(title, scope, cmds, schs, pages = [], dirs = [], can = false, keep = []) {
   const ids = new Set(cmds.map(c => c.id));
   const orphans = schs.filter(s => !ids.has(s.commandId));   // e.g. the command was retired; the schedule is paused
   const inner = (cmds.length || pages.length || dirs.length ? filed(scope, [
     ...cmds.map(c => ({ folder: c.folder, html: cmdLeaf(c, scope) + schs.filter(s => s.commandId === c.id).map(s => schLeaf(s, scope, false)).join('') })),
     ...pages.map(pg => ({ folder: pg.folder, html: pageLeaf(pg, scope) })),
-  ], dirs) : '<div class="empty-leaf">还没有应用</div>') + orphans.map(s => schLeaf(s, scope, true)).join('');
-  return node(scope, `${esc(title)}<span class="count">${cmds.length + pages.length}</span>`, inner);
+  ], dirs, can, keep) : '<div class="empty-leaf">还没有应用</div>') + orphans.map(s => schLeaf(s, scope, true)).join('');
+  return node(scope, `${esc(title)}<span class="count">${cmds.length + pages.length}</span>${can ? dirMore(scope, '') : ''}`, inner);
 }
 
-// Where an app or a page is filed: shown to everyone, changed by its creator (or an admin). Display only.
-function folderBox(kind, cur, can, scope) {
-  const all = new Set();
-  const g = scope === 'p2p' ? DATA.p2p : scope === 'global' ? { commands: DATA.global, pages: [] } : DATA.groups.find(x => 'group:' + x.chatId === scope) || { commands: [], pages: [] };
-  for (const d of g.dirs || []) all.add(d);
-  for (const x of [...(g.commands || []), ...(g.pages || [])]) { const parts = (x.folder || '').split('/').filter(Boolean); for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join('/')); }
-  return `<div class="box"><h3>目录</h3>${can ? `<div class="field"><span class="examples"><input data-folder-input list="folder-list" value="${esc(cur || '')}" placeholder="比如：财务/上账（不填放在最外层）" style="max-width:280px">
-    <datalist id="folder-list">${[...all].sort().map(f => `<option value="${esc(f)}">`).join('')}</datalist> <button type="button" class="btn small" data-folder="${kind}">保存</button></span></div>
-    <p class="note">只影响在网站上放在哪里，最多 3 层，用 / 分隔。谁能使用不变。</p>` : `<p>${cur ? esc(cur) : '最外层'}</p>`}</div>`;
-}
+// Where an app or a page is filed, for those who may not change it.
+const folderBox = cur => `<div class="box"><h3>目录</h3><p>${cur ? esc(cur) : '最外层'}</p></div>`;
 
 function renderTree() {
   ITEMS.clear();
@@ -639,13 +646,13 @@ function renderTree() {
   if (o.membershipUnknown) html += '<div class="banner">Amber 暂时无法读取群成员，群里的应用先不显示。</div>';
   // 报表中心: folders admins keep outside any group; reports shared with you that their creators filed there.
   if (o.center && (o.center.pages.length || o.center.dirs.length)) {
-    html += node('center', `报表中心<span class="count">${o.center.pages.length}</span>`,
-      filed('center', o.center.pages.map(pg => ({ folder: pg.folder, html: pageLeaf(pg, 'center') })), o.center.dirs) || '<div class="empty-leaf">还没有报表</div>');
+    html += node('center', `报表中心<span class="count">${o.center.pages.length}</span>${o.isAdmin ? dirMore('center', '') : ''}`,
+      filed('center', o.center.pages.map(pg => ({ folder: pg.folder, html: pageLeaf(pg, 'center') })), o.center.dirs, o.isAdmin) || '<div class="empty-leaf">还没有报表</div>');
   }
-  html += folder('我的私聊', 'p2p', o.p2p.commands, o.p2p.schedules, o.p2p.pages || []);
+  html += folder('我的私聊', 'p2p', o.p2p.commands, o.p2p.schedules, o.p2p.pages || [], o.p2p.dirs || [], true);
   const groupApps = o.groups.reduce((n, g) => n + g.commands.length + (g.pages || []).length, 0);
   html += node('groups', `我的群聊<span class="count">${groupApps}</span>`,
-    o.groups.map(g => folder(g.name, 'group:' + g.chatId, g.commands, g.schedules, g.pages || [], g.dirs || [])).join('') || '<div class="empty-leaf">还没有群里的应用</div>');
+    o.groups.map(g => folder(g.name, 'group:' + g.chatId, g.commands, g.schedules, g.pages || [], g.dirs || [], !g.outside, g.keepDirs || [])).join('') || '<div class="empty-leaf">还没有群里的应用</div>');
   html += folder('全局应用', 'global', o.global, []);
   if (STORE && STORE.ok) {
     html += node('store', `Amber Store<span class="count">${STORE.apps.length}</span>`, STORE.apps.map(a => {
@@ -731,7 +738,7 @@ function select(key, push = true) {
   if (push) history.replaceState(null, '', '#' + encodeURIComponent(key));
   app.classList.add('detail');
   if (it.kind !== 'page') document.getElementById('pane').classList.remove('viewing');
-  if (it.kind === 'cmd') cmdPane(key, it);
+  if (it.kind === 'cmd') PGSEC === 'folder' && it.c.canManage ? cmdMovePane(it) : cmdPane(key, it);
   else if (it.kind === 'sch') schPane(it);
   else if (it.kind === 'exe') exePane(it);
   else if (it.kind === 'app') appPane(it);
@@ -742,6 +749,7 @@ function select(key, push = true) {
   else if (it.kind === 'audit') auditPane();
   else if (it.kind === 'dirs') dirsPane();
   else if (it.kind === 'page') pagePane(it, PGSEC);
+  else if (it.kind === 'dir') dirMovePane(it);
   else if (it.kind === 'tg') trigPane(it.t);
   else if (it.kind === 'tg-new') trigNewPane();
   else if (it.kind === 'tg-all') trigAllPane();
@@ -774,6 +782,25 @@ function appVerBar(c) {
   return c.devView ? `<div class="app-ver"><b>生产版</b><span>${c.devView.dev === 'pending' ? '有新版本正在审核' : '有未发布的改动'}，${fmtTime(c.devView.devAt)} 修改</span>${b('open', '打开开发版')}</div>` : '';
 }
 
+// 「⋮ › 移动」 of a folder: under another folder of the same tree, with everything in it. Only places it fits (3 levels).
+function dirMovePane({ scope, path }) {
+  const all = [...ITEMS.values()].filter(x => x.kind === 'dir' && x.scope === scope && x.path).map(x => x.path);
+  const own = path.split('/').length, name = path.split('/').pop(), parent = path.split('/').slice(0, -1).join('/');
+  const high = Math.max(...all.filter(p => p === path || p.startsWith(path + '/')).map(p => p.split('/').length)) - own + 1;
+  const to = ['', ...all.sort()].filter(p => p === parent || (p !== path && !p.startsWith(path + '/') && (p ? p.split('/').length : 0) + high <= 3 && !all.includes(p ? p + '/' + name : name)));
+  document.getElementById('pane').innerHTML = `${backBtn}
+    <div class="pane-head"><h1>${esc(name)}</h1><span class="chip">目录</span></div>
+    <div class="where">${esc(scopeName(scope))} / ${esc(path)}</div>
+    <div class="box" style="margin-top:20px"><h3>移动到</h3><div class="field"><span class="examples"><select id="dir-move" style="max-width:300px">${to.map(p => `<option value="${esc(p)}"${p === parent ? ' selected' : ''}>${p ? esc(p.replace(/\//g, ' › ')) : '（最外层）'}</option>`).join('')}</select> <button type="button" class="btn small" data-dir-move="1">移动</button></span></div>
+    <p class="note">目录里的子目录、页面和应用一起移动，谁能使用不变。目录最多 3 层，放不下或已有同名目录的位置不会列出来。</p></div>`;
+}
+// 「⋮ › 移动」 of an app.
+function cmdMovePane({ c, scope }) {
+  document.getElementById('pane').innerHTML = `${backBtn}
+    <div class="pane-head"><h1>${esc(c.name)}</h1></div>
+    <div class="where">${esc(scopeName(scope))}${c.folder ? ' / ' + esc(c.folder) : ''} · 应用 ${esc(c.id)}</div>
+    ${moveBox(c, scope)}`;
+}
 function cmdPane(key, { c, scope }) {
   const pane = document.getElementById('pane');
   const last = LAST.get(key);
@@ -827,7 +854,7 @@ function cmdPane(key, { c, scope }) {
     ${c.canScope ? `<div class="manage"><h3 class="note">全局应用</h3>
       <p class="note">${c.global ? '这是<b>全局应用</b>：Amber 所在的任何群和私聊都能使用，每个人以自己的身份执行。改回后只在创建它的群（或私聊）里可用。' : '现在只在创建它的群（或私聊）里可用。设为全局后，Amber 所在的任何群和私聊都能使用，每个人以自己的身份执行。'}只有管理员可以修改。</p>
       <button class="btn" data-global="${c.global ? 'off' : 'on'}">${c.global ? '改回只在创建处可用' : '设为全局应用'}</button></div>` : ''}
-    ${folderBox('cmd', c.folder, c.canManage, scope)}
+    ${c.canManage ? moveBox(c, scope) : folderBox(c.folder)}
     ${c.canManage && !c.dev ? `<div class="manage"><h3 class="note">管理</h3>
       <p class="note">要修改这个应用，跟你的 agent 说改什么，它会提交新版本，审核通过后自动替换。不再需要时可以下线：下线后不能再执行，它的定时任务会暂停。</p>
       <button class="btn" data-retire="1">下线这个应用</button></div>` : ''}`;
@@ -1122,7 +1149,7 @@ function pagePane({ pg, scope }, part = 'info') {
         <button class="btn primary${pg.requestUrl ? ' pg-act' : ''}" data-pg="access">保存</button></div>`
       : `<p>${ACC[pg.access]}${chosen ? `（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
     ${part === 'versions' ? '<div class="box" id="pg-versions"><p class="note">加载中……</p></div>' : ''}
-    ${part === 'folder' ? (pg.canDelete ? moveBox(pg) : folderBox('page', pg.folder, false, scope)) : ''}`;
+    ${part === 'folder' ? (pg.canDelete ? moveBox(pg, pg.chatId ? 'group:' + pg.chatId : 'p2p') : folderBox(pg.folder)) : ''}`;
   if (part === 'info' && pg.usage !== undefined) loadPageUsage(pg);
   if (part === 'versions') loadVersions(pageVers(pg));
   if (part === 'access' && pg.canGrant) {
@@ -1185,23 +1212,22 @@ function drawPeople() {
   }
 }
 
-// Where a page is filed: a folder of its own chat (or the top level, or a new one typed in), or a 报表中心 folder.
-// It is in one place at a time; moving it to 报表中心 takes it out of its chat's tree.
-function moveBox(pg) {
-  const chatScope = pg.chatId ? 'group:' + pg.chatId : 'p2p';
-  const g = pg.chatId ? DATA.groups.find(x => x.chatId === pg.chatId) : DATA.p2p;
+// Where a page or an app is filed (display only): a folder of its own chat (or the top level, or a new one typed in), or a 报表中心 folder.
+// It is in one place at a time; moving a page to 报表中心 takes it out of its chat's tree (apps cannot go there).
+function moveBox(x, chatScope) {
+  const isPage = 'center' in x;
+  const g = chatScope === 'p2p' ? DATA.p2p : chatScope === 'global' ? { commands: DATA.global } : DATA.groups.find(y => 'group:' + y.chatId === chatScope);
   const all = new Set();
-  for (const d of (g && g.dirs) || []) all.add(d);
-  for (const x of [...((g && g.commands) || []), ...((g && g.pages) || [])]) { const parts = (x.folder || '').split('/').filter(Boolean); for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join('/')); }
+  for (const f of [...((g && g.dirs) || []), ...[...((g && g.commands) || []), ...((g && g.pages) || [])].map(y => y.folder || '')]) { const parts = f.split('/').filter(Boolean); for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join('/')); }
   const dirs = (DATA.center && DATA.center.dirs) || [];
-  const cur = pg.center ? 'center|' + pg.center : 'chat|' + (pg.folder || '');
+  const cur = x.center ? 'center|' + x.center : 'chat|' + (x.folder || '');
   const opt = (v, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
   return `<div class="box"><h3>移动到</h3><div class="field"><span class="examples"><select id="pg-move" style="max-width:300px">
     <optgroup label="${esc(scopeName(chatScope))}">${opt('chat|', '（最外层）')}${[...all].sort().map(d => opt('chat|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>
-    ${dirs.length && DATA.isAdmin ? `<optgroup label="报表中心">${dirs.map(d => opt('center|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>` : ''}
+    ${isPage && dirs.length && DATA.isAdmin ? `<optgroup label="报表中心">${dirs.map(d => opt('center|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>` : ''}
     </select></span></div>
     <div class="field"><span class="examples"><input id="pg-move-new" placeholder="或在${esc(scopeName(chatScope))}里新建目录，比如 财务/上账" style="max-width:300px"> <button type="button" class="btn small" data-pg-move="1">移动</button></span></div>
-    <p class="note">${DATA.isAdmin ? `移到报表中心后，页面只出现在「报表中心」，群里不再显示，之后只有管理员能授权、移动和删除。${dirs.length ? '' : '报表中心的目录在「系统管理 › 目录管理」里建。'}` : '要放进报表中心请找管理员。'}</p></div>`;
+    <p class="note">${!isPage ? '只改变在网站上放在哪里，谁能使用、怎么执行都不变。' : DATA.isAdmin ? `移到报表中心后，页面只出现在「报表中心」，群里不再显示，之后只有管理员能授权、移动和删除。${dirs.length ? '' : '报表中心的目录在「系统管理 › 目录管理」里建。'}` : '要放进报表中心请找管理员。'}</p></div>`;
 }
 
 // 目录管理 (admins): the folders of one group, made, renamed and removed here. What is in a folder is everyone's pages
@@ -1677,7 +1703,7 @@ document.addEventListener('click', async ev => {
   const dirBtn = ev.target.closest('[data-dir]');
   if (dirBtn) return dirsDo(dirBtn);
   const more = ev.target.closest('[data-more]');
-  if (more) { ev.stopPropagation(); return pageMenu(more); }
+  if (more) { ev.stopPropagation(); ev.preventDefault(); return pageMenu(more); }
   const mi = ev.target.closest('[data-menu]');
   if (mi) { const key = document.getElementById('pg-menu').dataset.key; closeMenu(); return pageMenuDo(key, mi.dataset.menu); }
   if (!ev.target.closest('#pg-menu')) closeMenu();
@@ -1693,21 +1719,34 @@ document.addEventListener('click', async ev => {
     inp.value = '';
     return drawPeople();
   }
+  if (ev.target.closest('[data-dir-move]')) {
+    const it = ITEMS.get(SEL);
+    if (!it || it.kind !== 'dir') return;
+    const r = await post('/web/api/folders', { chatId: it.scope.replace(/^group:/, ''), op: 'move', path: it.path, to: document.getElementById('dir-move').value }).catch(e => ({ ok: false, message: e.message }));
+    if (!r.ok) return alert(r.message || '移动失败');
+    if (it.scope.startsWith('group:')) OPEN.add('groups');
+    OPEN.add(it.scope);
+    let at = it.scope + '/';
+    for (const part of r.path.split('/')) { at += part; OPEN.add(at); at += '/'; }
+    toast('已移动');
+    await reload('d:' + it.scope + '/' + r.path);
+    return;
+  }
   if (ev.target.closest('[data-pg-move]')) {
     const it = ITEMS.get(SEL);
-    if (!it || it.kind !== 'page') return;
+    if (!it || (it.kind !== 'page' && it.kind !== 'cmd')) return;
     const typed = document.getElementById('pg-move-new').value.trim(), v = document.getElementById('pg-move').value;
     const toCenter = !typed && v.startsWith('center|'), folder = typed || v.slice(v.indexOf('|') + 1);
-    const r = await post(`/web/api/pages/${it.pg.id}/${toCenter ? 'center' : 'folder'}`, { folder }).catch(e => ({ ok: false, message: e.message }));
+    const r = await (it.kind === 'cmd' ? post(`/web/api/commands/${encodeURIComponent(it.c.id)}/folder`, { scope: it.scope, folder }) : post(`/web/api/pages/${it.pg.id}/${toCenter ? 'center' : 'folder'}`, { folder })).catch(e => ({ ok: false, message: e.message }));
     if (!r.ok) return alert(r.message || '移动失败');
-    const scope = toCenter ? 'center' : it.pg.chatId ? 'group:' + it.pg.chatId : 'p2p';
-    if (!toCenter && it.pg.chatId) OPEN.add('groups');
+    const scope = toCenter ? 'center' : it.kind === 'cmd' ? it.scope : it.pg.chatId ? 'group:' + it.pg.chatId : 'p2p';
+    if (scope.startsWith('group:')) OPEN.add('groups');
     OPEN.add(scope);
     let at = scope + '/';
     for (const part of (r.folder || '').split('/').filter(Boolean)) { at += part; OPEN.add(at); at += '/'; }
     toast('已移动');
     // The page's row now sits elsewhere in the tree (报表中心 rows have their own key).
-    await reload('pg:' + (toCenter ? 'c:' : '') + it.pg.id);
+    await reload(it.kind === 'cmd' ? SEL : 'pg:' + (toCenter ? 'c:' : '') + it.pg.id);
     return;
   }
   const aboutBtn = ev.target.closest('[data-pge]');
@@ -1840,7 +1879,7 @@ document.addEventListener('click', async ev => {
   }
   const leaf = ev.target.closest('#tree .leaf');
   if (leaf && leaf.dataset.open) { PGSEC = 'view'; return select(leaf.dataset.key); }
-  if (leaf) return select(leaf.dataset.key);
+  if (leaf) { PGSEC = 'view'; return select(leaf.dataset.key); }
   if (ev.target.closest('[data-back]')) { history.replaceState(null, '', '#'); return welcome(); }
   const ex = ev.target.closest('[data-ex]');
   if (ex) { const i = ex.closest('form').querySelector('[name=__at]'); i.value = ex.dataset.ex; i.focus(); return; }
@@ -2050,23 +2089,6 @@ document.addEventListener('click', async ev => {
     alert(r.ok ? '已私聊发出确认卡，对方接收后生效。' : (r.message || r.error));
     return;
   }
-  const fb = ev.target.closest('[data-folder]');
-  if (fb) {
-    const it = ITEMS.get(SEL);
-    if (!it) return;
-    const folder = document.querySelector('[data-folder-input]').value;
-    fb.disabled = true;
-    const r = fb.dataset.folder === 'page'
-      ? await post(`/web/api/pages/${it.pg.id}/folder`, { folder })
-      : await post(`/web/api/commands/${encodeURIComponent(it.c.id)}/folder`, { scope: it.scope, folder });
-    if (!r.ok) { alert(r.message || r.error); fb.disabled = false; return; }
-    // Open the folders on the way to it, so it stays in sight in the tree.
-    let path = it.scope + '/';
-    OPEN.add(it.scope); if (it.scope.startsWith('group:')) OPEN.add('groups');
-    for (const part of r.folder.split('/').filter(Boolean)) { path += part; OPEN.add(path); path += '/'; }
-    await reload(SEL);
-    return;
-  }
   const cfg = ev.target.closest('[data-config]');
   if (cfg) {
     const { c, scope } = ITEMS.get(SEL);
@@ -2113,6 +2135,8 @@ const ICON = {
   folder: '<path d="M1.8 4.2V12.6h12.4V5.4H7.6L6.2 3.6H1.8z"/>',
   versions: '<path d="M2.6 5.2A6 6 0 1 1 2 8M2.2 2.6v2.8H5M8 4.8V8l2.2 1.4"/>',
   link: '<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>',
+  add: '<path d="M1.8 4.2V12.6h12.4V5.4H7.6L6.2 3.6H1.8zM8 7v4M6 9h4"/>',
+  rename: '<path d="M3 13l.6-2.6 7-7 2 2-7 7L3 13zM9.4 4.6l2 2"/>',
   delete: '<path d="M2.8 4.4h10.4M6.4 4.4V2.8h3.2v1.6M4.2 4.4l.6 8.8h6.4l.6-8.8"/>',
 };
 function closeMenu() {
@@ -2123,14 +2147,17 @@ function pageMenu(btn) {
   const key = btn.dataset.more, was = document.getElementById('pg-menu')?.dataset.key;
   closeMenu();
   if (was === key) return;
-  const { pg } = ITEMS.get(key);
+  const { kind, c, pg, path, canDelete } = ITEMS.get(key);
   const item = (op, label, cls = '') => `<button type="button" data-menu="${op}" class="${cls}"><svg viewBox="0 0 16 16">${ICON[op]}</svg>${label}</button>`;
   const m = document.createElement('div');
   m.id = 'pg-menu'; m.className = 'menu'; m.dataset.key = key;
   // In 报表中心 only admins grant, move and delete: others see those greyed out.
   const OFF = '报表中心的页面只有管理员可以操作';
   const may = (on, op, label, cls = '') => on ? item(op, label, cls) : pg.inCenter ? item(op, label, cls + ' off').replace('<button ', `<button disabled title="${OFF}" `) : '';
-  m.innerHTML = item('info', '页面信息') + (pg.mine ? item('versions', '版本历史') : '') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
+  if (kind === 'dir') m.innerHTML = (path.split('/').length < 3 ? item('add', path ? '新建子目录' : '新建目录') : '')
+    + (path ? item('rename', '重命名') + (canDelete ? item('folder', '移动') : item('folder', '移动', 'off').replace('<button ', '<button disabled title="只有建这个目录的人和管理员可以移动" ')) + '<hr>' + (canDelete ? item('delete', '删除', 'danger') : item('delete', '删除', 'danger off').replace('<button ', '<button disabled title="只有建这个目录的人和管理员可以删除" ')) : '');
+  else if (kind === 'cmd') m.innerHTML = c.canManage ? item('folder', '移动') : item('folder', '移动', 'off').replace('<button ', '<button disabled title="只有应用的创建人和管理员可以移动" ');
+  else m.innerHTML = item('info', '页面信息') + (pg.mine ? item('versions', '版本历史') : '') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
     + item('link', '复制链接') + (pg.canDelete || pg.inCenter ? '<hr>' + may(pg.canDelete, 'delete', '删除', 'danger') : '');
   document.body.appendChild(m);
   btn.classList.add('on');
@@ -2144,9 +2171,53 @@ function toast(text) {
   document.body.appendChild(t);
   setTimeout(() => t.remove(), 1600);
 }
+// Folders in the tree: the name is typed right where it will stand. Enter or leaving the field saves, Esc drops it.
+async function dirMenuDo({ scope, path }, op) {
+  const send = async body => {
+    const r = await post('/web/api/folders', { chatId: scope.replace(/^group:/, ''), ...body }).catch(e => ({ ok: false, message: e.message }));
+    if (!r.ok) { alert(r.message || '操作失败'); return false; }
+    if (scope.startsWith('group:')) OPEN.add('groups');
+    OPEN.add(scope);
+    let at = scope + '/';
+    for (const part of (r.path || '').split('/').filter(Boolean)) { at += part; OPEN.add(at); at += '/'; }
+    await reload(SEL === 'dirs' ? SEL : null);   // the tree only: what is open on the right stays
+    return true;
+  };
+  const parent = path.split('/').slice(0, -1).join('/');
+  if (op === 'folder') return select('d:' + scope + '/' + path);
+  if (op === 'delete') {
+    if (!confirm(scope === 'center' && !parent ? `删除报表中心的目录「${path}」？目录里要先没有报表。` : `删除目录「${path}」？里面的页面、应用和子目录移到${parent ? `「${parent}」` : '最外层'}，不会删除任何东西。`)) return;
+    if (await send({ op, path })) toast('目录已删除');
+    return;
+  }
+  const box = document.querySelector(`#tree details.node[data-node="${CSS.escape(path ? scope + '/' + path : scope)}"]`);
+  if (!box) return;
+  const inp = document.createElement('input');
+  inp.className = 'dir-edit'; inp.maxLength = 20; inp.placeholder = '目录名'; inp.setAttribute('aria-label', '目录名');
+  const old = op === 'rename' ? path.split('/').pop() : '';
+  inp.value = old;
+  let row, put;
+  if (op === 'rename') { const f = box.querySelector(':scope > summary .fold'); f.replaceWith(inp); put = () => inp.replaceWith(f); }
+  else { row = document.createElement('div'); row.className = 'dir-new-row'; row.appendChild(inp); box.open = true; box.querySelector(':scope > summary').after(row); put = () => row.remove(); }
+  let over = false;
+  const end = async save => {
+    if (over) return;
+    const name = inp.value.trim();
+    if (!save || !name || name === old) { over = true; return put(); }
+    if (name.includes('/')) { alert('目录名里不能有 /'); return inp.focus(); }
+    over = true;
+    if (await send(op === 'rename' ? { op, path, name } : { op, path: path ? path + '/' + name : name })) toast(op === 'rename' ? '已重命名' : '目录已新建');
+    else { over = false; inp.focus(); }
+  };
+  inp.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); });
+  for (const t of ['keydown', 'keyup']) inp.addEventListener(t, e => { e.stopPropagation(); if (t === 'keydown' && !e.isComposing) { if (e.key === 'Enter') { e.preventDefault(); end(true); } if (e.key === 'Escape') end(false); } });
+  inp.addEventListener('blur', () => { if (document.hasFocus()) end(true); });
+  inp.focus(); inp.select();
+}
 async function pageMenuDo(key, op) {
   const it = ITEMS.get(key);
   if (!it) return;
+  if (it.kind === 'dir') return dirMenuDo(it, op);
   if (op === 'link') {
     const url = new URL(it.pg.url, location.href).href;
     return await copyText(url) ? toast('链接已复制') : prompt('复制这个链接', url);
