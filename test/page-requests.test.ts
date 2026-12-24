@@ -282,5 +282,8 @@ test('page requests: pages shown inside a requested page are part of the request
     const big = ask(env, env.bob, many.join('，'), [env.carol]);
     await poll(env);
     assert.match(got(env, big).data.problems.join(), /一张单最多 20 张报表，连同嵌入的共有 24 张/);
+    // Cut when long, but never the verdict and the reminder at its top.
+    const long = findings({ ...d, problems: Array.from({ length: 200 }, (_, i) => `问题 ${i} ${'长'.repeat(40)}`) });
+    assert.match(long, /^【Amber 检查】[^\n]*请拒绝后重新提交。\n注意：直接写在网页里的数据[^\n]*\n\n问题：\n- 问题 0 [^]*后面的省略）$/);
   } finally { await env.close(); }
 });

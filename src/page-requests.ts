@@ -249,11 +249,12 @@ const short = (s: string) => { const t = s.replace(/\s+/g, ' ').trim(); return t
 /** The comment on the approval: what was found, for the people deciding. */
 export function findings(d: PageRequestData): string {
   const lines: string[] = [];
-  if (d.problems.length) lines.push('【Amber 检查】这张单不能按现在填的内容处理，请拒绝后重新提交：', ...d.problems.map(p => `- ${p}`));
+  if (d.problems.length) lines.push('【Amber 检查】这张单不能按现在填的内容处理，请拒绝后重新提交。');
   else if (!ready(d)) lines.push('【Amber 检查】暂时不能办理：有应用没有声明用到的表，请报表创建人补上声明。补好后会自动更新检查结果，不用重新提交。');
   else lines.push('【Amber 检查】报表和人员都已核对。');
   // Amber cannot tell what a page carries in its own files, so this is said of every page, where a long comment is not cut.
   if (d.pages.length) lines.push('注意：直接写在网页里的数据，能打开报表就能看到，不受数据权限限制。');
+  if (d.problems.length) lines.push('', '问题：', ...d.problems.map(p => `- ${p}`));
   for (const p of d.pages) {
     const names = [...new Set(Object.values(p.requires).flat())];
     const hosts = d.pages.filter(h => p.embeddedIn?.includes(h.id)).map(h => `「${short(h.label)}」`);
