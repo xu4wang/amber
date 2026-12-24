@@ -1,5 +1,6 @@
 import * as lark from '@larksuiteoapi/node-sdk';
 import { PageService } from './pages.ts';
+import { PageRequests } from './page-requests.ts';
 import { TriggerService } from './triggers.ts';
 import { emitEvent, appEvent } from './events.ts';
 import { randomUUID } from 'node:crypto';
@@ -87,6 +88,7 @@ export class AmberBot {
   hub: ExecutorHub;
   apps: AppStore;
   pages: PageService;
+  pageRequests?: PageRequests;
   triggers: TriggerService;
 
   private timers: boolean;
@@ -124,6 +126,10 @@ export class AmberBot {
     this.pages = new PageService(store, cfg.dataDir, {
       send: deps.send, patch: deps.patch, isMember: deps.isMember, isAdmin: u => this.isAdmin(u), cityOf: deps.cityOf, facts: { signer: this.signer }, webUrl: () => cfg.webBaseUrl,
       uploadImage: async png => { const r = await this.client.im.v1.image.create({ data: { image_type: 'message', image: png } }) as any; return r?.image_key ?? r?.data?.image_key; },
+    });
+    if (cfg.pageRequests) this.pageRequests = new PageRequests(this.client, store, cfg.pageRequests, {
+      label: p => this.pages.label(p), resolveApp: (p, n) => this.pages.resolveApp(p, n), embedded: p => this.pages.embedded(p),
+      declaring: () => Object.entries(cfg.services).filter(([, d]) => d.requires).map(([n]) => n),
     });
     this.scheduler = new Scheduler(store, deps);
     this.agent.scheduler = this.scheduler;
@@ -491,6 +497,7 @@ export class AmberBot {
     for (const code of [...this.store.pendingApprovalInstances(), ...this.store.pendingListingInstances()]) {
       await this.onApprovalEvent(code).catch(e => log('approval poll failed', code, (e as Error).message));
     }
+    await this.pageRequests?.poll().catch(e => log('page request poll failed', (e as Error).message));
   }
 
   /** An approval instance is either a command review or a Store listing (#4). */

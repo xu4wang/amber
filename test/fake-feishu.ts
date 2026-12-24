@@ -10,7 +10,7 @@ export class FakeFeishu {
   sent: Sent[] = [];
   patches: { id: string; card: any }[] = [];
   images = new Map<string, Buffer>();
-  approvals = new Map<string, { approvalCode: string; status: string; tasks: { open_id: string; status: string }[]; title?: string; form?: string }>();
+  approvals = new Map<string, { approvalCode: string; status: string; tasks: { open_id: string; status: string }[]; title?: string; form?: string; openId?: string; reverted?: boolean; endTime?: number }>();
   docs = new Map<string, string[]>();          // doc id -> markdown chunks
   membersApiAllowed = true;
   memberListEndless = false;                   // members API keeps saying has_more (a huge group)
@@ -21,6 +21,9 @@ export class FakeFeishu {
   approvalDelayMs = 0;                         // slow approval creation, to test the card callback window
   approvalFails = false;
   sendFails = false;
+  contactFails = false;
+  commentFails: boolean | 'after' = false;   // 'after': it arrives, but the answer does not
+  comments: { instance: string; as: string; text: string }[] = [];
 
   id(prefix: string): string { return `${prefix}_${(++this.n).toString().padStart(6, '0')}`; }
   userByEmail(e: string) { return this.users.find(u => u.email === e); }
@@ -99,8 +102,9 @@ export class FakeFeishu {
             return { email: e, user_id: u ? (params.user_id_type === 'union_id' ? u.unionId : u.openId) : undefined };
           }) },
         }),
-        get: async ({ path }: any) => {
-          const u = this.userByUnion(path.user_id);
+        get: async ({ path, params }: any) => {
+          if (this.contactFails) this.fail(99991400, 'rate limited');
+          const u = params?.user_id_type === 'open_id' ? this.userByOpen(path.user_id) : this.userByUnion(path.user_id);
           if (!u) this.fail(41050, 'no user');
           return { data: { user: { name: u.name, city: u.city, open_id: u.openId, union_id: u.unionId } } };
         },
@@ -150,7 +154,17 @@ export class FakeFeishu {
     if ((m = /^\/open-apis\/approval\/v4\/instances\/([^/]+)$/.exec(url))) {
       const a = this.approvals.get(m[1]);
       if (!a) this.fail(1390001, 'no instance');
-      return { data: { approval_code: a.approvalCode, status: a.status, task_list: a.tasks, comment_list: [] } };
+      return { data: { approval_code: a.approvalCode, status: a.status, task_list: a.tasks, comment_list: this.comments.filter(c => c.instance === m![1]).map(c => ({ comment: c.text, open_id: c.as })), start_time: '1000', end_time: a.status === 'PENDING' ? '0' : String(a.endTime ?? Date.now()), form: a.form, open_id: a.openId, reverted: a.reverted } };
+    }
+    if (method === 'GET' && url === '/open-apis/approval/v4/instances') {
+      const all = [...this.approvals].filter(([, a]) => a.approvalCode === params.approval_code).map(([c]) => c), at = Number(params.page_token ?? 0);
+      return { data: { instance_code_list: all.slice(at, at + 2), has_more: at + 2 < all.length, page_token: String(at + 2) } };   // two at a time, so paging is exercised
+    }
+    if (method === 'POST' && (m = /^\/open-apis\/approval\/v4\/instances\/([^/]+)\/comments$/.exec(url))) {
+      if (this.commentFails === true) this.fail(1390001, 'comment failed');
+      this.comments.push({ instance: m[1], as: params.user_id, text: JSON.parse(data.content).text });
+      if (this.commentFails) this.fail(0, 'timeout');
+      return { data: { comment_id: this.id('cmt') } };
     }
     throw new Error(`fake feishu: unhandled ${method} ${url}`);
   }

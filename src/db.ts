@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
+import type { PageRequestData, PageRequestRow } from './page-requests.ts';
+import type { LateDeclaration } from './late-declarations.ts';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -213,8 +215,10 @@ export interface ScheduleRow {
 export class Store {
   db: DatabaseSync;
 
-  constructor(dataDir: string) {
-    this.db = new DatabaseSync(join(dataDir, 'amber.db'));
+  /** readOnly: to look at a database without creating or changing anything in it, older ones included. */
+  constructor(dataDir: string, o: { readOnly?: boolean } = {}) {
+    this.db = new DatabaseSync(join(dataDir, 'amber.db'), { readOnly: !!o.readOnly });
+    if (o.readOnly) return;
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS commands (
@@ -470,6 +474,26 @@ export class Store {
     if (!pageCols.includes('title')) this.db.exec('ALTER TABLE pages ADD COLUMN title TEXT');
     if (!pageCols.includes('description')) this.db.exec(`ALTER TABLE pages ADD COLUMN description TEXT NOT NULL DEFAULT ''`);
     this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS pages_chat_name ON pages(chat_id, name) WHERE status != 'deleted'`);
+    // Requests to open pages (page-requests.ts), as they were when Amber first read them; only the approval's status changes.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS page_requests (
+      instance TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      data_json TEXT NOT NULL,
+      commented_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`);
+    // What apps from before a service asked for `requires` need, filled in by an operator (late-declarations.ts).
+    this.db.exec(`CREATE TABLE IF NOT EXISTS late_declarations (
+      command_id TEXT NOT NULL,
+      service TEXT NOT NULL,
+      spec_hash TEXT NOT NULL,
+      requires_json TEXT NOT NULL,
+      confirmed_by TEXT NOT NULL,
+      batch TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (command_id, service)
+    )`);
     // Triggers: events are written first, then each matching trigger gets a delivery that is retried until done.
     this.db.exec(`CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL)`);
     this.db.exec(`CREATE TABLE IF NOT EXISTS triggers (
@@ -1292,6 +1316,34 @@ export class Store {
     // Saving a 开发版 changes nothing for the people using the page.
     if (Object.keys(f).some(k => k !== 'dev' && k !== 'pending' && k !== 'release')) set('updated_at', Date.now());
     this.db.prepare(`UPDATE pages SET ${cols.join(', ')} WHERE id = ?`).run(...args, id);
+  }
+
+  // ---------- requests to open pages
+
+  getPageRequest(instance: string): PageRequestRow | undefined {
+    const r = this.db.prepare('SELECT * FROM page_requests WHERE instance = ?').get(instance) as Record<string, unknown> | undefined;
+    return r && { instance: String(r.instance), status: String(r.status), data: JSON.parse(String(r.data_json)), commentedAt: r.commented_at == null ? null : Number(r.commented_at), createdAt: Number(r.created_at), updatedAt: Number(r.updated_at) };
+  }
+  /** Still being approved, or approved and not too long ago (page-requests.ts says when that ends). */
+  openPageRequests(): string[] { return (this.db.prepare(`SELECT instance FROM page_requests WHERE status IN ('PENDING', 'APPROVED')`).all() as { instance: string }[]).map(r => r.instance); }
+  insertPageRequest(instance: string, status: string, data: PageRequestData): void {
+    const now = Date.now();
+    this.db.prepare('INSERT INTO page_requests (instance, status, data_json, created_at, updated_at) VALUES (?,?,?,?,?)').run(instance, status, JSON.stringify(data), now, now);
+  }
+  setPageRequestStatus(instance: string, status: string): void { this.db.prepare('UPDATE page_requests SET status = ?, updated_at = ? WHERE instance = ?').run(status, Date.now(), instance); }
+  /** New findings, not posted yet. */
+  setPageRequestData(instance: string, data: PageRequestData): void { this.db.prepare('UPDATE page_requests SET data_json = ?, commented_at = NULL, updated_at = ? WHERE instance = ?').run(JSON.stringify(data), Date.now(), instance); }
+  setPageRequestCommented(instance: string): void { const now = Date.now(); this.db.prepare('UPDATE page_requests SET commented_at = ?, updated_at = ? WHERE instance = ?').run(now, now, instance); }
+
+  getLateDeclaration(commandId: string, service: string): LateDeclaration | undefined {
+    // Read-only on a database from before this table: nothing was filled in there.
+    if (!this.db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'late_declarations'`).get()) return undefined;
+    const r = this.db.prepare('SELECT * FROM late_declarations WHERE command_id = ? AND service = ?').get(commandId, service) as Record<string, unknown> | undefined;
+    return r && { commandId, service, specHash: String(r.spec_hash), requires: JSON.parse(String(r.requires_json)), confirmedBy: String(r.confirmed_by), batch: String(r.batch) };
+  }
+  setLateDeclaration(r: LateDeclaration): void {
+    this.db.prepare('INSERT OR REPLACE INTO late_declarations (command_id, service, spec_hash, requires_json, confirmed_by, batch, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(r.commandId, r.service, r.specHash, JSON.stringify(r.requires), r.confirmedBy, r.batch, Date.now());
   }
 
   // ---------- events and triggers

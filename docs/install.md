@@ -95,6 +95,7 @@ AMBER_LARK_APP_SECRET=xxxxxxxxxxxxxxxx
 | `reviewPolicy` | 可选。`"all"`（默认）：全部审核人同意才生效；`"any"`：任意一位同意即可，这时飞书审批节点要改成**或签**。不管哪种，任何一位驳回都是驳回。改了要重启；正在审的应用按新规则判断 |
 | `machines` | 允许访问接口的机器，格式是 IP → 机器名。机器名只记在审计日志里，不给用户看：用户只知道是自己的 agent 提交或发起的（卡片上显示 agent 的 `--label`） |
 | `approval` | 飞书审批配置，取值方法见 [feishu-setup.md](feishu-setup.md#4-审批定义)。不配就退回到用卡片按钮审核 |
+| `pageRequests` | 可选。让别人在一张单独的飞书审批里申请查看页面，见 [feishu-setup.md](feishu-setup.md#5-可选申请查看页面的审批)。不配就不读取这类审批 |
 | `wiki` | 放审核文档的知识库位置。要和 `approval` 一起配置 |
 | `services` | 脚本可以调用的本机服务，Amber 会为它们签发执行身份凭证，见 [identity.md](identity.md)。例子里的 `data-mcp` 是企业内部的数仓应用，Amber 把它作为可信服务访问。`"executor": true` 表示允许在执行端上运行的应用调用它：请求由执行端转给 Amber，Amber 核对后转给这个服务（见 [执行端](executor.md#调用-amber-上登记的服务)）；默认不允许。`"requires": "要声明什么、怎么写"` 表示新提交的应用必须声明需要这个服务里的哪些内容（见 [identity.md](identity.md#36-应用声明需要什么requires)）；不写则可以不声明 |
 | `executorLinks` | 可选。[链接模式的执行端](executor.md#linux-与链接模式amber-主动连过来)：公司网络外、Amber 能用 HTTPS 访问到的机器。每项 `{"name": "执行端名", "url": "https://…"}`，可加 `connectTo`（直连的 IP）、`tlsFingerprint`（固定证书的 SHA-256）、`parallel`（默认 4）。Amber 启动时连过去，执行端照常申请登记、等管理员批准。这类执行端默认不能调用 `services` 里的服务，服务配置里加 `"links": true` 才行 |
@@ -129,7 +130,7 @@ cd ~/amber && node --no-warnings src/main.ts
 | 审核人解析 | `reviewers resolved N open_ids K`，N 和 K 都等于 `config.json` 里 `reviewers` 的条数，**并且至少为 1**。`0 open_ids 0` 不算通过：说明没配审核人，提交审核会报 `no_reviewers` |
 | 不能出现 | `REVIEW DISABLED`（有审核人的邮箱查不到）、`admin email not resolved`（某个管理员邮箱查不到人）、`admin email lookup failed`（整批查询失败，通常是缺权限）、错误码 `99991672`（应用缺权限） |
 
-四个启动标志都出现、但有下面这几行时，进程是活的，**审核和管理员功能却是关着的**，原因通常是缺 `contact:user.id:readonly` 权限或者没重新发布，见 [feishu-setup.md](feishu-setup.md#7-检查清单)。
+四个启动标志都出现、但有下面这几行时，进程是活的，**审核和管理员功能却是关着的**，原因通常是缺 `contact:user.id:readonly` 权限或者没重新发布，见 [feishu-setup.md](feishu-setup.md#8-检查清单)。
 
 | 端口 | 用途 | 绑定地址 |
 |---|---|---|

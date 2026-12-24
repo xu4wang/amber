@@ -58,7 +58,7 @@ export const MAX_REQUIRES = 100;
 /** Goes into a request header and onto a review page: one word each, nothing a page would read as markup. */
 const REQUIRES_ITEM = /^[^\s\p{C}`<>|*[\]\\]{1,200}$/u;
 const MAX_REQUIRES_BYTES = 8000;
-function requiresOf(name: string, v: unknown): string[] {
+export function requiresOf(name: string, v: unknown): string[] {
   if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) throw new Error(`服务 ${name} 的 requires 要写成文字的数组`);
   const list = [...new Set(v as string[])];
   const bad = list.find(x => !REQUIRES_ITEM.test(x));
