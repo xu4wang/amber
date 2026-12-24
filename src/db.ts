@@ -115,7 +115,7 @@ export interface PageRow {
   id: string; name: string; chatId: string; chatType: ScopeType; ownerUnionId: string; ownerOpenId: string | null;
   access: PageAccess; members: string[]; apps: PageApp[]; version: number; status: 'pending' | 'active' | 'deleted';
   /** An upload waiting for the owner's confirmation (new page, or the apps it calls changed). */
-  pending: { version: number; apps: string[]; embeds?: string[]; requestedBy: string; machine: string; messageId?: string | null; at: number } | null;
+  pending: PagePending | null;
   /** 开发版: an upload to a page other people use, seen by its owner only until they publish it. */
   dev: PageDev | null;
   /** Versions that have been live (the current one included), the latest to go live first. */
@@ -129,6 +129,10 @@ export interface PageRow {
 /** `version`: publish that 开发版 (or, without one, the page as it is) together with `commands`; `access`: share the page.
  *  Checked again when it is carried out (pages.ts releaseOf). */
 export interface PageRelease { version?: number; access?: PageAccess; members?: string[]; commands: string[]; by: string; openId?: string; at: number }
+/** `held`: no card of its own. It is on the claim cards of the apps it calls that are not claimed yet, and goes live with
+ *  them; `ok` = the owner has claimed one of them from a card that showed this upload. */
+export interface PagePending { version: number; apps: string[]; embeds?: string[]; requestedBy: string; machine: string; messageId?: string | null; at: number;
+  files?: number; bytes?: number; imageKey?: string; held?: boolean; ok?: { openId?: string } }
 export interface PageDev { version: number; apps: string[]; requestedBy: string; machine: string; at: number }
 /** `apps` is what the owner confirmed for that version; `by` null = an agent's content-only update; `requestedBy` = the
  *  agent that uploaded it (not known for pages from before versions were kept). */
@@ -255,6 +259,7 @@ export class Store {
       ['env_proof', 'TEXT'],             // draft's HMAC proving it came from inside its environment (self-use)
       ['dev_at', 'INTEGER'], ['approved_at', 'INTEGER'], ['hold', 'INTEGER'],   // 开发版 (CommandRow)
       ['live_at', 'INTEGER'], ['live_how', 'TEXT'],
+      ['submitted_for', 'TEXT'],         // union id of the person the agent submitted the draft for, if it said so
       ['env_proven', 'TEXT'],            // '1' = the executor confirmed env_proof on the latest successful trial
     ] as const) if (!cols.includes(col)) this.db.exec(`ALTER TABLE commands ADD COLUMN ${col} ${ddl}`);
     // One active command per line per chat (#4; a submitted command's line is its name). A new version
@@ -628,13 +633,14 @@ export class Store {
     return (this.db.prepare('SELECT * FROM commands ORDER BY created_at').all() as Record<string, unknown>[]).map(r => this.toRow(r));
   }
 
-  getMeta(id: string): { expectedClaimer?: string; trialBy?: string; claimMessageId?: string; originMessageId?: string; ownerOpenId?: string; submittedBy?: string; replaces?: string; envProof?: string; envProven?: string } {
-    const r = this.db.prepare('SELECT expected_claimer, trial_by, claim_message_id, origin_message_id, owner_open_id, submitted_by, replaces, env_proof, env_proven FROM commands WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  getMeta(id: string): { expectedClaimer?: string; submittedFor?: string; trialBy?: string; claimMessageId?: string; originMessageId?: string; ownerOpenId?: string; submittedBy?: string; replaces?: string; envProof?: string; envProven?: string } {
+    const r = this.db.prepare('SELECT expected_claimer, trial_by, claim_message_id, origin_message_id, owner_open_id, submitted_by, replaces, env_proof, env_proven, submitted_for FROM commands WHERE id = ?').get(id) as Record<string, unknown> | undefined;
     return {
       envProof: (r?.env_proof as string) || undefined,
       envProven: (r?.env_proven as string) || undefined,
       replaces: (r?.replaces as string) || undefined,
       expectedClaimer: (r?.expected_claimer as string) || undefined,
+      submittedFor: (r?.submitted_for as string) || undefined,
       trialBy: (r?.trial_by as string) || undefined,
       claimMessageId: (r?.claim_message_id as string) || undefined,
       originMessageId: (r?.origin_message_id as string) || undefined,
@@ -643,8 +649,8 @@ export class Store {
     };
   }
 
-  setMeta(id: string, m: { expectedClaimer?: string | null; trialBy?: string | null; claimMessageId?: string | null; originMessageId?: string | null; submittedBy?: string | null; ownerUnionId?: string; ownerOpenId?: string | null; replaces?: string | null; envProof?: string | null; envProven?: string | null }): void {
-    const map: Record<string, string> = { envProof: 'env_proof', envProven: 'env_proven', replaces: 'replaces', expectedClaimer: 'expected_claimer', trialBy: 'trial_by', claimMessageId: 'claim_message_id', originMessageId: 'origin_message_id', submittedBy: 'submitted_by', ownerUnionId: 'owner_union_id', ownerOpenId: 'owner_open_id' };
+  setMeta(id: string, m: { expectedClaimer?: string | null; submittedFor?: string | null; trialBy?: string | null; claimMessageId?: string | null; originMessageId?: string | null; submittedBy?: string | null; ownerUnionId?: string; ownerOpenId?: string | null; replaces?: string | null; envProof?: string | null; envProven?: string | null }): void {
+    const map: Record<string, string> = { envProof: 'env_proof', envProven: 'env_proven', replaces: 'replaces', expectedClaimer: 'expected_claimer', submittedFor: 'submitted_for', trialBy: 'trial_by', claimMessageId: 'claim_message_id', originMessageId: 'origin_message_id', submittedBy: 'submitted_by', ownerUnionId: 'owner_union_id', ownerOpenId: 'owner_open_id' };
     for (const [k, v] of Object.entries(m)) {
       if (v === undefined) continue;
       this.db.prepare(`UPDATE commands SET ${map[k]} = ? WHERE id = ?`).run(v, id);
@@ -720,6 +726,16 @@ export class Store {
   /** Unclaimed drafts with this name here that only this person may claim (p2p drafts). */
   draftsForClaimer(chatId: string, name: string, claimer: string): string[] {
     return (this.db.prepare(`SELECT id FROM commands WHERE chat_id = ? AND name = ? AND status = 'draft' AND expected_claimer = ?`).all(chatId, name, claimer) as { id: string }[]).map(r => r.id);
+  }
+
+  /** Drafts of this name here that an agent submitted for this person, not claimed yet. */
+  draftsFor(chatId: string, name: string, person: string): CommandRow[] {
+    return (this.db.prepare(`SELECT * FROM commands WHERE chat_id = ? AND name = ? AND status = 'draft' AND submitted_for = ?`).all(chatId, name, person) as Record<string, unknown>[]).map(r => this.toRow(r));
+  }
+
+  /** Whether a version of this name of theirs is under review here. */
+  inReview(chatId: string, name: string, owner: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM commands WHERE chat_id = ? AND name = ? AND status = 'pending' AND owner_union_id = ?`).get(chatId, name, owner);
   }
 
   /** Draft → rejected, only if nobody has claimed it meanwhile. */

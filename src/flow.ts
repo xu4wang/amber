@@ -55,6 +55,10 @@ function btn(text: string, value: Record<string, string>, type: 'primary' | 'def
   return { tag: 'button', text: { tag: 'plain_text', content: text }, type, behaviors: [{ type: 'callback', value }], ...extra };
 }
 
+function withMore(card: any, elements: unknown[]): object {
+  return elements.length ? { ...card, body: { ...card.body, elements: [...card.body.elements, ...elements] } } : card;
+}
+
 /** Only what Amber understands: unknown scopes, and a configuration item that would take the caller's city, are refused. */
 function checkParams(params: ParamDef[]): void {
   if (!Array.isArray(params)) throw new AmberError('bad_params', 'params 必须是数组');
@@ -124,7 +128,10 @@ function changePanels(c: CommandRow, prev: CommandRow): unknown[] {
   return els;
 }
 
-export function claimCard(c: CommandRow, trial?: { by?: string; blocks?: Block[]; error?: string; selfUse?: boolean; whyDev?: string }, submittedBy?: string, prev?: CommandRow, notifyOpenId?: string): object {
+/** Pages on a claim card: what to say about them, and which uploads that shows (`seen` comes back with the click). */
+export interface ClaimPages { elements: unknown[]; seen: string }
+
+export function claimCard(c: CommandRow, trial?: { by?: string; blocks?: Block[]; error?: string; selfUse?: boolean; whyDev?: string }, submittedBy?: string, prev?: CommandRow, notifyOpenId?: string, pages?: ClaimPages): object {
   const who = (submittedBy ? `**${sanitizeMarkdown(submittedBy, 80)}**` : 'agent') + (notifyOpenId ? `（替 ${person(notifyOpenId)}）` : '');
   const intro = prev
     ? `${who} 提交了「${sanitizeMarkdown(c.name, 40)}」的**新版本**，等待认领。审核通过后会替换当前版本（${prev.specHash.slice(0, 8)}）。只有原创建人可以认领。\n<font color="grey">请确认这是你让 agent 做的；不认识的草稿直接点「丢弃」。</font>`
@@ -134,7 +141,9 @@ export function claimCard(c: CommandRow, trial?: { by?: string; blocks?: Block[]
     { tag: 'markdown', content: specSummary(c) },
     ...(prev ? changePanels(c, prev) : []),
     ...codePanels(c),
+    ...(pages?.elements ?? []),
   ];
+  const seen: Record<string, string> = pages ? { pv: pages.seen } : {};
   if (trial?.error) els.push({ tag: 'markdown', content: `❌ 试运行失败：${sanitizeMarkdown(trial.error, 300)}` });
   if (trial?.blocks) {
     els.push({ tag: 'markdown', content: `**试运行结果**（由 ${person(trial.by)} 执行）` });
@@ -150,8 +159,8 @@ export function claimCard(c: CommandRow, trial?: { by?: string; blocks?: Block[]
   if (trial?.blocks) {
     if (!trial.selfUse) els.push({ tag: 'markdown', content: `<font color="grey">点「直接生效（仅自己用）」会存为**开发版**：只有你本人能手动执行，操作的是真实数据，别人看不到。${trial.whyDev ? `原因：${sanitizeMarkdown(trial.whyDev, 200)}。` : ''}点「提交审核」，通过后正式生效。</font>` });
     else els.push({ tag: 'markdown', content: (c.script.env ? `<font color="grey">执行位置 ${sanitizeMarkdown(c.script.env, 80)} 是提交它的 agent 自己的环境（试运行时已验证），不算扩权。</font>\n` : '') + '<font color="grey">这个应用没有用到个人飞书身份、密钥、外网或其他需要审核的服务，可以「直接生效（仅自己用）」：只有你本人能执行，不能设为全局、上架、复制或转给别人。要给别人用就「提交审核」。</font>' });
-    buttons.push(btn('直接生效（仅自己用）', { a: 'claim_self', c: c.id }, 'primary'));
-    buttons.push(btn('提交审核', { a: 'claim_submit', c: c.id }));
+    buttons.push(btn('直接生效（仅自己用）', { a: 'claim_self', c: c.id, ...seen }, 'primary'));
+    buttons.push(btn('提交审核', { a: 'claim_submit', c: c.id, ...seen }));
   }
   // Secrets are typed in the clicker's private chat with Amber, never on this card (D48).
   if (c.script.secrets?.length) buttons.push(btn('设置密钥', { a: 'sec_form', c: c.id }));
@@ -373,14 +382,14 @@ export class Flow {
     if (d.script.env && d.envProof) this.store.setMeta(row.id, { envProof: d.envProof });
     // A brand-new app has a line of its own: filing it moves nobody else's app.
     if (folder && !prev) this.store.setFolder(d.chatId, appFolderKey(row), folder);
-    this.store.setMeta(row.id, { expectedClaimer: expectedClaimer ?? null, originMessageId: d.originMessageId ?? null, submittedBy: d.submittedBy ?? null, replaces: prev?.id ?? null });
+    this.store.setMeta(row.id, { expectedClaimer: expectedClaimer ?? null, submittedFor: claimerId ?? null, originMessageId: d.originMessageId ?? null, submittedBy: d.submittedBy ?? null, replaces: prev?.id ?? null });
     this.store.audit(null, 'draft.submit', { id: row.id, name: row.name, chatId: row.chatId, chatType: d.chatType, submittedBy: d.submittedBy, machine: d.machine ?? null, specHash: row.specHash, replaces: prev?.id ?? null });
     // Group: claim card in the group (only members can click). p2p: Amber can't enter the agent's DM, so the claim card goes to the claimer's DM with Amber.
     let claimMessageId: string | undefined;
     try {
       claimMessageId = d.chatType === 'p2p'
-        ? await this.send({ unionId: expectedClaimer }, claimCard(row, undefined, d.submittedBy, this.prevOf(row.id)))
-        : await this.send(d.originMessageId ? { replyTo: d.originMessageId, inThread: !!d.inThread } : { chatId: d.chatId }, claimCard(row, undefined, d.submittedBy, this.prevOf(row.id), notifyOpenId));
+        ? await this.send({ unionId: expectedClaimer }, this.claimCardOf(row))
+        : await this.send(d.originMessageId ? { replyTo: d.originMessageId, inThread: !!d.inThread } : { chatId: d.chatId }, this.claimCardOf(row, undefined, notifyOpenId));
     } catch (e: any) {
       const code = e?.response?.data?.code;
       this.store.setStatus(row.id, 'rejected');
@@ -388,6 +397,7 @@ export class Flow {
       throw new AmberError('claim_card_failed', code === 230002 || code === 232011 ? 'Amber 机器人不在这个群里，请先把 Amber 拉进群' : `认领卡发送失败：${code ?? e?.message}`);
     }
     if (claimMessageId) this.store.setMeta(row.id, { claimMessageId });
+    await this.pages.join(row).catch(e => log('page not joined', row.id, (e as Error).message));
     for (const id of superseded) {
       this.store.audit(null, 'draft.superseded', { id, by: row.id, submittedBy: d.submittedBy });
       const old = this.store.getMeta(id).claimMessageId;
@@ -452,11 +462,34 @@ export class Flow {
     if (undeclared) throw new AmberError('requires_missing', `这个草稿缺少声明，请先点「丢弃」，再让 agent 补上后重新提交。${undeclared}`);
   }
 
+  /** Page uploads that call an app still to be claimed: shown on its claim card and settled with it (pages.ts). */
+  pages: { on(c: CommandRow): ClaimPages | undefined; join(c: CommandRow): Promise<void>; claimed(c: CommandRow, by: Pick<Caller, 'unionId' | 'openId'>, how: 'live' | 'review' | 'drop'): Promise<unknown[]> } =
+    { on: () => undefined, join: async () => {}, claimed: async () => [] };
+  /** A trial run of this draft is under way: its card is replaced when it ends (bot.ts). */
+  trying: (id: string) => boolean = () => false;
+
+  private claimCardOf(c: CommandRow, trial?: Parameters<typeof claimCard>[1], notifyOpenId?: string): object {
+    return claimCard(c, trial, this.store.getMeta(c.id).submittedBy, this.prevOf(c.id), notifyOpenId, this.pages.on(c));
+  }
+  /** The claim card as it should look now, with the latest successful trial. */
+  private async claimCardNow(c: CommandRow): Promise<object> {
+    const m = this.store.getMeta(c.id), out = m.trialBy ? this.store.lastTrialResult(c.id) : undefined;
+    return this.claimCardOf(c, out === undefined ? undefined : { by: await this.openIdOf(m.trialBy!), blocks: [{ kind: 'markdown', text: out }], ...this.selfUseView(c) },
+      c.scopeType === 'group' && m.submittedFor ? await this.openIdOf(m.submittedFor) : undefined);
+  }
+  /** What a claim card shows besides the app has changed. */
+  async refreshClaimCard(id: string): Promise<void> {
+    const c = this.store.getCommand(id), to = this.store.getMeta(id).claimMessageId;
+    if (!c || c.status !== 'draft' || !to || this.trying(id)) return;
+    const card = await this.claimCardNow(c);
+    if (this.store.getCommand(id)!.status === 'draft' && !this.trying(id)) await this.patch(to, card);
+  }
+
   /** Claim card for a trial run that was refused before it could run: the buttons stay, so the draft can still be dropped. */
   trialRefusedCard(id: string, error: string): object {
     const c = this.store.getCommand(id);
     if (!c || c.status !== 'draft') return shell('Amber', 'grey', [{ tag: 'markdown', content: error }]);
-    return claimCard(c, { error }, this.store.getMeta(c.id).submittedBy, this.prevOf(c.id));
+    return this.claimCardOf(c, { error });
   }
 
   /** Claim card for a trial run whose result card Feishu refused to show: keeps the buttons, drops the results. */
@@ -467,7 +500,7 @@ export class Flow {
     const trial = meta.trialBy === caller.unionId
       ? { by: caller.openId, blocks: [{ kind: 'markdown' as const, text: '⚠️ 试运行成功了，但结果在飞书卡片里显示不了（飞书拒收了这张卡）。提交审核时，完整结果会写进审核文档。' }], ...this.selfUseView(c) }
       : { error: '试运行结果在飞书卡片里显示不了（飞书拒收了这张卡）' };
-    return claimCard(c, trial, meta.submittedBy, this.prevOf(c.id));
+    return this.claimCardOf(c, trial);
   }
 
   /** The live version of the same app, which this one replaces when it goes live. Not only the one it was submitted
@@ -659,7 +692,7 @@ export class Flow {
   }
 
   /** Claim-card actions. `caller.chatId` is the chat where the card was clicked. */
-  async onClaimAction(action: string, cmdId: string, caller: Caller, facts: CallerFacts, form: Record<string, string> = {}): Promise<object> {
+  async onClaimAction(action: string, cmdId: string, caller: Caller, facts: CallerFacts, form: Record<string, string> = {}, seen = ''): Promise<object> {
     const c = this.store.getCommand(cmdId);
     // A 开发版 can still be submitted for review or dropped, by its creator.
     const dev = c?.status === 'dev' && (action === 'claim_submit' || action === 'claim_drop');
@@ -673,7 +706,7 @@ export class Flow {
       this.store.setStatus(c.id, 'rejected');
       this.store.audit(caller.unionId, 'draft.drop', { id: c.id });
       dropOrphanSettings(this.store, c.chatId, c.line, caller.unionId);
-      return shell(`已丢弃：${c.name}`, 'grey', [{ tag: 'markdown', content: `由 ${person(caller.openId)} 丢弃。` }]);
+      return shell(`已丢弃：${c.name}`, 'grey', [{ tag: 'markdown', content: `由 ${person(caller.openId)} 丢弃。` }, ...(dev ? [] : await this.pages.claimed(c, caller, 'drop'))]);
     }
     if (action !== 'claim_drop') this.checkOwnerForNewVersion(c, caller);
     this.checkDeclared(c);
@@ -683,13 +716,15 @@ export class Flow {
       this.store.setMeta(c.id, { trialBy: null, envProven: null });
       try {
         const r = await runCommand(this.store, c, form, caller, facts, { trial: true, envProof: meta.envProof });
-        if (!r.ok) return claimCard(c, { error: r.error }, meta.submittedBy, this.prevOf(c.id));
+        if (!r.ok) return this.claimCardOf(c, { error: r.error });
         this.store.setMeta(c.id, { trialBy: caller.unionId, envProven: r.envProven ? '1' : null });
-        return claimCard(c, { by: caller.openId, blocks: r.blocks, ...this.selfUseView(c) }, meta.submittedBy, this.prevOf(c.id));
+        return this.claimCardOf(c, { by: caller.openId, blocks: r.blocks, ...this.selfUseView(c) });
       } catch (e) {
-        return claimCard(c, { error: e instanceof AmberError ? e.message : (e as Error).message }, meta.submittedBy, this.prevOf(c.id));
+        return this.claimCardOf(c, { error: e instanceof AmberError ? e.message : (e as Error).message });
       }
     }
+    // The click also publishes the pages on the card: only as this person saw them.
+    if (!dev && (this.pages.on(c)?.seen ?? '') !== seen) return this.claimCardNow(c);
     if (action === 'claim_self') {
       if (meta.trialBy !== caller.unionId) throw new AmberError('trial_first', '请先由你本人试运行成功');
       if (computeSpecHash(c) !== c.specHash) throw new AmberError('spec_mismatch', '定义已变化，请重新提交');
@@ -702,7 +737,7 @@ export class Flow {
           this.store.setDev(c.id);
           this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash, dev: true });
         });
-        return this.devCard(c);
+        return withMore(this.devCard(c), await this.pages.claimed(c, caller, 'live'));
       }
       this.store.setMeta(c.id, { ownerUnionId: caller.unionId, ownerOpenId: caller.openId ?? null });
       this.store.audit(caller.unionId, 'draft.claim', { id: c.id, specHash: c.specHash, selfUse: true });
@@ -711,9 +746,13 @@ export class Flow {
       const where = c.scopeType === 'p2p' ? '在你和 Amber 的私聊里' : '在本群 @Amber';
       return shell(`已生效（仅自己用）：${c.name}`, 'green', [
         { tag: 'markdown', content: `✅ ${person(caller.openId)} 已认领，应用「${sanitizeMarkdown(c.name, 40)}」已生效，**只有你本人能执行**（未经审核）。${where}发「${sanitizeMarkdown(c.name, 40)}」即可使用。\n<font color="grey">要设为全局、上架、复制或转给别人，请让 agent 重新提交并选「提交审核」。</font>` },
+        ...await this.pages.claimed(c, caller, 'live'),
       ]);
     }
-    if (action === 'claim_submit') return this.submit(c, caller);
+    if (action === 'claim_submit') {
+      const card = await this.submit(c, caller);
+      return dev ? card : withMore(card, await this.pages.claimed(c, caller, 'review'));
+    }
     throw new AmberError('unknown', '未知操作');
   }
 

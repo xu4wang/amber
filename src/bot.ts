@@ -122,7 +122,7 @@ export class AmberBot {
     };
     this.agent = new AgentGate(store, deps);
     this.pages = new PageService(store, cfg.dataDir, {
-      send: deps.send, isMember: deps.isMember, isAdmin: u => this.isAdmin(u), cityOf: deps.cityOf, facts: { signer: this.signer }, webUrl: () => cfg.webBaseUrl,
+      send: deps.send, patch: deps.patch, isMember: deps.isMember, isAdmin: u => this.isAdmin(u), cityOf: deps.cityOf, facts: { signer: this.signer }, webUrl: () => cfg.webBaseUrl,
       uploadImage: async png => { const r = await this.client.im.v1.image.create({ data: { image_type: 'message', image: png } }) as any; return r?.image_key ?? r?.data?.image_key; },
     });
     this.scheduler = new Scheduler(store, deps);
@@ -130,6 +130,8 @@ export class AmberBot {
     this.flow.isListed = c => !!this.apps.appOfOriginal(c);
     this.flow.inUse = c => !!store.activeByName(c.chatId, c.line)?.global || !!this.apps.appOfOriginal(c) || this.pages.usesApp(c);
     this.pages.flow = this.flow;
+    this.flow.pages = { on: c => this.pages.onClaimCard(c), join: c => this.pages.join(c), claimed: (c, by, how) => this.pages.onAppClaimed(c, by, how) };
+    this.flow.trying = id => this.trialsRunning.has(id);
     this.flow.onApproved = c => this.pages.onAppApproved(c);
     this.flow.onRejected = (c, why) => this.pages.onAppRejected(c, why);
     this.flow.onReplaced = async (prev, next) => {
@@ -1219,7 +1221,7 @@ export class AmberBot {
         if (this.trialsRunning.has(String(value.c))) return { toast: { type: 'info', content: '试运行还在进行中，等结果出来后再提交审核' } };
         // Creating the review doc and the approval can outlast the callback window. Wait briefly so
         // refusals still come back as a toast; past that, answer now and patch the card when done.
-        const work = this.flow.onClaimAction('claim_submit', String(value.c), caller, { city: () => this.cityOf(caller.unionId), signer: this.signer });
+        const work = this.flow.onClaimAction('claim_submit', String(value.c), caller, { city: () => this.cityOf(caller.unionId), signer: this.signer }, {}, String(value.pv ?? ''));
         let timer: NodeJS.Timeout | undefined;
         const late = new Promise<'late'>(r => { timer = setTimeout(() => r('late'), this.claimSubmitWaitMs); });
         const first = await Promise.race([work, late]).finally(() => clearTimeout(timer));
@@ -1239,7 +1241,7 @@ export class AmberBot {
       }
       if (typeof value.a === 'string' && value.a.startsWith('claim_')) {
         if (value.a === 'claim_self' && this.trialsRunning.has(String(value.c))) return { toast: { type: 'info', content: '试运行还在进行中，等结果出来后再操作' } };
-        return raw(await this.flow.onClaimAction(value.a, String(value.c), caller, { city: () => this.cityOf(caller.unionId), signer: this.signer }));
+        return raw(await this.flow.onClaimAction(value.a, String(value.c), caller, { city: () => this.cityOf(caller.unionId), signer: this.signer }, {}, String(value.pv ?? '')));
       }
       if (value.a === 'sec_form' || value.a === 'sec_save') {
         return await this.onSecretAction(value.a, String(value.c), caller, d.action?.form_value ?? {});
