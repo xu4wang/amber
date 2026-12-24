@@ -252,13 +252,15 @@ export function findings(d: PageRequestData): string {
   if (d.problems.length) lines.push('【Amber 检查】这张单不能按现在填的内容处理，请拒绝后重新提交：', ...d.problems.map(p => `- ${p}`));
   else if (!ready(d)) lines.push('【Amber 检查】暂时不能办理：有应用没有声明用到的表，请报表创建人补上声明。补好后会自动更新检查结果，不用重新提交。');
   else lines.push('【Amber 检查】报表和人员都已核对。');
+  // Amber cannot tell what a page carries in its own files, so this is said of every page, where a long comment is not cut.
+  if (d.pages.length) lines.push('注意：直接写在网页里的数据，能打开报表就能看到，不受数据权限限制。');
   for (const p of d.pages) {
     const names = [...new Set(Object.values(p.requires).flat())];
     const hosts = d.pages.filter(h => p.embeddedIn?.includes(h.id)).map(h => `「${short(h.label)}」`);
     lines.push('', `报表「${short(p.label)}」${hosts.length ? `（嵌在${hosts.join('、')}里，会一起开通）` : ''}`);
     if (names.length) lines.push(`用到的表：${names.join('、')}`);
     if (p.undeclared.length) lines.push(`没有声明的应用：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
-    if (!names.length && !p.undeclared.length) lines.push('打开时不查数据库。如果数据写在网页里，能打开就能看到');
+    if (!names.length && !p.undeclared.length) lines.push('打开时不查数据库');
   }
   const text = lines.join('\n');
   return text.length > COMMENT_MAX ? `${text.slice(0, COMMENT_MAX)}\n……（内容太长，后面的省略）` : text;
