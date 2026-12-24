@@ -26,7 +26,14 @@ function ask(env: Env, pages: string, people: any[]): string {
 }
 const poll = (env: Env) => (env.amber.bot as any).pollApprovals();
 /** Alice is the one who handles requests. */
-const turn = (env: Env, id: string, status = 'PENDING') => { env.fake.approvals.get(id)!.tasks = [{ open_id: 'ou_carol', status: 'APPROVED', node_name: '审批' }, { open_id: 'ou_alice', status, node_name: '办理', end_time: status === 'PENDING' ? '0' : String(Date.now()) }]; };
+const turn = (env: Env, id: string, status = 'PENDING') => last(env, id, [['ou_alice', status]]);
+/** The tasks of the last node; a person's own click leaves a PASS, unless `how` says otherwise. */
+function last(env: Env, id: string, tasks: [string, string][], how = 'PASS', at = Date.now()): void {
+  const a = env.fake.approvals.get(id)!;
+  a.tasks = [{ open_id: 'ou_carol', status: 'APPROVED', node_name: '审批', id: 't0' }, ...tasks.map(([open_id, status]) => ({ open_id, status, node_name: '办理', id: `t-${open_id}` }))];
+  a.timeline = [{ type: 'START', open_id: 'ou_bob' }, { type: 'PASS', open_id: 'ou_carol', task_id: 't0', create_time: '1000' },
+    ...tasks.filter(t => t[1] === 'APPROVED').map(([open_id]) => ({ type: how, open_id, task_id: `t-${open_id}`, create_time: String(at) }))];
+}
 const handled = (env: Env, id: string) => { turn(env, id, 'APPROVED'); env.fake.approvals.get(id)!.status = 'APPROVED'; };
 const heard = (env: Env, to: any, what: RegExp) => env.fake.sent.filter(s => (s.to.openId === to.openId || s.to.unionId === to.unionId) && what.test(FakeFeishu.text(s.card)));
 const members = (env: Env, id: string) => { const p = env.amber.store.getPage(id)!; return [p.access, p.members]; };
@@ -115,8 +122,7 @@ test('page requests: handed on, the one who finished it must have seen the list,
   const env = await setup();
   try {
     await daily(env);
-    const onto = (id: string) => { const now = String(Date.now()); Object.assign(env.fake.approvals.get(id)!, { status: 'APPROVED', tasks: [
-      { open_id: 'ou_alice', status: 'TRANSFERRED', node_name: '办理', end_time: now }, { open_id: 'ou_carol', status: 'APPROVED', node_name: '办理', end_time: now }] }); };
+    const onto = (id: string) => { last(env, id, [['ou_alice', 'TRANSFERRED'], ['ou_carol', 'APPROVED']]); env.fake.approvals.get(id)!.status = 'APPROVED'; };
     const id = ask(env, 'daily', [{ openId: 'ou_bob' }, env.carol]); turn(env, id); await poll(env);
     onto(id); await poll(env);
     assert.deepEqual(members(env, 'aaaaaaa1'), ['owner', []], 'alice had the list, carol finished it');
@@ -127,9 +133,40 @@ test('page requests: handed on, the one who finished it must have seen the list,
     assert.deepEqual(members(env, 'aaaaaaa1'), ['people', ['on_carol']]);
     // The list arrived after it was finished.
     page(env, 'aaaaaaa2', 'late'); const late = ask(env, 'late', [env.carol]); turn(env, late); await poll(env);
-    handled(env, late); env.fake.approvals.get(late)!.tasks.at(-1)!.end_time = '1000'; await poll(env);
+    handled(env, late); last(env, late, [['ou_alice', 'APPROVED']], 'PASS', 1000); await poll(env);
     assert.deepEqual(members(env, 'aaaaaaa2'), ['owner', []]);
     assert.equal(heard(env, env.alice, /等你核对清单/).length, 1);
+  } finally { await env.close(); }
+});
+
+test('page requests: a task done by a rule, or a list Feishu gave no message for, is not enough', async () => {
+  const env = await setup();
+  try {
+    await daily(env);
+    const auto = ask(env, 'daily', [env.carol]); turn(env, auto); await poll(env);
+    // DONE with nobody's PASS, then passed by a rule.
+    last(env, auto, [['ou_alice', 'DONE']]); (env.fake.approvals.get(auto)!.timeline as any[]).push({ type: 'AUTO_PASS', open_id: 'ou_alice', task_id: 't-ou_alice', create_time: String(Date.now()) });
+    env.fake.approvals.get(auto)!.status = 'APPROVED'; await poll(env);
+    assert.equal(heard(env, env.bob, /没有经过管理员办理/).length, 1);
+    // One is enough: the others' tasks read DONE, and only the one who did it had to see the list.
+    page(env, 'aaaaaaa2', 'two'); const two = ask(env, 'two', [env.carol]); last(env, two, [['ou_alice', 'PENDING'], ['ou_dave', 'PENDING']]); await poll(env);
+    last(env, two, [['ou_alice', 'APPROVED'], ['ou_dave', 'DONE']]); env.fake.approvals.get(two)!.status = 'APPROVED'; await poll(env);
+    assert.deepEqual(members(env, 'aaaaaaa2'), ['people', ['on_carol']]);
+    // The call came back without a message id: tried again, and not taken as seen.
+    const { deps } = (env.amber.bot as any).pageRequests, send = deps.send; let calls = 0;
+    deps.send = async () => { calls++; return undefined; };
+    page(env, 'aaaaaaa3', 'three'); const three = ask(env, 'three', [env.carol]); turn(env, three); await poll(env); await poll(env);
+    assert.ok(calls >= 2);
+    assert.equal(env.amber.store.getPageRequest(three)!.progress.listed, undefined);
+    deps.send = send; handled(env, three); await poll(env);
+    assert.deepEqual(members(env, 'aaaaaaa3'), ['owner', []]);
+    assert.equal(heard(env, env.alice, /等你核对清单/).length, 1);
+    // From the version that kept only one list: as if nobody had been shown it, and it can be written to.
+    page(env, 'aaaaaaa4', 'four'); const four = ask(env, 'four', [env.carol]); await poll(env);
+    env.amber.store.setPageRequestProgress(four, { listed: 'abc' } as any);
+    turn(env, four); await poll(env); await poll(env);
+    assert.equal(typeof env.amber.store.getPageRequest(four)!.progress.listed!.ou_alice.at, 'number');
+    assert.equal(heard(env, env.alice, /等你办理.*four/s).length, 1);
   } finally { await env.close(); }
 });
 

@@ -209,7 +209,10 @@ export class PageRequests {
       const key = `${kind}:${who}`;
       if (!who || this.store.getPageRequest(instance)!.progress.told?.includes(key)) continue;
       let ok = false;
-      try { await this.deps.send(who.startsWith('ou_') ? { openId: who } : { unionId: who }, await card()); ok = true; }
+      try {
+        ok = !!(await this.deps.send(who.startsWith('ou_') ? { openId: who } : { unionId: who }, await card()));
+        if (!ok) throw new Error('no message id');
+      }
       catch (e) { log('notice failed', instance, kind, (e as Error).message); }
       this.mark(instance, p => {
         const tries = ok ? 0 : (p.tries?.[key] ?? 0) + 1;
@@ -234,7 +237,7 @@ export class PageRequests {
       const to = this.cfg.notifyTo ?? turn;
       if (to.some(o => !progress.handlers?.includes(o))) this.mark(instance, p => { p.handlers = [...new Set([...(p.handlers ?? []), ...to])]; p.remindedAt ??= Date.now(); });
       // Sent again when it says something else, e.g. an app has declared what it uses since.
-      await this.tell(instance, `turn ${list}`, to, () => this.handleCard(row, serial, 'turn'), (p, who) => { (p.listed ??= {})[who] = { list, at: Date.now() }; });
+      await this.tell(instance, `turn ${list}`, to, () => this.handleCard(row, serial, 'turn'), (p, who) => { p.listed = { ...(typeof p.listed === 'object' ? p.listed : {}), [who]: { list, at: Date.now() } }; });
       const last = this.store.getPageRequest(instance)!.progress.remindedAt ?? 0;
       if (Date.now() - last >= REMIND_MS && workingHours(Date.now())) {
         this.mark(instance, p => { p.remindedAt = Date.now(); });
@@ -245,14 +248,17 @@ export class PageRequests {
     }
 
     const handlers = progress.handlers ?? [];
-    // Whoever handed it on (TRANSFERRED) did not finish it. Where one is enough, the others may read DONE as well.
-    const by = (s: string) => tasks.filter(t => t.open_id && t.status === s), finished = by('APPROVED').length ? by('APPROVED') : by('DONE');
+    // Who finished the last node, and when: a person's own PASS on a task of it. The status alone does not say: tasks of
+    // others, or passed by a rule (AUTO_PASS), may read DONE or APPROVED as well.
+    const finished = (d.timeline ?? []).filter((e: any) => e?.type === 'PASS' && e.open_id && e.task_id
+      && tasks.some(t => t.id === e.task_id && t.open_id === e.open_id && (t.status === 'APPROVED' || t.status === 'DONE'))) as any[];
     if (row.status === 'APPROVED' && !progress.openedAt) {
       const off = data.problems.length ? '单子有问题，见审批单的评论' : !ready(data) ? '有应用还没有声明用到的表' : !finished.length || tasks.some(t => t.status === 'PENDING' || t.status === 'REJECTED') ? '审批没有经过管理员办理' : undefined;
+      if (off && !finished.length) log('nobody finished the last node', instance, tasks.map(t => t.status).join(), (d.timeline ?? []).map((e: any) => e?.type).join());
       if (off) return this.tell(instance, 'refused', [...handlers, data.initiator], async () => this.card(row, serial, '没有加进报表名单', 'red', `审批已通过，但${off}。请处理后重新提交一张单。`));
       // Whoever finished it must have had this very list before that (Amber may have been away, the list may have changed,
       // or the task may have been handed on just before). Otherwise they confirm it here.
-      const saw = (t: any) => { const l = progress.listed?.[String(t.open_id)], end = Number(t.end_time ?? 0); return l?.list === list && end > 0 && l.at <= end; };
+      const saw = (t: any) => { const l = progress.listed?.[String(t.open_id)], end = Number(t.create_time ?? 0); return l?.list === list && end > 0 && l.at <= end; };
       if (progress.confirmed !== list && !finished.every(saw)) {
         const to = this.cfg.notifyTo ?? finished.map(t => String(t.open_id));
         this.mark(instance, p => { p.handlers = [...new Set([...(p.handlers ?? []), ...to])]; p.finishers = to; });
