@@ -1008,7 +1008,7 @@ export class AmberBot {
     this.store.insertWebLogin(h, caller.unionId, caller.openId ?? null, `/p/${p.id}/`);
     const card = {
       schema: '2.0', config: { update_multi: true },
-      header: { title: { tag: 'plain_text', content: `Amber · 打开页面：${p.name}` }, template: 'orange' },
+      header: { title: { tag: 'plain_text', content: `Amber · 打开页面：${this.pages.label(p)}` }, template: 'orange' },
       body: { elements: [
         { tag: 'markdown', content: '点下面的按钮，在浏览器里打开页面，同时登录 Amber 网站。\n<font color="grey">链接 5 分钟内有效、只能用一次。**不要转发给别人**——拿到链接的人就能以你的身份登录。</font>' },
         { tag: 'button', text: { tag: 'plain_text', content: '打开页面' }, type: 'primary', behaviors: [{ type: 'open_url', default_url: `${this.cfg.webBaseUrl}/login?t=${token}` }] },

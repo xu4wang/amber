@@ -149,7 +149,7 @@ $ amber wait 4f0c…
 amber page publish ./shanghu --name shanghu --user zhangsan@example.com
 ```
 
-- 目录里要有 `index.html`；`amber.json` 写明页面会调用哪些应用：`{"apps": ["注册商户数"]}`。点开头的文件和 `node_modules` 不会上传。最多 200 个文件、共 10MB
+- 目录里要有 `index.html`；`amber.json` 写明页面会调用哪些应用：`{"apps": ["注册商户数"]}`，加 `"title"` 可以给页面起中文显示名。点开头的文件和 `node_modules` 不会上传。最多 200 个文件、共 10MB
 - `--name` 是页面名：小写字母、数字和 `-`，以字母或数字开头，最多 40 个字符；不填就用目录名（转成小写）
 - 第一次发布，或者 `amber.json` 里的应用变了，会在会话里发确认卡片（附页面首屏截图），`--user` 那个人点「确认发布」后生效；命令返回 `awaiting`。只改页面内容直接生效，返回 `updated`，告诉用户刷新页面
 - 页面里怎么调用应用（`Amber.run`、`Amber.render` 等）见[页面应用](pages.md#给写页面的-agent)

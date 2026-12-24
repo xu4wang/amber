@@ -316,9 +316,9 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         const embeds = await deps.pages.embedsFor(p, who.unionId, pagesOrigin, u => deps.nameOf(u));
         // Opened from a page that embeds this one (打开原页面): a way back, when the viewer may open that page.
         const from = /^[0-9a-f]{8}$/.test(url.searchParams.get('from') ?? '') ? store.getPage(url.searchParams.get('from')!) : undefined;
-        const back = from && from.id !== p.id && (await deps.pages.canView(from, who.unionId)) ? { url: `/p/${from.id}/`, name: from.name } : null;
+        const back = from && from.id !== p.id && (await deps.pages.canView(from, who.unionId)) ? { url: `/p/${from.id}/`, name: deps.pages.label(from) } : null;
         const data = JSON.stringify({ id: p.id, name: p.name, src: `${pagesOrigin}/c/${deps.pages.token(p, who.unionId)}/`, pagesOrigin, me: (await deps.nameOf(who.unionId)) ?? '', allowHosts: getGlobalAllowHosts(store), embeds, back }).replace(/</g, '\\u003c');
-        return send(res, 200, 'text/html; charset=utf-8', shellTpl.replace('__TITLE__', escHtml(p.name)).replace('__PAGE_DATA__', data), {
+        return send(res, 200, 'text/html; charset=utf-8', shellTpl.replace('__TITLE__', () => escHtml(deps.pages!.label(p))).replace('__PAGE_DATA__', () => data), {
           'content-security-policy': `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-src ${pagesOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
           // Framed only by Amber's own website (clicking a page there opens it in the right-hand pane).
           'x-frame-options': 'SAMEORIGIN',
@@ -995,7 +995,7 @@ function usageOf(store: Store): Map<string, PageUsage> {
 function pageView(store: Store, deps: WebDeps, p: PageRow, viewer: string) {
   const mine = p.ownerUnionId === viewer, admin = deps.isAdmin(viewer);
   return {
-    id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt, mine, url: `/p/${p.id}/`,
+    id: p.id, name: p.name, title: deps.pages!.label(p), version: p.version, updatedAt: p.updatedAt, mine, url: `/p/${p.id}/`,
     canDelete: deps.pages!.canManage(p, viewer, admin), canGrant: deps.pages!.canGrant(p, viewer, admin), inCenter: deps.pages!.inCenter(p.id),
     folder: store.folderOf(p.chatId, pageFolderKey(p.id)),
     center: store.folderOf(CENTER, pageFolderKey(p.id)), group: p.chatType === 'group',

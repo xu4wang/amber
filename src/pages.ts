@@ -117,6 +117,11 @@ const title = (v: unknown, what: string): string | undefined => {
   return v.trim() || undefined;
 };
 
+/** amber.json "title": the page's display name (may be Chinese). `name` stays its identifier for agents and embeds. */
+export function pageTitleOf(files: { path: string; bytes: Buffer }[]): string | undefined {
+  return title(manifestOf(files).title, 'title')?.replace(/\s+/g, ' ');
+}
+
 /** amber.json "embeddable": {"title", "params": [...], "receive": [...], "emit": [...]} or true. */
 export function embeddableOf(files: { path: string; bytes: Buffer }[]): Embeddable | undefined {
   const e = manifestOf(files).embeddable;
@@ -221,6 +226,7 @@ export class PageService {
     const files = checkFiles(rawFiles);
     const apps = appsOf(files);
     const embeds = embedsOf(files);
+    const label = pageTitleOf(files) ?? name;
     embeddableOf(files);   // checked now, read when another page embeds this one
     const existing = this.store.pageByName(ctx.chatId, name);
     if (existing && existing.ownerUnionId !== ctx.user.unionId) throw new AmberError('conflict', `这里已经有别人的页面叫「${name}」，换个名字`);
@@ -249,8 +255,8 @@ export class PageService {
     else this.store.insertPage({ id, name, chatId: ctx.chatId, chatType: ctx.chatType, ownerUnionId: ctx.user.unionId, ownerOpenId: ctx.user.openId ?? null, pending });
     if (folder !== undefined) this.fileInChat(ctx.chatId, id, folder);
     const imageKey = await this.preview(id, version);
-    const embedNames = embeds.map(e => this.store.getPage(e.page)?.name ?? this.store.pageByName(ctx.chatId, e.page)?.name ?? e.page);
-    const card = publishCard({ id, version, imageKey, name, apps, embeds: embedNames, requestedBy: ctx.requestedBy, ownerOpenId: ctx.user.openId, files: files.length, bytes, update: !!existing });
+    const embedNames = embeds.map(e => { const t = this.store.getPage(e.page) ?? this.store.pageByName(ctx.chatId, e.page); return t ? this.label(t) : e.page; });
+    const card = publishCard({ id, version, imageKey, name, label, apps, embeds: embedNames, requestedBy: ctx.requestedBy, ownerOpenId: ctx.user.openId, files: files.length, bytes, update: !!existing });
     const to = ctx.chatType === 'p2p' ? { unionId: ctx.user.unionId } : ctx.replyTo ? { replyTo: ctx.replyTo, inThread: ctx.inThread } : { chatId: ctx.chatId };
     let messageId: string | undefined;
     try { messageId = await this.deps.send(to, card); } catch (e: any) {
@@ -283,12 +289,13 @@ export class PageService {
     if (clicker.unionId !== p.ownerUnionId) throw new AmberError('forbidden', '只有页面的创建人可以确认');
     if (p.chatType === 'group' && cardChatId !== p.chatId) throw new AmberError('forbidden', '请在原来的群里操作');
     const pending = p.pending;
+    const label = this.label(p, pending.version);
     if (!ok) {
       this.store.updatePage(id, { pending: null });
       if (p.status === 'pending') this.store.updatePage(id, { status: 'deleted' });
       this.prune({ ...p, pending: null });
       this.store.audit(clicker.unionId, 'page.publish_cancel', { id, name: p.name, version: pending.version });
-      return closedCard(`已取消：${p.name}`, 'grey', `${person(clicker.openId)} 取消了发布${p.status === 'active' ? '，页面保持原来的版本' : ''}。`);
+      return closedCard(`已取消：${label}`, 'grey', `${person(clicker.openId)} 取消了发布${p.status === 'active' ? '，页面保持原来的版本' : ''}。`);
     }
     // Bind the apps as the person who clicked: their own apps in this chat, or global ones.
     const caller: Caller = { unionId: clicker.unionId, openId: clicker.openId, chatId: p.chatId, chatType: p.chatType, channel: 'web' };
@@ -300,16 +307,16 @@ export class PageService {
         bound.push({ name, commandId: c.id, chatId: c.chatId, line: c.line ?? c.name, global: c.global });
       } catch { missing.push(name); }
     }
-    if (missing.length) return closedCard(`没有发布：${p.name}`, 'red', `找不到你能用的应用：${missing.map(n => `「${sanitizeMarkdown(n, 40)}」`).join('、')}。页面只能调用你自己在这里的应用，或者全局应用。改好后让 agent 重新发布。`);
+    if (missing.length) return closedCard(`没有发布：${label}`, 'red', `找不到你能用的应用：${missing.map(n => `「${sanitizeMarkdown(n, 40)}」`).join('、')}。页面只能调用你自己在这里的应用，或者全局应用。改好后让 agent 重新发布。`);
     // Embedded pages: each must exist, allow embedding, and be one the person confirming may open.
     const bad: string[] = [];
     for (const e of this.embedsIn(p, pending.version)) {
       const t = this.embedTarget(p, e.page);
       if (!t) bad.push(`「${sanitizeMarkdown(e.page, 40)}」不存在`);
-      else if (!this.embeddableIn(t)) bad.push(`「${sanitizeMarkdown(t.name, 40)}」没有在它的 amber.json 里允许被嵌入（embeddable）`);
-      else if (!(await this.canView(t, clicker.unionId))) bad.push(`你没有「${sanitizeMarkdown(t.name, 40)}」的访问权限`);
+      else if (!this.embeddableIn(t)) bad.push(`「${sanitizeMarkdown(this.label(t), 40)}」没有在它的 amber.json 里允许被嵌入（embeddable）`);
+      else if (!(await this.canView(t, clicker.unionId))) bad.push(`你没有「${sanitizeMarkdown(this.label(t), 40)}」的访问权限`);
     }
-    if (bad.length) return closedCard(`没有发布：${p.name}`, 'red', `嵌入的页面有问题：${bad.join('；')}。改好后让 agent 重新发布。`);
+    if (bad.length) return closedCard(`没有发布：${label}`, 'red', `嵌入的页面有问题：${bad.join('；')}。改好后让 agent 重新发布。`);
     const first = p.status === 'pending';
     this.store.updatePage(id, { apps: bound, version: pending.version, status: 'active', pending: null, ownerOpenId: clicker.openId ?? p.ownerOpenId });
     this.prune({ ...p, version: pending.version, pending: null });
@@ -318,7 +325,7 @@ export class PageService {
     const url = this.url(p);
     return {
       schema: '2.0', config: { update_multi: true },
-      header: { title: { tag: 'plain_text', content: `Amber · 页面已发布：${p.name}` }, template: 'green' },
+      header: { title: { tag: 'plain_text', content: `Amber · 页面已发布：${label}` }, template: 'green' },
       body: { elements: [
         { tag: 'markdown', content: `由 ${person(clicker.openId)} 确认发布（第 ${pending.version} 版）。${bound.length ? `页面会调用：${bound.map(a => `「${sanitizeMarkdown(a.name, 40)}」`).join('、')}。` : ''}${first ? '\n\n现在只有你能打开。要让群里的人用，在网站上打开这个页面的设置，修改「谁能访问」。' : ''}` },
         { tag: 'column_set', flex_mode: 'flow', columns: [
@@ -338,6 +345,10 @@ export class PageService {
   }
   private embedsIn(p: Pick<PageRow, 'id'>, version: number): EmbedSpec[] { try { return embedsOf(this.manifestFiles(p.id, version)); } catch { return []; } }
   private liveEmbeds(p: PageRow): EmbedSpec[] { return p.status === 'active' ? this.embedsIn(p, p.version) : []; }
+  /** What people see the page called: the title in the amber.json of its live version (or `version`), else its name. */
+  label(p: PageRow, version = p.version || p.pending?.version || 0): string {
+    try { return pageTitleOf(this.manifestFiles(p.id, version)) ?? p.name; } catch { return p.name; }
+  }
   embeddableIn(p: PageRow): Embeddable | undefined {
     if (p.status !== 'active') return undefined;
     try { return embeddableOf(this.manifestFiles(p.id, p.version)); } catch { return undefined; }
@@ -355,11 +366,11 @@ export class PageService {
     for (const e of this.liveEmbeds(p)) {
       const t = this.embedTarget(p, e.page);
       const decl = t ? this.embeddableIn(t) : undefined;
-      const base = { key: e.key, follow: e.follow, title: e.title ?? decl?.title ?? t?.name ?? e.page };
+      const base = { key: e.key, follow: e.follow, title: e.title ?? decl?.title ?? (t ? this.label(t) : e.page) };
       if (!t || t.status !== 'active') { out[e.key] = { ...base, denied: 'gone', message: '嵌入的页面已不存在' }; continue; }
       const info = { ...base, page: t.id, name: t.name, owner: (await nameOf(t.ownerUnionId)) ?? '', url: this.url(t) };
-      if (!decl) { out[e.key] = { ...info, denied: 'not_embeddable', message: `「${t.name}」不再允许被嵌入` }; continue; }
-      if (!(await this.canView(t, viewer))) { out[e.key] = { ...info, denied: 'forbidden', message: `你没有「${t.name}」的访问权限，可以联系它的创建人开通` }; continue; }
+      if (!decl) { out[e.key] = { ...info, denied: 'not_embeddable', message: `「${this.label(t)}」不再允许被嵌入` }; continue; }
+      if (!(await this.canView(t, viewer))) { out[e.key] = { ...info, denied: 'forbidden', message: `你没有「${this.label(t)}」的访问权限，可以联系它的创建人开通` }; continue; }
       // Only what both sides allow: parameters the embedded page takes, filters it declared.
       const params = Object.fromEntries(Object.entries(e.params).filter(([k]) => decl.params.includes(k)));
       out[e.key] = { ...info, params, receive: e.receive ? decl.receive : [], emit: e.emit ? decl.emit : [], src: `${origin}/c/${this.token(t, viewer)}/` };
@@ -493,13 +504,13 @@ export class PageService {
 
 const sameApps = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join('\u0000') === [...b].sort().join('\u0000');
 
-function publishCard(o: { id: string; version: number; imageKey?: string; name: string; apps: string[]; embeds: string[]; requestedBy: string; ownerOpenId?: string; files: number; bytes: number; update: boolean }): object {
+function publishCard(o: { id: string; version: number; imageKey?: string; name: string; label: string; apps: string[]; embeds: string[]; requestedBy: string; ownerOpenId?: string; files: number; bytes: number; update: boolean }): object {
   const size = o.bytes > 1024 * 1024 ? `${(o.bytes / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(o.bytes / 1024))}KB`;
   return {
     schema: '2.0', config: { update_multi: true },
-    header: { title: { tag: 'plain_text', content: `Amber · ${o.update ? '页面要调用新的应用或嵌入新的页面' : '发布页面'}：${o.name}` }, template: 'orange' },
+    header: { title: { tag: 'plain_text', content: `Amber · ${o.update ? '页面要调用新的应用或嵌入新的页面' : '发布页面'}：${o.label}` }, template: 'orange' },
     body: { elements: [
-      { tag: 'markdown', content: `${sanitizeMarkdown(o.requestedBy, 40)} 要以 ${person(o.ownerOpenId)} 的名义${o.update ? '更新' : '发布'}页面「${sanitizeMarkdown(o.name, 40)}」（${o.files} 个文件，${size}）。\n\n`
+      { tag: 'markdown', content: `${sanitizeMarkdown(o.requestedBy, 40)} 要以 ${person(o.ownerOpenId)} 的名义${o.update ? '更新' : '发布'}页面「${sanitizeMarkdown(o.label, 40)}」（${o.label === o.name ? '' : `英文名 ${o.name}，`}${o.files} 个文件，${size}）。\n\n`
         + (o.apps.length ? `页面会调用这些应用：${o.apps.map(a => `「${sanitizeMarkdown(a, 40)}」`).join('、')}。每次调用都以打开页面的人自己的身份执行。` : '页面不调用任何应用。')
         + (o.embeds.length ? `\n\n页面会嵌入这些页面：${o.embeds.map(a => `「${sanitizeMarkdown(a, 40)}」`).join('、')}。打开的人没有某个页面的权限时，那一块显示无权限提示。` : '')
         + (o.update ? '' : '\n\n确认后只有你能打开，之后可以在网站上设置群里谁能访问。') },
