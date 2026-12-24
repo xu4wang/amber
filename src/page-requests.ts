@@ -20,7 +20,7 @@ export interface PageRequestConfig {
   commentAs?: string;
   /** People are added to pages only this way: once the approval has passed Amber adds them, and tells those concerned. */
   required?: boolean;
-  /** With `required`: node_id (or, if no other node has it, the name) of the approval's last node, whose people give the access to data. */
+  /** With `required`: node_id of the approval's last node, whose people give the access to data. */
   handleNode?: string;
   /** What they are told to do, below what was asked for. */
   handleNote?: string;
@@ -82,7 +82,7 @@ export function pageRequestsOf(v: unknown): PageRequestConfig {
   if (bad.length) throw new Error(`config.json: pageRequests needs ${bad.join(', ')}`);
   if (o.commentAs !== undefined && (typeof o.commentAs !== 'string' || !/^ou_[A-Za-z0-9]+$/.test(o.commentAs))) throw new Error('config.json: pageRequests.commentAs must be an open_id');
   if (o.required !== undefined && typeof o.required !== 'boolean') throw new Error('config.json: pageRequests.required must be true or false');
-  if (o.required && (typeof o.handleNode !== 'string' || !o.handleNode.trim())) throw new Error('config.json: pageRequests.required needs handleNode');
+  if (o.required && (typeof o.handleNode !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(o.handleNode))) throw new Error('config.json: pageRequests.required needs handleNode: the node_id of the last node, not its name');
   if (o.handleNote !== undefined && typeof o.handleNote !== 'string') throw new Error('config.json: pageRequests.handleNote must be text');
   if (o.formId !== undefined && !(typeof o.formId === 'string' && /^\d{6,30}$/.test(o.formId))) throw new Error('config.json: pageRequests.formId must be the number in the address of the edit page (id=…), as text');
   if (o.notifyTo !== undefined && !(Array.isArray(o.notifyTo) && o.notifyTo.length && o.notifyTo.every(x => /^ou_[A-Za-z0-9]+$/.test(String(x))))) throw new Error('config.json: pageRequests.notifyTo must be open_ids');
@@ -227,9 +227,8 @@ export class PageRequests {
   /** Returns whether nothing is left to do for the state it is in. */
   private async follow(row: PageRequestRow, d: any): Promise<boolean> {
     const { instance, data, progress } = row, serial = String(d.serial_number ?? '');
-    // By id, or by a name only one node goes by: with two of one name, which is the last cannot be told, so neither counts.
-    const all: any[] = d.task_list ?? [], byId = all.filter(t => t?.node_id === this.cfg.handleNode), named = all.filter(t => t?.node_name === this.cfg.handleNode);
-    const tasks = byId.length ? byId : new Set(named.map(t => t.node_id)).size > 1 ? [] : named;
+    // By id alone: names may be shared, also with a node this request never came to.
+    const tasks: any[] = (d.task_list ?? []).filter((t: any) => t?.node_id === this.cfg.handleNode);
     const list = listOf(data);
     if (progress.stopped) return this.tell(instance, 'stopped', [data.initiator], async () => this.card(row, serial, '管理员停止了这张单', 'red', '不会把人加进报表名单。需要的话，请核对后重新提交。'));
 

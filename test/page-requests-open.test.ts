@@ -7,7 +7,7 @@ import { makeEnv, activate, script, button, GROUP, type Env } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
 import { pageRequestsOf, requestFormUrl, workingHours } from '../src/page-requests.ts';
 
-const CFG = { code: 'PAGES', pagesField: 'w-pages', peopleField: 'w-people', commentAs: 'ou_alice', required: true, handleNode: '办理' };
+const CFG = { code: 'PAGES', pagesField: 'w-pages', peopleField: 'w-people', commentAs: 'ou_alice', required: true, handleNode: 'n2' };
 const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表' } };
 const setup = (over: object = {}): Promise<Env> => makeEnv({ services: SERVICES, pageRequests: { ...CFG, ...over } } as any);
 function page(env: Env, id: string, name: string, apps: string[] = [], over: object = {}): void {
@@ -30,7 +30,7 @@ const turn = (env: Env, id: string, status = 'PENDING') => last(env, id, [['ou_a
 /** The tasks of the last node; a person's own click leaves a PASS, unless `how` says otherwise. */
 function last(env: Env, id: string, tasks: [string, string][], how = 'PASS', at = Date.now()): void {
   const a = env.fake.approvals.get(id)!;
-  a.tasks = [{ open_id: 'ou_carol', status: 'APPROVED', node_name: '审批', id: 't0' }, ...tasks.map(([open_id, status]) => ({ open_id, status, node_name: '办理', id: `t-${open_id}` }))];
+  a.tasks = [{ open_id: 'ou_carol', status: 'APPROVED', node_name: '审批', id: 't0' }, ...tasks.map(([open_id, status]) => ({ open_id, status, node_name: '办理', node_id: 'n2', id: `t-${open_id}` }))];
   a.timeline = [{ type: 'START', open_id: 'ou_bob' }, { type: 'PASS', open_id: 'ou_carol', task_id: 't0', create_time: '1000' },
     ...tasks.filter(t => t[1] === 'APPROVED').map(([open_id]) => ({ type: how, open_id, task_id: `t-${open_id}`, create_time: String(at) }))];
 }
@@ -40,8 +40,8 @@ const members = (env: Env, id: string) => { const p = env.amber.store.getPage(id
 const daily = async (env: Env) => { await activate(env, { chatId: GROUP, chatType: 'group', name: '甲', params: [], script: script('print(1)', { services: { stock: { calls: 1, requires: ['库.商户', '库.交易'] } } }) } as any, env.bob); page(env, 'aaaaaaa1', 'daily', ['甲']); };
 
 test('page requests: the config of the last node is checked', () => {
-  assert.equal(pageRequestsOf(CFG).handleNode, '办理');
-  for (const bad of [{ required: 'yes' }, { handleNode: undefined }, { notifyTo: [] }, { notifyTo: ['x'] }, { handleNote: 1 }]) assert.throws(() => pageRequestsOf({ ...CFG, ...bad }), /pageRequests/);
+  assert.equal(pageRequestsOf(CFG).handleNode, 'n2');
+  for (const bad of [{ required: 'yes' }, { handleNode: undefined }, { handleNode: '办理' }, { notifyTo: [] }, { notifyTo: ['x'] }, { handleNote: 1 }]) assert.throws(() => pageRequestsOf({ ...CFG, ...bad }), /pageRequests/);
   assert.throws(() => pageRequestsOf({ ...CFG, formId: 'ABC-1' }), /formId/);
   assert.match(decodeURIComponent(requestFormUrl('678236754')), /create-form\/index\?id=678236754$/);
   assert.match(decodeURIComponent(requestFormUrl()), /pages\/create\/index$/);
@@ -170,22 +170,22 @@ test('page requests: a task done by a rule, or a list Feishu gave no message for
   } finally { await env.close(); }
 });
 
-test('page requests: with two nodes of one name nobody is added; by id the right one counts', async () => {
-  for (const handleNode of ['办理', 'n2']) {
-    const env = await setup({ handleNode });
+test('page requests: an earlier node of the same name does not count, whether or not the last one was reached', async () => {
+  for (const reached of [true, false]) {
+    const env = await setup();
     try {
       await daily(env); const id = ask(env, 'daily', [env.carol]), a = env.fake.approvals.get(id)!;
       const early = { open_id: 'ou_alice', node_name: '办理', node_id: 'n1', id: 't1' };
       a.tasks = [{ ...early, status: 'PENDING' }]; await poll(env);
-      a.tasks = [{ ...early, status: 'APPROVED' }, { open_id: '', status: 'APPROVED', node_name: '办理', node_id: 'n2', id: 't2' }];
+      a.tasks = [{ ...early, status: 'APPROVED' }, ...(reached ? [{ open_id: '', status: 'APPROVED', node_name: '办理', node_id: 'n2', id: 't2' }] : [])];
       a.timeline = [{ type: 'PASS', open_id: 'ou_alice', task_id: 't1', create_time: String(Date.now()) }, { type: 'AUTO_PASS', open_id: '', task_id: 't2', create_time: String(Date.now()) }];
       a.status = 'APPROVED'; await poll(env);
-      assert.deepEqual(members(env, 'aaaaaaa1'), ['owner', []], handleNode);
+      assert.deepEqual(members(env, 'aaaaaaa1'), ['owner', []], String(reached));
       const ok = ask(env, 'daily', [env.carol]), b = env.fake.approvals.get(ok)!;
       b.tasks = [{ ...early, status: 'APPROVED' }, { open_id: 'ou_alice', status: 'PENDING', node_name: '办理', node_id: 'n2', id: 't2' }]; await poll(env);
       b.tasks[1].status = 'APPROVED'; b.timeline = [{ type: 'PASS', open_id: 'ou_alice', task_id: 't2', create_time: String(Date.now()) }];
       b.status = 'APPROVED'; await poll(env);
-      assert.deepEqual(members(env, 'aaaaaaa1'), handleNode === 'n2' ? ['people', ['on_carol']] : ['owner', []]);
+      assert.deepEqual(members(env, 'aaaaaaa1'), ['people', ['on_carol']]);
     } finally { await env.close(); }
   }
 });
