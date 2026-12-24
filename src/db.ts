@@ -894,6 +894,12 @@ export class Store {
       .map(r => ({ ...this.getRun(String(r.id))!, commandName: String(r.command_name ?? r.command_id), scheduleId: (r.schedule_id as string) ?? null }));
   }
 
+  /** A person's latest finished run of any of these versions, started by themselves or by their schedule (not by a page or an agent). */
+  lastRunOf(unionId: string, commandIds: string[]): RunRow | undefined {
+    const r = this.db.prepare(`SELECT id FROM runs WHERE caller_union_id = ? AND command_id IN (${commandIds.map(() => '?').join(',')}) AND channel IN ('web','bot','schedule') AND status IN ('ok','failed') ORDER BY started_at DESC LIMIT 1`).get(unionId, ...commandIds) as { id: string } | undefined;
+    return r && this.getRun(r.id);
+  }
+
   setRunSchedule(runId: string, scheduleId: string): void {
     this.db.prepare('UPDATE runs SET schedule_id = ? WHERE id = ?').run(scheduleId, runId);
   }

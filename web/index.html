@@ -217,6 +217,27 @@ summary .more { position: absolute; right: 4px; top: 50%; transform: translateY(
 summary:hover .more, summary .more.on { visibility: visible; }
 summary .more:hover, summary .more.on { background: var(--line); color: var(--ink); }
 summary:has(.more):hover .count, summary:has(.more.on) .count { visibility: hidden; }
+/* An app: parameters in a row, each with its name above; a line that something is still to do; the windows of its ⋮ menu. */
+.params { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; max-width: 960px; margin-bottom: 16px; }
+.params label, .dlg label:not(.tick), .move label { display: block; font-size: 13px; color: var(--body-ink); }
+.params input, .params select, .dlg input:not([type=checkbox]), .dlg select, .move input, .move select { display: block; width: 100%; height: 40px; margin-top: 6px; padding: 0 12px; font: inherit; font-size: 14px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--bg); color: var(--ink); }
+.move label { max-width: 360px; margin-bottom: 16px; }
+.app-desc { margin: 12px 0 20px; }
+.app-desc:empty { margin: 0 0 20px; }
+.remind { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 16px; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--accent-soft); font-size: 13px; }
+.remind .btn.small { height: 32px; padding: 0 14px; }
+.res-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 10px; }
+dialog.dlg { width: min(520px, 92vw); padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+dialog.dlg:has(.diff) { width: min(880px, 94vw); }
+dialog.dlg::backdrop { background: rgba(0,0,0,.35); }
+.dlg h2 { margin: 0; padding: 20px 24px 4px; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.dlg .in { max-height: 62vh; overflow: auto; padding: 10px 24px 4px; font-size: 14px; }
+.dlg .in p { margin: 0 0 14px; } .dlg .in label { margin-bottom: 14px; }
+.dlg label.tick { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.dlg .kv { margin: 0 0 14px; gap: 9px 12px; }
+.dlg .in .dlg-err { margin: 0; color: var(--warn); font-size: 13px; }
+.dlg .ft { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 24px 20px; }
+.dlg .btn { padding: 9px 22px; font-size: 13px; letter-spacing: .3px; text-transform: none; }
 .dir-edit { flex: 1; min-width: 0; font: inherit; font-weight: 400; padding: 3px 6px; border: 1px solid var(--accent); background: var(--panel); color: var(--ink); }
 .dir-new-row { display: flex; padding: 5px 8px 5px 20px; margin-left: 13px; border-left: 2px solid var(--line); }
 .menu { position: fixed; z-index: 50; min-width: 168px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.12); padding: 4px 0; font-size: 13px; }
@@ -303,6 +324,8 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 /* ---- Light / dark switch ---- */
 .themebtn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; background: none; border: 1px solid transparent; color: var(--muted); cursor: pointer; letter-spacing: 0; }
 .themebtn:hover, .themebtn:focus-visible { background: none; color: var(--ink); border-color: var(--line); outline: none; }
+.langbtn { font-size: 13px; }
+.chip.ex { text-transform: none; letter-spacing: 0; }
 .themebtn svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.6; fill: none; }
 .themebtn .i-sun, :root[data-theme="dark"] .themebtn .i-moon { display: none; }
 :root[data-theme="dark"] .themebtn .i-sun { display: inline; }
@@ -398,10 +421,11 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 <header>
   <img src="/logo.svg" alt="">
   <span class="brand">Amber</span>
-  <span class="who"><button class="themebtn" id="themebtn" type="button" title="切换浅色 / 深色"><svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9z"/></svg><svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6 16 16M4 16l1.4-1.4M14.6 5.4 16 4"/></svg></button><a class="doclink" href="/docs" target="_blank" rel="noopener">文档</a><span id="who" class="who-inner"></span></span>
+  <span class="who"><button class="themebtn" id="themebtn" type="button" title="切换浅色 / 深色"><svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9z"/></svg><svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6 16 16M4 16l1.4-1.4M14.6 5.4 16 4"/></svg></button><button class="themebtn langbtn" id="langbtn" type="button"></button><a class="doclink" href="/docs" target="_blank" rel="noopener">文档</a><span id="who" class="who-inner"></span></span>
 </header>
 <main id="app"><p class="note" style="padding:16px">加载中……</p></main>
 <template id="landing">__LANDING__</template>
+<script>/*__I18N__*/</script>
 <script>
 // Light / dark: light unless this browser chose dark. Pages that draw with JS listen for "amber-theme".
 document.getElementById('themebtn').addEventListener('click', () => {
@@ -410,12 +434,26 @@ document.getElementById('themebtn').addEventListener('click', () => {
   try { localStorage.setItem('amber-theme', dark ? 'dark' : 'light'); } catch {}
   document.dispatchEvent(new Event('amber-theme'));
 });
+document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-CN';
+document.getElementById('themebtn').title = tr`切换浅色 / 深色`;
+document.querySelector('.doclink').textContent = tr`文档`;
+document.querySelector('#app .note').textContent = tr`加载中……`;
+{
+  const b = document.getElementById('langbtn');
+  b.textContent = LANG === 'en' ? '中文' : 'EN';
+  b.title = LANG === 'en' ? '切换到中文' : 'Switch to English';
+  // The page is read again in the other language; what is typed in parameters and which folders are open come back (see TYPED).
+  b.addEventListener('click', () => {
+    try { localStorage.setItem('amber-lang', LANG === 'en' ? 'zh' : 'en'); sessionStorage.setItem('amber-keep', JSON.stringify({ typed: [...TYPED], open: [...OPEN] })); } catch {}
+    location.reload();
+  });
+}
 const FEISHU = '__FEISHU_CHAT_LINK__';
 const app = document.getElementById('app');
 const whoEl = document.getElementById('who');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtTime = t => { const d = new Date(t); return `${d.getMonth() + 1}-${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-const CH = { bot: '飞书', web: '网站', agent: 'agent', schedule: '定时', page: '页面', 'bot.trial': '试运行', 'agent.trial': '试运行' };
+const CH = { bot: tr`飞书`, web: tr`网站`, agent: 'agent', schedule: tr`定时`, page: tr`页面`, 'bot.trial': tr`试运行`, 'agent.trial': tr`试运行` };
 
 // Logged out: the landing page (web/landing.html, filled in by the server), with the way in (log in from Feishu) up top.
 function loginView() {
@@ -426,18 +464,19 @@ function loginView() {
 
 async function post(path, body) {
   const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({ ok: false, message: '服务器返回异常' }));
-  if (r.status === 401) { loginView(); throw new Error('请重新登录'); }
+  const j = await r.json().catch(() => ({ ok: false, message: tr`服务器返回异常` }));
+  if (r.status === 401) { loginView(); throw new Error(tr`请重新登录`); }
+  if (j.message) j.message = say(j.message, j.error);
   return j;
 }
 
 // ---- output rendering: Markdown + ```table + ```vega-lite (the same content the Feishu card shows)
 function tableHtml(src) {
-  let t; try { t = JSON.parse(src); } catch { return '<p class="note">（表格格式不正确）</p>'; }
-  if (!Array.isArray(t.columns) || !Array.isArray(t.rows)) return '<p class="note">（表格格式不正确）</p>';
+  let t; try { t = JSON.parse(src); } catch { return `<p class="note">${tr`（表格格式不正确）`}</p>`; }
+  if (!Array.isArray(t.columns) || !Array.isArray(t.rows)) return `<p class="note">${tr`（表格格式不正确）`}</p>`;
   const head = t.columns.map(c => `<th>${esc(c.label ?? c.name)}</th>`).join('');
   const body = t.rows.map(r => '<tr>' + t.columns.map(c => `<td class="${c.type === 'number' ? 'num' : ''}">${esc(r[c.name] ?? '')}</td>`).join('') + '</tr>').join('');
-  const more = Number.isFinite(t.total) && t.total > t.rows.length ? `<p class="note">共 ${t.total} 行，这里显示 ${t.rows.length} 行</p>` : '';
+  const more = Number.isFinite(t.total) && t.total > t.rows.length ? `<p class="note">${tr`共 ${t.total} 行，这里显示 ${t.rows.length} 行`}</p>` : '';
   return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>${more}`;
 }
 
@@ -497,12 +536,12 @@ function renderOutput(el, md) {
     last = m.index + m[0].length;
   }
   text(md.slice(last));
-  el.innerHTML = html || '<p class="note">（没有输出）</p>';
+  el.innerHTML = html || `<p class="note">${tr`（没有输出）`}</p>`;
   el.querySelectorAll('[data-chart]').forEach(div => {
-    if (typeof vegaEmbed !== 'function') { div.innerHTML = '<p class="note">（图表组件没有加载成功，请刷新页面）</p>'; return; }
+    if (typeof vegaEmbed !== 'function') { div.innerHTML = `<p class="note">${tr`（图表组件没有加载成功，请刷新页面）`}</p>`; return; }
     let spec;
     const c = charts[Number(div.dataset.chart)];
-    try { spec = JSON.parse(c.src); } catch { div.innerHTML = '<p class="note">（图表格式不正确）</p>'; return; }
+    try { spec = JSON.parse(c.src); } catch { div.innerHTML = `<p class="note">${tr`（图表格式不正确）`}</p>`; return; }
     const title = typeof spec.title === 'string' ? spec.title : spec.title?.text;
     if (title && c.above && title.trim() === c.above) delete spec.title;
     spec = withValueLabels(spec);
@@ -529,14 +568,14 @@ const chartConfig = () => {
   };
 };
 const embedChart = div => {
-  try { vegaEmbed(div, div._spec, { actions: false, renderer: 'svg', config: chartConfig() }).catch(() => { div.innerHTML = '<p class="note">（图表无法显示）</p>'; }); }
-  catch { div.innerHTML = '<p class="note">（图表无法显示）</p>'; }
+  try { vegaEmbed(div, div._spec, { actions: false, renderer: 'svg', config: chartConfig() }).catch(() => { div.innerHTML = `<p class="note">${tr`（图表无法显示）`}</p>`; }); }
+  catch { div.innerHTML = `<p class="note">${tr`（图表无法显示）`}</p>`; }
 };
 document.addEventListener('amber-theme', () => document.querySelectorAll('.chart').forEach(d => { if (d._spec) embedChart(d); }));
 
 function showOutput(el, r, meta) {
   el.className = 'output' + (r.ok ? '' : ' err');
-  if (!r.ok) { el.textContent = '❌ ' + (r.message || r.error || '执行失败'); return; }
+  if (!r.ok) { el.textContent = '❌ ' + (say(r.message) || r.error || tr`执行失败`); return; }
   const body = document.createElement('div');
   renderOutput(body, r.markdown || '');
   el.innerHTML = '';
@@ -555,11 +594,11 @@ const ITEMS = new Map();  // key -> { kind, c?, scope?, where?, s?, r? }
 const LAST = new Map();   // command key -> last result shown this page session
 
 function scopeName(scope) {
-  if (scope === 'p2p') return '我的私聊';
-  if (scope === 'center') return '报表中心';
-  if (scope === 'global') return '全局应用';
+  if (scope === 'p2p') return tr`我的私聊`;
+  if (scope === 'center') return tr`报表中心`;
+  if (scope === 'global') return tr`全局应用`;
   const g = DATA.groups.find(x => 'group:' + x.chatId === scope);
-  return g ? `群：${g.name}` : scope;
+  return g ? tr`群：${g.name}` : scope;
 }
 
 function cmdLeaf(c, scope) {
@@ -568,16 +607,16 @@ function cmdLeaf(c, scope) {
   // The 开发版 of a live app has no row of its own: opened from the live one, and not remembered in the address.
   if (c.devView && !ITEMS.has('dev:' + c.devView.id)) ITEMS.set('dev:' + c.devView.id, { kind: 'cmd', c: c.devView, scope: c.devView.scope, live: key });
   return `<div class="leaf" data-key="${esc(key)}" data-search="${esc((c.name + ' ' + (c.description || '') + ' ' + (c.folder || '')).toLowerCase())}">
-    <span class="name">${esc(c.name)}</span>${c.dev ? '<span class="chip warn">开发版</span>' : ''}${c.listed ? '<span class="chip accent">已上架</span>' : ''}${c.installed ? '<span class="chip">来自 Store</span>' : ''}${c.orphan ? '<span class="chip warn">创建人已离群</span>' : ''}${c.options.confirm ? '<span class="chip warn">需确认</span>' : ''}${moreBtn(key)}</div>`;
+    <span class="name">${esc(c.name)}</span>${c.dev ? `<span class="chip warn">${tr`开发版`}</span>` : ''}${c.listed ? `<span class="chip accent">${tr`已上架`}</span>` : ''}${c.installed ? `<span class="chip">${tr`来自 Store`}</span>` : ''}${c.orphan ? `<span class="chip warn">${tr`创建人已离群`}</span>` : ''}${c.options.confirm ? `<span class="chip warn">${tr`需确认`}</span>` : ''}${moreBtn(key)}</div>`;
 }
 
 // A schedule sits under the command it runs: the command is "what", the schedule is "when".
 function schLeaf(s, scope, orphan) {
   const key = 's:' + s.id;
   ITEMS.set(key, { kind: 'sch', s, scope });
-  const state = s.status === 'active' ? '运行中' : '已暂停';
+  const state = s.status === 'active' ? tr`运行中` : tr`已暂停`;
   return `<div class="leaf sch ${orphan ? '' : 'child'}" data-key="${esc(key)}" data-search="${esc(s.command.toLowerCase())}">
-    <span class="clock">⏰</span><span class="name">${orphan ? esc(s.command) + ' · ' : ''}${esc(s.rule.replace(/（.*）/, ''))}</span>
+    <span class="clock">⏰</span><span class="name">${orphan ? esc(s.command) + ' · ' : ''}${esc(say(s.rule).replace(/（.*）| \(.*\)$/, ''))}</span>
     <span class="state ${s.status}">${state}</span></div>`;
 }
 
@@ -585,13 +624,13 @@ function schLeaf(s, scope, orphan) {
 // is redrawn after an action.
 const OPEN = new Set();
 let searching = false;
-const moreBtn = key => `<button type="button" class="more" data-more="${esc(key)}" title="更多" aria-label="更多">⋮</button>`;
+const moreBtn = key => `<button type="button" class="more" data-more="${esc(key)}" title="${tr`更多`}" aria-label="${tr`更多`}">⋮</button>`;
 const node = (id, summary, inner) => `<details class="node" data-node="${esc(id)}"${OPEN.has(id) ? ' open' : ''}><summary>${summary}</summary>${inner}</details>`;
 
 function pageLeaf(pg, scope) {
   const key = 'pg:' + (scope === 'center' ? 'c:' : '') + pg.id;   // a page can be in its group and in 报表中心 too
   ITEMS.set(key, { kind: 'page', pg, scope });
-  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="chip">页面</span>${moreBtn(key)}</div>`;
+  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="chip">${tr`页面`}</span>${moreBtn(key)}</div>`;
 }
 
 // The ⋮ of a folder, or of the tree it is made in (path '').
@@ -622,7 +661,7 @@ function filed(scope, entries, dirs = [], can = false, keep = []) {
     at.items.push(e.html);
   }
   const draw = (at, path) => [...at.subs.entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh'))
-    .map(([name, sub]) => node(scope + '/' + path + name, `<span class="fold">${esc(name)}</span><span class="count">${sub.n}</span>${can ? dirMore(scope, path + name, !keep.includes(path + name)) : ''}`, draw(sub, path + name + '/') || '<div class="empty-leaf">空目录</div>')).join('') + at.items.join('');
+    .map(([name, sub]) => node(scope + '/' + path + name, `<span class="fold">${esc(name)}</span><span class="count">${sub.n}</span>${can ? dirMore(scope, path + name, !keep.includes(path + name)) : ''}`, draw(sub, path + name + '/') || `<div class="empty-leaf">${tr`空目录`}</div>`)).join('') + at.items.join('');
   return draw(root, '');
 }
 
@@ -632,85 +671,85 @@ function folder(title, scope, cmds, schs, pages = [], dirs = [], can = false, ke
   const inner = (cmds.length || pages.length || dirs.length ? filed(scope, [
     ...cmds.map(c => ({ folder: c.folder, html: cmdLeaf(c, scope) + schs.filter(s => s.commandId === c.id).map(s => schLeaf(s, scope, false)).join('') })),
     ...pages.map(pg => ({ folder: pg.folder, html: pageLeaf(pg, scope) })),
-  ], dirs, can, keep) : '<div class="empty-leaf">还没有应用</div>') + orphans.map(s => schLeaf(s, scope, true)).join('');
+  ], dirs, can, keep) : `<div class="empty-leaf">${tr`还没有应用`}</div>`) + orphans.map(s => schLeaf(s, scope, true)).join('');
   return node(scope, `${esc(title)}<span class="count">${cmds.length + pages.length}</span>${can ? dirMore(scope, '') : ''}`, inner);
 }
 
 // Where an app or a page is filed, for those who may not change it.
-const folderBox = cur => `<div class="box"><h3>目录</h3><p>${cur ? esc(cur) : '最外层'}</p></div>`;
+const folderBox = cur => `<div class="box"><h3>${tr`目录`}</h3><p>${cur ? esc(cur) : tr`最外层`}</p></div>`;
 
 function renderTree() {
   ITEMS.clear();
   const o = DATA;
-  let html = '<input class="search" id="q" placeholder="搜索应用">';
-  if (o.membershipUnknown) html += '<div class="banner">Amber 暂时无法读取群成员，群里的应用先不显示。</div>';
+  let html = `<input class="search" id="q" placeholder="${tr`搜索应用`}">`;
+  if (o.membershipUnknown) html += `<div class="banner">${tr`Amber 暂时无法读取群成员，群里的应用先不显示。`}</div>`;
   // 报表中心: folders admins keep outside any group; reports shared with you that their creators filed there.
   if (o.center && (o.center.pages.length || o.center.dirs.length)) {
-    html += node('center', `报表中心<span class="count">${o.center.pages.length}</span>${o.isAdmin ? dirMore('center', '') : ''}`,
-      filed('center', o.center.pages.map(pg => ({ folder: pg.folder, html: pageLeaf(pg, 'center') })), o.center.dirs, o.isAdmin) || '<div class="empty-leaf">还没有报表</div>');
+    html += node('center', `${tr`报表中心`}<span class="count">${o.center.pages.length}</span>${o.isAdmin ? dirMore('center', '') : ''}`,
+      filed('center', o.center.pages.map(pg => ({ folder: pg.folder, html: pageLeaf(pg, 'center') })), o.center.dirs, o.isAdmin) || `<div class="empty-leaf">${tr`还没有报表`}</div>`);
   }
-  html += folder('我的私聊', 'p2p', o.p2p.commands, o.p2p.schedules, o.p2p.pages || [], o.p2p.dirs || [], true);
+  html += folder(tr`我的私聊`, 'p2p', o.p2p.commands, o.p2p.schedules, o.p2p.pages || [], o.p2p.dirs || [], true);
   const groupApps = o.groups.reduce((n, g) => n + g.commands.length + (g.pages || []).length, 0);
-  html += node('groups', `我的群聊<span class="count">${groupApps}</span>`,
-    o.groups.map(g => folder(g.name, 'group:' + g.chatId, g.commands, g.schedules, g.pages || [], g.dirs || [], !g.outside, g.keepDirs || [])).join('') || '<div class="empty-leaf">还没有群里的应用</div>');
-  html += folder('全局应用', 'global', o.global, []);
+  html += node('groups', `${tr`我的群聊`}<span class="count">${groupApps}</span>`,
+    o.groups.map(g => folder(g.name, 'group:' + g.chatId, g.commands, g.schedules, g.pages || [], g.dirs || [], !g.outside, g.keepDirs || [])).join('') || `<div class="empty-leaf">${tr`还没有群里的应用`}</div>`);
+  html += folder(tr`全局应用`, 'global', o.global, []);
   if (STORE && STORE.ok) {
     html += node('store', `Amber Store<span class="count">${STORE.apps.length}</span>`, STORE.apps.map(a => {
       const key = 'a:' + a.id;
       ITEMS.set(key, { kind: 'app', a });
-      return `<div class="leaf" data-key="${esc(key)}" data-search="${esc((a.name + ' ' + (a.description || '')).toLowerCase())}"><span class="name">${esc(a.name)}</span>${a.status === 'delisted' ? '<span class="chip warn">已下架</span>' : `<span class="sub">v${esc(a.version)}</span>`}</div>`;
-    }).join('') || '<div class="empty-leaf">还没有上架的应用</div>');
+      return `<div class="leaf" data-key="${esc(key)}" data-search="${esc((a.name + ' ' + (a.description || '')).toLowerCase())}"><span class="name">${esc(a.name)}</span>${a.status === 'delisted' ? `<span class="chip warn">${tr`已下架`}</span>` : `<span class="sub">v${esc(a.version)}</span>`}</div>`;
+    }).join('') || `<div class="empty-leaf">${tr`还没有上架的应用`}</div>`);
   }
   // 系统管理 (admins): executors, settings and the audit log under one menu.
   if (o.isAdmin) {
     let admin = '';
     if (o.executors) {
-      const ST = { pending: '待批准', approved: '已批准', rejected: '已拒绝', revoked: '已撤销' };
+      const ST = { pending: tr`待批准`, approved: tr`已批准`, rejected: tr`已拒绝`, revoked: tr`已撤销` };
       const pending = o.executors.filter(e => e.status === 'pending').length;
-      admin += node('executors', `执行端${pending ? '<span class="chip warn">待批准</span>' : ''}<span class="count">${o.executors.length}</span>`, o.executors.map(e => {
+      admin += node('executors', `${tr`执行端`}${pending ? `<span class="chip warn">${tr`待批准`}</span>` : ''}<span class="count">${o.executors.length}</span>`, o.executors.map(e => {
         const key = 'e:' + e.id;
         ITEMS.set(key, { kind: 'exe', e });
-        const state = e.status === 'approved' ? (e.online ? '在线' : '离线') : ST[e.status] || e.status;
-        return `<div class="leaf" data-key="${esc(key)}" data-search="${esc(e.name)}"><span class="dot ${e.status === 'approved' ? (e.online ? 'ok' : 'failed') : 'running'}"></span><span class="name">${esc(e.name)}</span>${e.status === 'pending' ? '<span class="chip warn">待批准</span>' : `<span class="sub">${esc(state)}</span>`}</div>`;
-      }).join('') || '<div class="empty-leaf">还没有执行端登记</div>');
+        const state = e.status === 'approved' ? (e.online ? tr`在线` : tr`离线`) : ST[e.status] || e.status;
+        return `<div class="leaf" data-key="${esc(key)}" data-search="${esc(e.name)}"><span class="dot ${e.status === 'approved' ? (e.online ? 'ok' : 'failed') : 'running'}"></span><span class="name">${esc(e.name)}</span>${e.status === 'pending' ? `<span class="chip warn">${tr`待批准`}</span>` : `<span class="sub">${esc(state)}</span>`}</div>`;
+      }).join('') || `<div class="empty-leaf">${tr`还没有执行端登记`}</div>`);
     }
     if (SETTINGS && SETTINGS.ok) {
       ITEMS.set('set:card-footer', { kind: 'set' });
       ITEMS.set('set:run-limits', { kind: 'set-limits' });
       ITEMS.set('set:allow-hosts', { kind: 'set-hosts' });
       if (SETTINGS.assistant) ITEMS.set('set:assistant', { kind: 'set-assist' });
-      admin += node('settings', '系统设置', '<div class="leaf" data-key="set:run-limits" data-search="运行限制 时限 并发"><span class="name">运行限制</span></div><div class="leaf" data-key="set:allow-hosts" data-search="网络白名单 代理 域名"><span class="name">网络白名单</span></div><div class="leaf" data-key="set:card-footer" data-search="卡片页脚 footer"><span class="name">卡片页脚</span></div>' + (SETTINGS.assistant ? '<div class="leaf" data-key="set:assistant" data-search="智能引导 大模型 自然语言"><span class="name">智能引导</span></div>' : ''));
+      admin += node('settings', tr`系统设置`, `<div class="leaf" data-key="set:run-limits" data-search="运行限制 时限 并发"><span class="name">${tr`运行限制`}</span></div><div class="leaf" data-key="set:allow-hosts" data-search="网络白名单 代理 域名"><span class="name">${tr`网络白名单`}</span></div><div class="leaf" data-key="set:card-footer" data-search="卡片页脚 footer"><span class="name">${tr`卡片页脚`}</span></div>` + (SETTINGS.assistant ? `<div class="leaf" data-key="set:assistant" data-search="智能引导 大模型 自然语言"><span class="name">${tr`智能引导`}</span></div>` : ''));
     }
     if (o.allPages) {
       // Every page app, wherever it is: who made it, where, and how much it is used.
-      admin += node('all-pages', `页面应用<span class="count">${o.allPages.length}</span>`, o.allPages.map(pg => {
+      admin += node('all-pages', `${tr`页面应用`}<span class="count">${o.allPages.length}</span>`, o.allPages.map(pg => {
         const key = 'apg:' + pg.id, u = pg.usage;
         ITEMS.set(key, { kind: 'page', pg, scope: pg.where });
-        return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + pg.owner + ' ' + (pg.chatName || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="sub">${esc(pg.owner)} · 调用 ${u ? u.calls : 0}</span>${moreBtn(key)}</div>`;
-      }).join('') || '<div class="empty-leaf">还没有页面</div>');
+        return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + pg.owner + ' ' + (pg.chatName || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="sub">${tr`${esc(pg.owner)} · 调用`} ${u ? u.calls : 0}</span>${moreBtn(key)}</div>`;
+      }).join('') || `<div class="empty-leaf">${tr`还没有页面`}</div>`);
     }
     // Always there: 报表中心's folders are kept here even when the admin is in no group.
     ITEMS.set('dirs', { kind: 'dirs' });
-    admin += '<div class="leaf" data-key="dirs" data-search="目录管理 文件夹"><span class="name">目录管理</span></div>';
+    admin += `<div class="leaf" data-key="dirs" data-search="目录管理 文件夹"><span class="name">${tr`目录管理`}</span></div>`;
     ITEMS.set('audit', { kind: 'audit' });
-    admin += '<div class="leaf" data-key="audit" data-search="审计日志 audit"><span class="name">审计日志</span></div>';
-    if (TRIG && TRIG.others) { ITEMS.set('tg:all', { kind: 'tg-all' }); admin += `<div class="leaf" data-key="tg:all" data-search="所有触发器"><span class="name">所有人的触发器</span><span class="sub">${TRIG.others.length}</span></div>`; }
+    admin += `<div class="leaf" data-key="audit" data-search="审计日志 audit"><span class="name">${tr`审计日志`}</span></div>`;
+    if (TRIG && TRIG.others) { ITEMS.set('tg:all', { kind: 'tg-all' }); admin += `<div class="leaf" data-key="tg:all" data-search="所有触发器"><span class="name">${tr`所有人的触发器`}</span><span class="sub">${TRIG.others.length}</span></div>`; }
     const pendingAll = (o.executors || []).some(e => e.status === 'pending');
-    html += node('admin', `系统管理${pendingAll ? '<span class="chip warn">待批准</span>' : ''}`, admin);
+    html += node('admin', tr`系统管理${pendingAll ? `<span class="chip warn">${tr`待批准`}</span>` : ''}`, admin);
   }
   if (TRIG && TRIG.ok) {
     ITEMS.set('tg:new', { kind: 'tg-new' });
-    html += node('triggers', `我的触发器<span class="count">${TRIG.triggers.length}</span>`, TRIG.triggers.map(t => {
+    html += node('triggers', `${tr`我的触发器`}<span class="count">${TRIG.triggers.length}</span>`, TRIG.triggers.map(t => {
       const key = 'tg:' + t.id;
       ITEMS.set(key, { kind: 'tg', t });
-      return `<div class="leaf" data-key="${esc(key)}" data-search="${esc((t.name + ' ' + t.onLabel).toLowerCase())}"><span class="dot ${t.status === 'active' ? 'ok' : 'failed'}"></span><span class="name">${esc(t.name)}</span><span class="sub">${t.status === 'active' ? esc(t.onLabel) : '已暂停'}</span></div>`;
-    }).join('') + '<div class="leaf" data-key="tg:new" data-search="新建触发器"><span class="name">＋ 新建触发器</span></div>');
+      return `<div class="leaf" data-key="${esc(key)}" data-search="${esc((t.name + ' ' + t.onLabel).toLowerCase())}"><span class="dot ${t.status === 'active' ? 'ok' : 'failed'}"></span><span class="name">${esc(t.name)}</span><span class="sub">${t.status === 'active' ? esc(t.onLabel) : tr`已暂停`}</span></div>`;
+    }).join('') + `<div class="leaf" data-key="tg:new" data-search="新建触发器"><span class="name">${tr`＋ 新建触发器`}</span></div>`);
   }
-  html += node('runs', `最近运行<span class="count">${RUNS.length}</span>`, RUNS.map(r => {
+  html += node('runs', `${tr`最近运行`}<span class="count">${RUNS.length}</span>`, RUNS.map(r => {
     const key = 'r:' + r.id;
     ITEMS.set(key, { kind: 'run', r });
     return `<div class="leaf" data-key="${esc(key)}" data-search="${esc(r.command.toLowerCase())}"><span class="dot ${esc(r.status)}"></span><span class="name">${esc(r.command)}</span><span class="sub">${fmtTime(r.startedAt)} · ${esc(CH[r.channel] || r.channel)}</span></div>`;
-  }).join('') || '<div class="empty-leaf">还没有运行记录</div>');
+  }).join('') || `<div class="empty-leaf">${tr`还没有运行记录`}</div>`);
   document.getElementById('tree').innerHTML = html;
   document.querySelectorAll('#tree details.node').forEach(d => d.addEventListener('toggle', () => {
     if (searching) return;   // opened by a search, not by the reader
@@ -738,7 +777,7 @@ function select(key, push = true) {
   if (push) history.replaceState(null, '', '#' + encodeURIComponent(key));
   app.classList.add('detail');
   if (it.kind !== 'page') document.getElementById('pane').classList.remove('viewing');
-  if (it.kind === 'cmd') PGSEC === 'folder' && it.c.canManage ? cmdMovePane(it) : cmdPane(key, it);
+  if (it.kind === 'cmd') cmdPane(key, it);
   else if (it.kind === 'sch') schPane(it);
   else if (it.kind === 'exe') exePane(it);
   else if (it.kind === 'app') appPane(it);
@@ -756,7 +795,7 @@ function select(key, push = true) {
   else runPane(it);
 }
 
-const backBtn = '<button class="back btn small" data-back="1">← 返回列表</button>';
+const backBtn = `<button class="back btn small" data-back="1">${tr`← 返回列表`}</button>`;
 
 function welcome() {
   SEL = null;
@@ -764,22 +803,27 @@ function welcome() {
   markSelected();
   app.classList.remove('detail');
   const n = DATA.p2p.commands.length + DATA.global.length + DATA.groups.reduce((a, g) => a + g.commands.length, 0);
-  document.getElementById('pane').innerHTML = `<div class="welcome"><h2>选择左侧的一个应用</h2>
-    <p>你一共可以使用 ${n} 个应用。选中后在这里填参数、以你本人的身份执行，结果显示在下方，和在飞书里看到的是同一份内容。</p>
-    <p>需要确认的应用要点两次按钮；允许定时的应用可以在「定时」页创建定时任务。</p></div>`;
+  document.getElementById('pane').innerHTML = `<div class="welcome"><h2>${tr`选择左侧的一个应用`}</h2>
+    <p>${tr`你一共可以使用 ${n} 个应用。选中后在这里填参数、以你本人的身份执行，结果显示在下方，和在飞书里看到的是同一份内容。`}</p>
+    <p>${tr`需要确认的应用要点两次按钮；允许定时的应用可以在「定时」页创建定时任务。`}</p></div>`;
 }
 
-function paramInputs(c) {
-  return c.params.map(p => `<div class="field"><label>${esc(p.label)}${p.required ? ' *' : ''}</label>
-    <input name="${esc(p.name)}" ${p.type === 'integer' ? 'inputmode="numeric"' : ''} value=""
-      placeholder="${p.fromCity ? '不填则用你的办公城市' : p.default ? '默认：' + esc(p.default) + '（不填就用它）' : p.required ? '必填' : '可不填'}"></div>`).join('');
+const TYPED = new Map();   // item key -> what was typed in its parameters
+try { const k = JSON.parse(sessionStorage.getItem('amber-keep') || '{}'); for (const [i, v] of k.typed || []) TYPED.set(i, v); for (const i of k.open || []) OPEN.add(i); sessionStorage.removeItem('amber-keep'); } catch {}
+document.addEventListener('input', e => { if (SEL && e.target.matches('#pane .params input[name]:not([name^="__"])')) TYPED.set(SEL, { ...TYPED.get(SEL), [e.target.name]: e.target.value }); });
+const AT_EXAMPLES = () => LANG === 'en' ? ['daily 09:00', 'weekdays 09:00', 'weekly mon 09:00', 'monthly 1 09:00', 'every 1h', 'every 2h', 'every 15m', 'every 5m'] : [tr`每天 09:00`, tr`工作日 09:00`, tr`每周一 09:00`, tr`每月 1 号 09:00`, tr`每小时`, tr`每 2 小时`, tr`每 15 分钟`, tr`每 5 分钟`];
+function paramInputs(c, key) {
+  if (!c.params.length) return '';
+  return `<div class="params">${c.params.map(p => `<label>${esc(p.label)}${p.required ? ' *' : ''}
+    <input name="${esc(p.name)}" ${p.type === 'integer' ? 'inputmode="numeric"' : ''} value="${esc(TYPED.get(key)?.[p.name] ?? '')}"
+      placeholder="${p.fromCity ? tr`不填则用你的办公城市` : p.default ? tr`默认：${esc(p.default)}` : p.required ? tr`必填` : tr`可不填`}"></label>`).join('')}</div>`;
 }
 
 // Which version the creator is looking at, like the bar above a page.
 function appVerBar(c) {
   const b = (op, label, cls = '') => `<button type="button" class="btn small ${cls}" data-appdev="${op}">${label}</button>`;
-  if (c.dev) return `<div class="app-ver dev"><b>开发版</b><span>${{ pending: '审核中，通过后生效', approved: '已通过审核，还没有发布', dev: '未发布，仅你可见' }[c.dev]}　·　操作的是真实数据　·　${fmtTime(c.devAt)} 修改</span>${c.dev === 'pending' ? '' : b('drop', '丢弃', 'line') + (c.dev === 'approved' ? b('golive', '发布') : b('submit', '提交审核'))}${c.hasLive ? b('close', '回到生产版') : ''}</div>`;
-  return c.devView ? `<div class="app-ver"><b>生产版</b><span>${c.devView.dev === 'pending' ? '有新版本正在审核' : '有未发布的改动'}，${fmtTime(c.devView.devAt)} 修改</span>${b('open', '打开开发版')}</div>` : '';
+  if (c.dev) return `<div class="app-ver dev">${tr`<b>开发版</b>`}<span>${{ pending: tr`审核中，通过后生效`, approved: tr`已通过审核，还没有发布`, dev: tr`未发布，仅你可见` }[c.dev]}　${tr`·　操作的是真实数据　·　${fmtTime(c.devAt)} 修改`}</span>${c.dev === 'pending' ? '' : b('drop', tr`丢弃`, 'line') + (c.dev === 'approved' ? b('golive', tr`发布`) : b('submit', tr`提交审核`))}${c.hasLive ? b('close', tr`回到生产版`) : ''}</div>`;
+  return c.devView ? `<div class="app-ver">${tr`<b>生产版</b>`}<span>${c.devView.dev === 'pending' ? tr`有新版本正在审核` : tr`有未发布的改动`}${tr`，${fmtTime(c.devView.devAt)} 修改`}</span>${b('open', tr`打开开发版`)}</div>` : '';
 }
 
 // 「⋮ › 移动」 of a folder: under another folder of the same tree, with everything in it. Only places it fits (3 levels).
@@ -789,80 +833,188 @@ function dirMovePane({ scope, path }) {
   const high = Math.max(...all.filter(p => p === path || p.startsWith(path + '/')).map(p => p.split('/').length)) - own + 1;
   const to = ['', ...all.sort()].filter(p => p === parent || (p !== path && !p.startsWith(path + '/') && (p ? p.split('/').length : 0) + high <= 3 && !all.includes(p ? p + '/' + name : name)));
   document.getElementById('pane').innerHTML = `${backBtn}
-    <div class="pane-head"><h1>${esc(name)}</h1><span class="chip">目录</span></div>
+    <div class="pane-head"><h1>${esc(name)}</h1><span class="chip">${tr`目录`}</span></div>
     <div class="where">${esc(scopeName(scope))} / ${esc(path)}</div>
-    <div class="box" style="margin-top:20px"><h3>移动到</h3><div class="field"><span class="examples"><select id="dir-move" style="max-width:300px">${to.map(p => `<option value="${esc(p)}"${p === parent ? ' selected' : ''}>${p ? esc(p.replace(/\//g, ' › ')) : '（最外层）'}</option>`).join('')}</select> <button type="button" class="btn small" data-dir-move="1">移动</button></span></div>
-    <p class="note">目录里的子目录、页面和应用一起移动，谁能使用不变。目录最多 3 层，放不下或已有同名目录的位置不会列出来。</p></div>`;
+    <div class="box" style="margin-top:20px"><h3>${tr`移动到`}</h3><div class="field"><span class="examples"><select id="dir-move" style="max-width:300px">${to.map(p => `<option value="${esc(p)}"${p === parent ? ' selected' : ''}>${p ? esc(p.replace(/\//g, ' › ')) : tr`（最外层）`}</option>`).join('')}</select> <button type="button" class="btn small" data-dir-move="1">${tr`移动`}</button></span></div>
+    <p class="note">${tr`目录里的子目录、页面和应用一起移动，谁能使用不变。目录最多 3 层，放不下或已有同名目录的位置不会列出来。`}</p></div>`;
 }
-// 「⋮ › 移动」 of an app.
-function cmdMovePane({ c, scope }) {
-  document.getElementById('pane').innerHTML = `${backBtn}
-    <div class="pane-head"><h1>${esc(c.name)}</h1></div>
-    <div class="where">${esc(scopeName(scope))}${c.folder ? ' / ' + esc(c.folder) : ''} · 应用 ${esc(c.id)}</div>
-    ${moveBox(c, scope)}`;
-}
+// An app opened: what it does, its parameters, the result. Everything else about it is in its ⋮ menu (appDo).
+const missingOf = c => [...(c.config || []).filter(x => x.required && x.value == null && x.default == null).map(x => x.label), ...(c.secretsOptional ? [] : (c.secrets || []).filter(x => !x.set).map(x => x.name))];
 function cmdPane(key, { c, scope }) {
   const pane = document.getElementById('pane');
-  const last = LAST.get(key);
+  const last = LAST.get(key), miss = c.canRun ? missingOf(c) : [];
+  const remind = (text, op, label) => `<div class="remind"><span>${text}</span>${op ? `<button type="button" class="btn small" data-app-op="${op}">${label}</button>` : ''}</div>`;
   pane.innerHTML = `${backBtn}
     <div class="pane-head"><h1>${esc(c.name)}</h1>
-      ${c.global ? '<span class="chip accent">全局</span>' : ''}${c.options.confirm ? '<span class="chip warn">执行前需确认</span>' : ''}${c.options.schedulable ? '<span class="chip">可定时</span>' : ''}</div>
-    <div class="where">${esc(scopeName(scope))}${c.folder ? ' / ' + esc(c.folder) : ''} · 应用 ${esc(c.id)}</div>
-    ${c.description ? `<div class="desc">${esc(c.description)}</div>` : '<div class="desc"></div>'}
+      ${c.global ? `<span class="chip accent">${tr`全局`}</span>` : ''}${c.options.confirm ? `<span class="chip warn">${tr`执行前需确认`}</span>` : ''}${c.options.schedulable ? `<span class="chip">${tr`可定时`}</span>` : ''}${c.listing ? `<span class="chip">${tr`上架审核中`}</span>` : ''}</div>
+    <div class="desc app-desc">${esc(c.description || '')}</div>
     ${appVerBar(c)}
+    ${c.orphan ? remind(tr`创建人已不在群里，现在没人能执行它。`, 'transfer', tr`转交应用`) : c.canRun ? '' : remind(tr`这是别人的应用：管理员可以查看和管理，不能执行。`)}
+    ${c.upgrade ? remind(tr`Amber Store 里有新版本：第 ${esc(c.upgrade.to)} 版，你现在用的是第 ${esc(c.upgrade.from)} 版。`, 'upgrade', tr`查看改动`) : ''}
     <div class="box">
-      ${c.canRun ? '' : `<p class="note">这是别人的应用：管理员可以查看代码、设置和下线，不能执行。</p>`}
-      ${c.canRun && c.larkUser ? '<div id="lark-auth" class="note">这个应用以你本人的飞书身份运行，正在读取你的飞书授权状态……</div>' : ''}
-      <div class="tabs">${c.canRun ? '<button class="on" data-tab="run">执行</button>' + (c.dev ? '' : '<button data-tab="sch">定时</button>') + '<button data-tab="code">代码</button>' + (c.hasVersions ? '<button data-tab="vers">版本历史</button>' : '') : '<button class="on" data-tab="code">代码</button>'}</div>
-      ${c.canRun ? '' : '<form data-form="code"><div id="src" class="note">读取中……</div></form>'}
-      ${!c.canRun ? '' : `<form data-form="run">${c.params.length ? paramInputs(c) : `<p class="note">${(c.config || []).length ? '执行时不用填参数（用页面底部的配置项）。' : '这个应用没有参数。'}</p>`}
-        ${c.options.confirm ? '<p class="note" style="color:var(--warn)">⚠️ 执行前需要确认：请核对参数，按钮要点两次。</p>' : ''}
-        <div class="actions"><button class="btn ${c.options.confirm ? 'danger' : 'primary'}" data-do="run">${c.options.confirm ? '确认执行' : '执行'}</button>
-          <span class="note">以你本人的身份执行</span></div></form>
-      ${c.options.schedulable ? `<form data-form="sch" style="display:none">${paramInputs(c)}
-        <div class="field"><label>时间</label><input name="__at" placeholder="例如：工作日 09:00"></div>
-        <div class="field"><label></label><span class="examples">常用写法（点一下填入）：${['每天 09:00', '工作日 09:00', '每周一 09:00', '每月 1 号 09:00', '每小时', '每 2 小时', '每 15 分钟', '每 5 分钟'].map(x => `<button type="button" class="chip ex" data-ex="${x}">${x}</button>`).join(' ')}<br><span class="note">分钟间隔只能是 5、10、15、20、30（最短 5 分钟）</span></span></div>
-        <div class="field"><label>时区</label><select name="__tz">${(DATA.timezones || []).map(z => `<option value="${esc(z.tz)}">${esc(z.label)}</option>`).join('')}</select></div>
-        <p class="note">每次都以你的身份自动执行；结果发到${scope.startsWith('group:') ? '这个群' : '你和 Amber 的私聊'}，没有输出时不发。</p>
-        <div class="actions"><button class="btn primary" data-do="sch">${c.options.confirm ? '确认并创建定时任务' : '创建定时任务'}</button></div>
-        <div class="sch-msg note" style="margin-top:8px"></div></form>` : `<form data-form="sch" style="display:none"><p class="note">这个应用审核时没有允许定时执行，所以不能在这里创建定时任务。<br>如需定时，请让你的 agent 提交一个打开「允许定时」的新版本（同名提交），审核通过后就能在这里创建。</p></form>`}
-      <form data-form="code" style="display:none"><div id="src" class="note">读取中……</div></form>
-      ${c.hasVersions ? '<form data-form="vers" style="display:none"><div id="pg-versions"><p class="note">加载中……</p></div></form>' : ''}`}
+      <div class="tabs">${c.canRun ? `<button class="on" data-tab="run">${tr`执行`}</button>` + (c.dev ? '' : `<button data-tab="sch">${tr`定时`}</button>`) + `<button data-tab="code">${tr`代码`}</button>` + (c.hasVersions ? `<button data-tab="vers">${tr`版本历史`}</button>` : '') : `<button class="on" data-tab="code">${tr`代码`}</button>`}</div>
+      ${c.canRun && c.larkUser ? `<div id="lark-auth" class="note">${tr`这个应用以你本人的飞书身份运行，正在读取你的飞书授权状态……`}</div>` : ''}
+      ${miss.length ? remind(`${tr`还不能执行，要先设置：<b>`}${miss.map(esc).join(tr`、`)}</b>${c.canManage ? '' : tr`。请联系创建人或管理员`}`, c.canManage && 'config', tr`去设置`) : ''}
+      ${c.canRun ? '' : `<form data-form="code"><div id="src" class="note">${tr`读取中……`}</div></form>`}
+      ${!c.canRun ? '' : `<form data-form="run">${c.params.length ? paramInputs(c, key) : `<p class="note">${tr`这个应用不用填参数。`}</p>`}
+        ${c.options.confirm ? `<p class="note" style="color:var(--warn)">${tr`⚠️ 执行前需要确认：请核对参数，按钮要点两次。`}</p>` : ''}
+        <div class="actions"><button class="btn ${c.options.confirm ? 'danger' : 'primary'}" data-do="run"${miss.length ? ' disabled' : ''}>${c.options.confirm ? tr`确认执行` : tr`执行`}</button>
+          <span class="note">${tr`以你本人的身份执行`}</span></div></form>
+      ${c.options.schedulable ? `<form data-form="sch" style="display:none">${paramInputs(c, key)}
+        <div class="params"><label>${tr`时间 *`}<input name="__at" placeholder="${tr`例如：工作日 09:00`}"></label>
+          <label>${tr`时区`}<select name="__tz">${(DATA.timezones || []).map(z => `<option value="${esc(z.tz)}">${esc(say(z.label))}</option>`).join('')}</select></label></div>
+        <p class="note">${tr`常用写法（点一下填入）：${AT_EXAMPLES().map(x => `<button type="button" class="chip ex" data-ex="${esc(x)}">${esc(x)}</button>`).join(' ')}<br>分钟间隔只能是 5、10、15、20、30。`}</p>
+        <p class="note">${scope.startsWith('group:') ? tr`每次都以你的身份自动执行，结果发到这个群，没有输出时不发。` : tr`每次都以你的身份自动执行，结果发到你和 Amber 的私聊，没有输出时不发。`}</p>
+        <div class="actions"><button class="btn primary" data-do="sch"${miss.length ? ' disabled' : ''}>${c.options.confirm ? tr`确认并创建定时任务` : tr`创建定时任务`}</button></div>
+        <div class="sch-msg note" style="margin-top:8px"></div></form>` : `<form data-form="sch" style="display:none"><p class="note">${tr`这个应用审核时没有允许定时执行，所以不能在这里创建定时任务。<br>如需定时，请让你的 agent 提交一个打开「允许定时」的新版本（同名提交），审核通过后就能在这里创建。`}</p></form>`}
+      <form data-form="code" style="display:none"><div id="src" class="note">${tr`读取中……`}</div></form>
+      ${c.hasVersions ? `<form data-form="vers" style="display:none"><div id="pg-versions"><p class="note">${tr`加载中……`}</p></div></form>` : ''}`}
     </div>
-    ${!c.canRun ? '' : `<div class="result-area"><h3 class="note" style="margin:0 0 8px">执行结果</h3>
-    <div class="output wait" id="out">${last ? '' : '还没有在这里执行过。'}</div></div>`}
-    ${(c.config || []).length ? `<div class="manage"><h3 class="note">配置项</h3>
-      <p class="note">这些值不用每次执行时填：在这里设置一次，以后每次执行（包括定时任务）都会自动带上，执行的人不能临时修改。${c.dev && c.hasLive ? '<b>和生产版共用，改了会同时影响生产版。</b>' : ''}${c.canManage ? '' : '<br>只有创建人或管理员可以设置。'}</p>
-      ${c.config.map(x => `<div class="field"><label>${esc(x.label)}${x.required ? ' *' : ''}</label><span class="examples">${c.canManage ? `<input data-config-input="${esc(x.name)}" ${x.type === 'integer' ? 'inputmode="numeric"' : ''} value="${esc(x.value ?? '')}" placeholder="${x.default != null ? '不填则用默认：' + esc(x.default) : x.required ? '必填' : '可不填'}"> <button type="button" class="btn small" data-config="${esc(x.name)}:set">保存</button>${x.value != null ? ` <button type="button" class="btn small" data-config="${esc(x.name)}:delete">清除</button>` : ''}<br>` : ''}<span class="note">${x.value != null ? '当前值：<code>' + esc(x.value) + '</code>' : x.default != null ? '未设置，使用默认值 <code>' + esc(x.default) + '</code>' : x.required ? '<span style="color:var(--warn)">未设置，设置之前这个应用不能执行</span>' : '未设置'}</span></span></div>`).join('')}
-    </div>` : ''}
-    ${(c.secrets || []).length ? `<div class="manage"><h3 class="note">密钥</h3>
-      <p class="note">这个应用运行时需要下面的密钥。值加密保存在 Amber 里，只交给这个应用使用，设置后不能再查看。${c.dev && c.hasLive ? '<b>和生产版共用，改了会同时影响生产版。</b>' : ''}${c.global ? '<br><b>这是全局应用，每个执行它的人都会用到同一份密钥</b>，请只填权限够用的凭证。' : ''}${c.canManage ? '' : '<br>只有创建人或管理员可以设置。'}</p>
-      ${c.secrets.map(x => `<div class="field"><label>${esc(x.name)}</label><span class="examples">${c.canManage ? `<input type="password" autocomplete="new-password" data-secret-input="${esc(x.name)}" placeholder="${x.set ? '留空不修改' : '填写值（至少 6 个字符）'}"> <button type="button" class="btn small" data-secret="${esc(x.name)}:set">保存</button>${x.set ? ` <button type="button" class="btn small" data-secret="${esc(x.name)}:delete">删除</button>` : ''}<br>` : ''}<span class="note">${x.set ? `已设置${x.last4 ? ' · 末尾 ' + esc(x.last4) : ''}` : '<span style="color:var(--warn)">未设置</span>'}</span></span></div>`).join('')}
-    </div>` : ''}
-    ${c.canClone ? `<div class="manage"><h3 class="note">复制给群成员</h3>
-      <p class="note">把这个应用复制一份给群里的另一个人。对方在飞书上点「接收」后，那一份就是他自己的应用：以他的身份执行，配置项会复制过去，密钥要他自己填；之后和你的这个互不影响。代码已经审核过，不用再审。</p>
-      <div class="field"><label>给</label><span class="examples"><select data-clone-to><option value="">读取群成员中……</option></select> <button type="button" class="btn small" data-clone="1">发送</button></span></div></div>` : ''}
-    ${c.orphan ? `<div class="manage"><h3 class="note">重新分配</h3>
-      <p class="note">这个应用的创建人已不在群里，现在没人能执行它。可以把它交给群里的另一个人：Amber 私聊发确认卡，对方点「接收」后成为创建人，原来的配置项和密钥保留；原来的定时任务由对方选择是否以他的身份重建。</p>
-      <div class="field"><label>交给</label><span class="examples"><select data-reassign-to><option value="">读取群成员中……</option></select> <button type="button" class="btn small" data-reassign="1">发送确认卡</button></span></div></div>` : ''}
-    ${c.listed || c.installed || c.listing || c.publishable ? `<div class="manage"><h3 class="note">Amber Store</h3>
-      ${c.upgrade ? `<p class="note"><b>有新版本：第 ${esc(c.upgrade.to)} 版</b>（你现在是第 ${esc(c.upgrade.from)} 版）。不会自动升级。</p><button class="btn" data-upgrade-diff="1">查看改动</button><div id="upgrade-box"></div>` : ''}
-      ${c.listed ? `<p class="note">这个应用已上架到 Amber Store${c.listed.status === 'delisted' ? '（已下架）' : ''}，别人可以安装自己的一份。它以后审核通过的新版本，会成为 Store 里的新版本。</p>` : ''}
-      ${c.installed ? `<p class="note">从 Amber Store 安装：「${esc(c.installed.name)}」第 ${esc(c.installed.version)} 版。</p>` : ''}
-      ${c.listing ? '<p class="note">上架申请正在审核中。</p>' : ''}
-      ${c.publishable ? '<p class="note">上架后，别人可以从 Amber Store 安装自己的一份，安装不再审批。上架要审核人审核一次。</p><button class="btn" data-publish="1">申请上架</button>' : ''}</div>` : ''}
-    ${c.canScope ? `<div class="manage"><h3 class="note">全局应用</h3>
-      <p class="note">${c.global ? '这是<b>全局应用</b>：Amber 所在的任何群和私聊都能使用，每个人以自己的身份执行。改回后只在创建它的群（或私聊）里可用。' : '现在只在创建它的群（或私聊）里可用。设为全局后，Amber 所在的任何群和私聊都能使用，每个人以自己的身份执行。'}只有管理员可以修改。</p>
-      <button class="btn" data-global="${c.global ? 'off' : 'on'}">${c.global ? '改回只在创建处可用' : '设为全局应用'}</button></div>` : ''}
-    ${c.canManage ? moveBox(c, scope) : folderBox(c.folder)}
-    ${c.canManage && !c.dev ? `<div class="manage"><h3 class="note">管理</h3>
-      <p class="note">要修改这个应用，跟你的 agent 说改什么，它会提交新版本，审核通过后自动替换。不再需要时可以下线：下线后不能再执行，它的定时任务会暂停。</p>
-      <button class="btn" data-retire="1">下线这个应用</button></div>` : ''}`;
+    ${!c.canRun ? '' : `<div class="result-area"><div class="res-head">${tr`<b>执行结果</b>`} <span class="note" id="last-at"></span></div>
+    <div class="output wait" id="out">${last ? '' : tr`还没有执行过。`}</div></div>`}`;
   if (c.canRun && c.larkUser) loadLarkAuth();
-  if (last && c.canRun) showOutput(document.getElementById('out'), last.r, last.meta);
+  if (c.canRun) { if (last) showOutput(document.getElementById('out'), last.r, last.meta); else loadLast(key, c, scope); }
   if (!c.canRun) loadSource();
-  if (c.orphan) loadMembers(scope);
-  if (c.canClone) loadMembers(scope, '[data-clone-to]');
+}
+
+// Opened, not run here yet: what this person got from it last time.
+async function loadLast(key, c, scope) {
+  const x = await fetch(`/web/api/commands/${encodeURIComponent(c.id)}/last?scope=${encodeURIComponent(scope)}`).then(r => r.json()).catch(() => null);
+  const out = document.getElementById('out'), at = document.getElementById('last-at');
+  if (!x?.run || SEL !== key || LAST.has(key) || !out || !at || out.dataset.busy) return;
+  const args = Object.entries(x.run.args || {}).map(([k, v]) => `${c.params.find(p => p.name === k)?.label ?? k}=${v}`).join(' ');
+  at.textContent = tr`上次执行 ${fmtTime(x.run.startedAt)}` + (args ? ' · ' + args : '');
+  showOutput(out, x.run.ok ? { ok: true, markdown: x.run.markdown } : { ok: false, message: say(x.run.error) });
+}
+
+// A small window over the page: what is typed in the page stays. `done` returns false to keep it open.
+function dialog(title, inner, ok, done, danger) {
+  const d = document.createElement('dialog');
+  d.className = 'dlg';
+  d.innerHTML = `<h2>${esc(title)}</h2><div class="in">${inner}<p class="dlg-err" role="alert"></p></div><div class="ft"><button type="button" class="btn" data-dlg="no">${ok ? tr`取消` : tr`关闭`}</button>${ok ? `<button type="button" class="btn ${danger ? 'danger' : 'primary'}" data-dlg="ok">${ok}</button>` : ''}</div>`;
+  document.body.append(d);
+  const err = d.querySelector('.dlg-err'), go = d.querySelector('[data-dlg=ok]');
+  d.addEventListener('close', () => d.remove());
+  d.addEventListener('click', async e => {
+    if (e.target === d || e.target.closest('[data-dlg=no]')) return d.close();
+    if (!go || !go.contains(e.target)) return;
+    go.disabled = true; err.textContent = '';
+    try { if (await done(d) !== false) d.close(); } catch (x) { err.textContent = x.message; }
+    go.disabled = false;
+  });
+  d.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.matches('input')) { e.preventDefault(); go?.click(); } });
+  d.showModal();
+  return d;
+}
+// Something an app's window asks of the server: its message is shown in that window.
+async function ask(path, body) {
+  const r = await post(path, body);
+  if (!r.ok) throw new Error(r.message || r.error || tr`操作失败`);
+  return r;
+}
+
+// What an app's ⋮ menu offers this person, in order.
+const appOps = c => [['info', tr`应用信息`, true], ['config', tr`应用配置`, (c.config || []).length + (c.secrets || []).length > 0], ['clone', tr`分享应用`, c.canClone], ['folder', tr`移动应用`, true], ['link', tr`复制链接`, !c.dev],
+  ['publish', tr`申请上架`, c.publishable], ['global', c.global ? tr`取消全局` : tr`设置为全局`, c.canScope], ['transfer', tr`转交应用`, c.orphan]].filter(x => x[2]);
+
+async function appDo(key, op) {
+  const it = ITEMS.get(key);
+  if (!it) return;
+  const { c, scope } = it, api = `/web/api/commands/${encodeURIComponent(c.id)}`;
+  const members = async sel => {
+    const x = await fetch(`/web/api/groups/${encodeURIComponent(scope.replace(/^group:/, ''))}/members`).then(r => r.json()).catch(() => ({ ok: false }));
+    sel.innerHTML = x.ok ? `<option value="">${tr`选择群成员`}</option>` + x.members.filter(m => m.unionId !== DATA.me).map(m => `<option value="${esc(m.unionId)}">${esc(m.name || m.unionId)}</option>`).join('') : `<option value="">${tr`读取失败`}</option>`;
+  };
+  const chosen = d => { const v = d.querySelector('select').value; if (!v) throw new Error(tr`请先选择群成员`); return v; };
+  if (op === 'link') {
+    const url = `${location.origin}/#${encodeURIComponent(key)}`;
+    return await copyText(url) ? toast(tr`链接已复制`) : prompt(tr`复制这个链接`, url);
+  }
+  if (op === 'info') {
+    const store = [c.listed ? (c.listed.status === 'delisted' ? tr`已从 Amber Store 下架` : tr`已上架，以后审核通过的新版本会成为 Store 里的新版本`) : '', c.installed ? tr`从 Amber Store 安装：「${esc(c.installed.name)}」第 ${esc(c.installed.version)} 版` : '', c.listing ? tr`上架申请正在审核中` : ''].filter(Boolean);
+    const d = dialog(tr`应用信息`, `<dl class="kv"><dt>${tr`名称`}</dt><dd>${esc(c.name)}</dd><dt>${tr`说明`}</dt><dd style="white-space:pre-wrap">${esc(c.description) || '—'}</dd><dt>${tr`创建人`}</dt><dd data-owner>${c.mine ? tr`你` : '……'}</dd>
+      <dt>${tr`所在位置`}</dt><dd>${esc(scopeName(scope))}${c.folder ? ' / ' + esc(c.folder) : ''}</dd><dt>${tr`当前版本`}</dt><dd>${c.dev ? tr`开发版` : tr`第 ${esc(c.version)} 版`}</dd><dt>${tr`应用编号`}</dt><dd>${esc(c.id)}</dd>${store.length ? `<dt>Amber Store</dt><dd>${store.join('<br>')}</dd>` : ''}</dl>
+      ${c.canManage && !c.dev ? `<p class="note">${tr`要修改这个应用，跟你的 agent 说改什么，它会提交新版本，审核通过后自动替换。`}</p>` : ''}`);
+    if (!c.mine) { const x = await fetch(`${api}/source?scope=${encodeURIComponent(scope)}`).then(r => r.json()).catch(() => ({})); d.querySelector('[data-owner]').textContent = x.owner || '—'; }
+    return;
+  }
+  if (op === 'config') {
+    const can = c.canManage, conf = c.config || [], secs = c.secrets || [];
+    return dialog(tr`应用配置`, `${c.dev && c.hasLive ? `<p class="pg-warn">${tr`和生产版共用，改了会同时影响生产版。`}</p>` : ''}${can ? '' : `<p class="note">${tr`只有创建人或管理员可以设置。`}</p>`}
+      ${conf.length ? `<p class="note">${tr`设置一次，以后每次执行都会带上，包括定时任务。`}</p>` : ''}
+      ${conf.map(x => `<label>${esc(x.label)}${x.required ? ' *' : ''}<input data-conf="${esc(x.name)}" ${x.type === 'integer' ? 'inputmode="numeric"' : ''} value="${esc(x.value ?? '')}" placeholder="${x.default != null ? tr`不填则用默认：${esc(x.default)}` : x.required ? tr`必填` : tr`可不填`}"${can ? '' : ' disabled'}></label>`).join('')}
+      ${secs.length ? `<p class="note">${tr`密钥加密保存，只交给这个应用使用，设置后不能再查看。`}</p>${c.global ? `<p class="pg-warn">${tr`这是全局应用，每个执行它的人都会用到同一份密钥，请只填权限够用的凭证。`}</p>` : ''}` : ''}
+      ${secs.map(x => `<label>${tr`密钥 ${esc(x.name)}`}${x.set ? `<span class="note"> ${tr`· 已设置`}${x.last4 ? tr`，末尾 ${esc(x.last4)}` : ''}</span>` : ''}<input type="password" autocomplete="new-password" data-sec="${esc(x.name)}" placeholder="${x.set ? tr`留空不修改` : tr`填写值（至少 6 个字符）`}"${can ? '' : ' disabled'}></label>${can && x.set ? `<label class="tick"><input type="checkbox" data-sec-del="${esc(x.name)}"> ${tr`删除这个密钥`}</label>` : ''}`).join('')}`, can ? tr`保存` : '', async d => {
+      let n = 0;
+      try {
+        for (const i of d.querySelectorAll('[data-conf]')) {
+          const v = i.value.trim(), was = conf.find(x => x.name === i.dataset.conf).value;
+          if (v === String(was ?? '')) continue;
+          await ask(`${api}/config`, { scope, name: i.dataset.conf, ...(v ? { value: v } : { delete: true }) }); n++;
+        }
+        for (const i of d.querySelectorAll('[data-sec]')) {
+          const name = i.dataset.sec, del = [...d.querySelectorAll('[data-sec-del]')].find(x => x.dataset.secDel === name)?.checked;
+          if (!i.value && !del) continue;
+          await ask(`${api}/secrets`, { scope, name, ...(i.value ? { value: i.value } : { delete: true }) }); i.value = ''; n++;
+        }
+      } finally { if (n) await reload(SEL); }   // what was saved before one was refused shows too
+      if (n) toast(tr`已保存`);
+    });
+  }
+  if (op === 'clone') {
+    const d = dialog(tr`分享应用`, `<p>${tr`对方会得到独立的一份，在飞书上点「接收」后生效：以自己的身份执行，配置会复制过去，密钥要自己填。之后你们各改各的，互不影响。`}</p><label>${tr`给谁`}<select><option value="">${tr`读取群成员中……`}</option></select></label>`, tr`发送`, async d => {
+      await ask(`${api}/clone`, { scope, to: chosen(d) });
+      toast(tr`已发出，对方在飞书接收后生效`);
+    });
+    return members(d.querySelector('select'));
+  }
+  if (op === 'transfer') {
+    const d = dialog(tr`转交应用`, `<p>${tr`对方在飞书上点「接收」后成为创建人，原来的配置和密钥保留；原来的定时任务由对方选择是否以自己的身份重建。`}</p><label>${tr`交给谁`}<select><option value="">${tr`读取群成员中……`}</option></select></label>`, tr`发送`, async d => {
+      await ask(`${api}/reassign`, { scope, to: chosen(d) });
+      toast(tr`已发出，对方在飞书接收后生效`);
+    });
+    return members(d.querySelector('select'));
+  }
+  if (op === 'folder') return dialog(tr`移动应用`, moveFields(c, scope), tr`移动`, async d => {
+    const r = await ask(`${api}/folder`, { scope, folder: d.querySelector('input').value.trim() || d.querySelector('select').value.slice('chat|'.length) });
+    openTo(scope, r.folder);
+    await reload(SEL);
+    toast(tr`已移动`);
+  });
+  if (op === 'publish') return dialog(tr`申请上架`, `<p>${tr`审核通过后，别人可以从 Amber Store 安装自己的一份：填自己的配置和密钥，以自己的身份执行。`}</p>`, tr`提交审核`, async () => {
+    await ask(`${api}/publish`, { scope });
+    await reload(SEL);
+    toast(tr`已提交上架审核，结果会私聊通知你`);
+  });
+  if (op === 'global') return dialog(c.global ? tr`取消全局` : tr`设置为全局`, c.global ? `<p>${tr`取消后只在创建它的群（或私聊）里可用，其他地方不能再使用它。`}</p>`
+    : `<p>${tr`设为全局后，Amber 所在的任何群和私聊都能使用，每个人以自己的身份执行。`}</p>${c.secrets.length ? `<p class="pg-warn">${tr`这个应用使用密钥（${c.secrets.map(x => esc(x.name)).join(tr`、`)}）：设为全局后，任何人执行都会用到同一份密钥。`}</p>` : ''}`, tr`确定`, async () => {
+    await ask(`${api}/global`, { scope, global: !c.global, confirm: true });
+    await reload(SEL);
+    if (SEL && !ITEMS.has(SEL)) welcome();
+    toast(tr`已更新`);
+  }, !c.global);
+  if (op === 'upgrade') {
+    const x = await fetch(`${api}/upgrade?scope=${encodeURIComponent(scope)}`).then(r => r.json()).catch(() => ({ ok: false }));
+    if (!x.ok) return alert(say(x.message) || tr`读取失败`);
+    const extra = [x.newConfig.length ? tr`新增配置项：${x.newConfig.map(esc).join(tr`、`)}` : '', x.newSecrets.length ? tr`新增密钥：${x.newSecrets.map(esc).join(tr`、`)}` : '', x.paramsChanged ? tr`参数有变化` : '', x.optionsChanged ? tr`选项有变化` : ''].filter(Boolean);
+    return dialog(tr`升级到第 ${x.to} 版`, `${x.diff === null ? `<p class="note">${tr`代码改动太大，无法逐行比较。`}</p>` : x.diff ? `<p class="note">${tr`代码：新增 ${esc(x.stat.added)} 行，删除 ${esc(x.stat.removed)} 行`}</p><pre class="diff">${esc(x.diff)}</pre>` : `<p class="note">${tr`代码没有变化。`}</p>`}
+      ${extra.length ? `<p class="note">${extra.join(tr`；`)}</p>` : ''}${x.newConfig.length || x.newSecrets.length ? `<p class="note">${tr`升级后要在「应用配置」里补填，填好之前不能执行。`}</p>` : ''}`, tr`升级`, async () => {
+      const r = await ask(`${api}/upgrade`, { scope, confirm: true });
+      await reload('c:' + scope + ':' + r.commandId);
+      toast(tr`已升级到第 ${r.version} 版`);
+    });
+  }
+  if (op === 'retire') {
+    const listed = c.listed && c.listed.status === 'listed';   // an app's original: it can stay in the Store (no more new versions), or go too
+    return dialog(tr`下线「${c.name}」？`, `<p>${tr`下线后不能再执行，它的定时任务会暂停，配置和密钥会删除。`}</p>${listed ? `<label class="tick"><input type="checkbox" data-delist> ${tr`同时从 Amber Store 下架`}</label><p class="note">${tr`不下架时，别人照常可以安装，但不会再有新版本。`}</p>` : ''}`, tr`下线`, async d => {
+      const r = await ask(`${api}/retire`, { scope, confirm: true, delist: !!d.querySelector('[data-delist]')?.checked });
+      const gone = SEL === key;
+      if (gone) history.replaceState(null, '', '#');
+      await reload(gone ? null : SEL);
+      if (gone) welcome();
+      toast(r.schedules ? tr`已下线，${r.schedules} 个定时任务已暂停` : tr`已下线`);
+    }, true);
+  }
 }
 
 // Feishu user identity (D54): apps that run as the person need their Feishu authorization first.
@@ -873,85 +1025,76 @@ async function loadLarkAuth() {
   if (!box) return;
   const r = await fetch('/web/api/lark-auth').then(x => x.json()).catch(() => null);
   if (!box.isConnected) return;
-  if (!r || !r.ok || !r.enabled) { box.className = 'pg-warn'; box.textContent = '这个应用以你本人的飞书身份运行，但 Amber 的飞书授权服务暂时不可用，现在不能执行。'; return; }
+  if (!r || !r.ok || !r.enabled) { box.className = 'pg-warn'; box.textContent = tr`这个应用以你本人的飞书身份运行，但 Amber 的飞书授权服务暂时不可用，现在不能执行。`; return; }
   if (r.authorized) {
     box.className = 'note';
     box.style.margin = '0 0 12px';
-    box.innerHTML = `这个应用以<b>你本人的飞书身份</b>运行，你已授权飞书。要撤销，在和 Amber 的私聊里发「撤销飞书授权」。`;
+    box.innerHTML = `${tr`这个应用以<b>你本人的飞书身份</b>运行，你已授权飞书。要撤销，在和 Amber 的私聊里发「撤销飞书授权」。`}`;
     return;
   }
   box.className = 'pg-warn';
-  box.innerHTML = `<b>请先授权飞书，授权后才能执行</b>（定时任务也一样）。这个应用以你本人的飞书身份调用飞书，需要你用自己的飞书账号授权一次。<div class="actions" style="margin-top:8px;align-items:center">`
+  box.innerHTML = `${tr`<b>请先授权飞书，授权后才能执行</b>（定时任务也一样）。这个应用以你本人的飞书身份调用飞书，需要你用自己的飞书账号授权一次。`}<div class="actions" style="margin-top:8px;align-items:center">`
     + (r.pending
-      ? `<a class="btn primary small" style="display:inline-flex;align-items:center" href="${esc(r.pending.url)}" target="_blank" rel="noopener">去飞书确认授权</a> <span class="note">验证码 <b>${esc(r.pending.code)}</b>。用你本人的账号确认后，这里会自动更新；不要把链接转给别人。</span>`
-      : `<button type="button" class="btn primary small" data-lark-auth="start">授权飞书</button> <span class="note">也可以在和 Amber 的私聊里发「授权飞书」。</span>`)
+      ? `<a class="btn primary small" style="display:inline-flex;align-items:center" href="${esc(r.pending.url)}" target="_blank" rel="noopener">${tr`去飞书确认授权`}</a> <span class="note">${tr`验证码 <b>${esc(r.pending.code)}</b>。用你本人的账号确认后，这里会自动更新；不要把链接转给别人。`}</span>`
+      : `<button type="button" class="btn primary small" data-lark-auth="start">${tr`授权飞书`}</button> <span class="note">${tr`也可以在和 Amber 的私聊里发「授权飞书」。`}</span>`)
     + `</div>${r.failed && !r.pending ? `<div style="color:var(--warn);margin-top:6px">${esc(r.failed)}</div>` : ''}`;
   if (r.pending) LARK_POLL = setTimeout(loadLarkAuth, 3000);
-}
-
-async function loadMembers(scope, selector = '[data-reassign-to]') {
-  const sel = document.querySelector(selector);
-  const chat = scope.replace(/^group:/, '');
-  const x = await fetch(`/web/api/groups/${encodeURIComponent(chat)}/members`).then(r => r.json()).catch(() => ({ ok: false }));
-  if (!sel) return;
-  if (!x.ok) { sel.innerHTML = '<option value="">读取失败</option>'; return; }
-  sel.innerHTML = '<option value="">选择群成员</option>' + x.members.map(m => `<option value="${esc(m.unionId)}">${esc(m.name || m.unionId)}</option>`).join('');
 }
 
 function schPane({ s, scope }) {
   const args = Object.entries(s.args || {}).map(([k, v]) => `${esc(k)}=${esc(v)}`).join(' ');
   document.getElementById('pane').innerHTML = `${backBtn}
-    <div class="pane-head"><h1>⏰ 定时执行「${esc(s.command)}」</h1><span class="chip">${esc(s.rule)}</span></div>
-    <div class="where">${esc(scopeName(scope))} · 定时任务 ${esc(s.id)}</div>
+    <div class="pane-head"><h1>${tr`⏰ 定时执行「${esc(s.command)}」`}</h1><span class="chip">${esc(say(s.rule))}</span></div>
+    <div class="where">${tr`${esc(scopeName(scope))} · 定时任务 ${esc(s.id)}`}</div>
     <div class="box" style="margin-top:16px">
-      <div class="field"><label>状态</label><span style="color:${s.status === 'active' ? 'var(--ok)' : 'var(--warn)'}">${s.status === 'active' ? '运行中' : '已暂停' + (s.pauseReason ? '：' + esc(s.pauseReason) : '')}</span></div>
-      ${s.status === 'active' ? `<div class="field"><label>下次运行</label><span>${esc(s.next)}</span></div>` : ''}
-      <div class="field"><label>上次运行</label><span>${esc(s.last || '还没运行过')}</span></div>
-      <div class="field"><label>参数</label><span>${args ? `<code>${args}</code>` : '（默认）'}</span></div>
+      <div class="field"><label>${tr`状态`}</label><span style="color:${s.status === 'active' ? 'var(--ok)' : 'var(--warn)'}">${s.status === 'active' ? tr`运行中` : tr`已暂停` + (s.pauseReason ? tr`：` + esc(say(s.pauseReason)) : '')}</span></div>
+      ${s.status === 'active' ? `<div class="field"><label>${tr`下次运行`}</label><span>${esc(say(s.next))}</span></div>` : ''}
+      <div class="field"><label>${tr`上次运行`}</label><span>${esc(say(s.last) || tr`还没运行过`)}</span></div>
+      <div class="field"><label>${tr`参数`}</label><span>${args ? `<code>${args}</code>` : tr`（默认）`}</span></div>
       ${s.canManage ? `<div class="actions">
-        ${s.status === 'active' ? `<button class="btn" data-sch="${esc(s.id)}:pause">暂停</button>` : `<button class="btn primary" data-sch="${esc(s.id)}:resume">恢复</button>`}
-        ${s.mine ? `<button class="btn" data-sch="${esc(s.id)}:run">立即运行一次</button>` : ''}
-        <button class="btn" data-sch="${esc(s.id)}:delete">删除</button></div>${s.mine ? '' : '<p class="note">这是别人的定时任务：管理员可以暂停、恢复、删除，不能立即运行。</p>'}` : '<p class="note">只有创建人可以管理这个定时任务。</p>'}
+        ${s.status === 'active' ? `<button class="btn" data-sch="${esc(s.id)}:pause">${tr`暂停`}</button>` : `<button class="btn primary" data-sch="${esc(s.id)}:resume">${tr`恢复`}</button>`}
+        ${s.mine ? `<button class="btn" data-sch="${esc(s.id)}:run">${tr`立即运行一次`}</button>` : ''}
+        <button class="btn" data-sch="${esc(s.id)}:delete">${tr`删除`}</button></div>${s.mine ? '' : `<p class="note">${tr`这是别人的定时任务：管理员可以暂停、恢复、删除，不能立即运行。`}</p>`}` : `<p class="note">${tr`只有创建人可以管理这个定时任务。`}</p>`}
     </div>
     <div class="output wait" id="out" style="display:none"></div>`;
 }
 
 function appPane({ a }) {
   const pane = document.getElementById('pane');
-  const svc = a.network ? '可访问外网' : a.services ? `以执行人身份调用：${esc(a.services)}` : '不联网';
-  const lark = (a.larkUser ? '；⚠️ 以执行人本人的飞书身份运行（网络只能到飞书）' : '') + (a.toAgent ? '；⚠️ 结果可以交给 agent（执行人在私聊卡片上允许后）' : '');
+  const svc = a.network ? tr`可访问外网` : a.services ? tr`以执行人身份调用：${esc(a.services)}` : tr`不联网`;
+  const lark = (a.larkUser ? tr`；⚠️ 以执行人本人的飞书身份运行（网络只能到飞书）` : '') + (a.toAgent ? tr`；⚠️ 结果可以交给 agent（执行人在私聊卡片上允许后）` : '');
   pane.innerHTML = `${backBtn}
-    <div class="pane-head"><h1>${esc(a.name)}</h1><span class="chip">v${esc(a.version ?? '?')}</span>${a.status === 'delisted' ? '<span class="chip warn">已下架</span>' : ''}</div>
-    <div class="where">Amber Store · 维护人 ${esc(a.maintainer || '—')}${a.installs !== undefined ? ` · 已安装 ${esc(a.installs)} 份` : ''}</div>
+    <div class="pane-head"><h1>${esc(a.name)}</h1><span class="chip">v${esc(a.version ?? '?')}</span>${a.status === 'delisted' ? `<span class="chip warn">${tr`已下架`}</span>` : ''}</div>
+    <div class="where">${tr`Amber Store · 维护人 ${esc(a.maintainer || '—')}`}${a.installs !== undefined ? tr` · 已安装 ${esc(a.installs)} 份` : ''}</div>
     <div class="desc">${esc(a.description || '')}</div>
     <div class="box">
-      <div class="field"><label>能做什么</label><span>${svc}${lark}${a.options && a.options.confirm ? '；执行前需要确认' : ''}${a.options && a.options.schedulable ? '；允许定时' : ''}</span></div>
-      <div class="field"><label>执行时填</label><span>${a.params.length ? a.params.map(p => esc(p.label) + (p.required ? ' *' : '')).join('、') : '（不用填）'}</span></div>
-      <div class="field"><label>配置项</label><span>${a.config.length ? a.config.map(p => esc(p.label) + (p.required && p.default == null ? ' *' : '')).join('、') + '<br><span class="note">装好后在应用页面设置一次，以后每次执行自动带上</span>' : '（没有）'}</span></div>
-      <div class="field"><label>密钥</label><span>${a.secrets.length ? a.secrets.map(esc).join('、') + '<br><span class="note">装好后填你自己的，只有你的这一份会用到</span>' : '（没有）'}</span></div>
-      ${a.docUrl ? `<div class="field"><label>审核文档</label><span><a href="${esc(a.docUrl)}" target="_blank" rel="noopener">查看</a></span></div>` : ''}
+      <div class="field"><label>${tr`能做什么`}</label><span>${svc}${lark}${a.options && a.options.confirm ? tr`；执行前需要确认` : ''}${a.options && a.options.schedulable ? tr`；允许定时` : ''}</span></div>
+      <div class="field"><label>${tr`执行时填`}</label><span>${a.params.length ? a.params.map(p => esc(p.label) + (p.required ? ' *' : '')).join(tr`、`) : tr`（不用填）`}</span></div>
+      <div class="field"><label>${tr`配置项`}</label><span>${a.config.length ? a.config.map(p => esc(p.label) + (p.required && p.default == null ? ' *' : '')).join(tr`、`) + `<br><span class="note">${tr`装好后在「应用配置」里设置一次，以后每次执行自动带上`}</span>` : tr`（没有）`}</span></div>
+      <div class="field"><label>${tr`密钥`}</label><span>${a.secrets.length ? a.secrets.map(esc).join(tr`、`) + `<br><span class="note">${tr`装好后填你自己的，只有你的这一份会用到`}</span>` : tr`（没有）`}</span></div>
+      ${a.docUrl ? `<div class="field"><label>${tr`审核文档`}</label><span><a href="${esc(a.docUrl)}" target="_blank" rel="noopener">${tr`查看`}</a></span></div>` : ''}
     </div>
-    ${a.status === 'listed' ? `<div class="box"><h3 class="note" style="margin-top:0">安装</h3>
-      <p class="note">装好后是你自己的一个应用：只有你能看见、能执行，以你的身份和数据权限执行，配置项和密钥也是你自己的。安装不需要审批。</p>
-      <div class="field"><label>装到</label><select data-app-target>${(STORE.targets || []).map(t => `<option value="${esc(t.target)}">${esc(t.name)}</option>`).join('')}</select></div>
-      <div class="field"><label>名称</label><input data-app-name value="${esc(a.name)}" placeholder="同一个地方不能重名"></div>
-      <div class="actions"><button class="btn primary" data-app-install="${esc(a.id)}">安装</button></div></div>` : '<p class="note">这个应用已经下架：已经装好的照常可用，不能再新装。</p>'}
-    ${a.canDevInstall ? `<div class="box"><h3 class="note" style="margin-top:0">开发模式安装</h3>
-      <p class="note">原版已经下线。以开发模式装进一个群后，这一份就成为新的原版：以后在那个群里用同一个名字提交新版本、审核通过后，就是 Store 里的新版本。你会成为这个应用的维护人。</p>
-      <div class="field"><label>装到</label><select data-dev-target>${(STORE.targets || []).filter(t => t.target !== 'p2p').map(t => `<option value="${esc(t.target)}">${esc(t.name)}</option>`).join('')}</select></div>
-      <div class="field"><label>名称</label><input data-dev-name value="${esc(a.name)}"></div>
-      <div class="actions"><button class="btn" data-app-dev="${esc(a.id)}">以开发模式安装</button></div></div>` : ''}
-    <div class="box"><h3 class="note" style="margin-top:0">代码</h3><div id="appsrc" class="note">读取中……</div></div>
-    ${a.canDelist || a.canRelist || a.canSetMaintainer ? `<div class="manage"><h3 class="note">管理</h3>
-      ${a.canDelist ? `<p class="note">下架后不能再新装，已经装好的照常可用。</p><button class="btn" data-app-delist="${esc(a.id)}">下架</button>` : ''}
-      ${a.canRelist ? `<p class="note">重新上架后又可以新装（版本都审核过，不再审批）。</p><button class="btn" data-app-relist="${esc(a.id)}">重新上架</button>` : ''}
-      ${a.canSetMaintainer ? `<div class="field" style="margin-top:12px"><label>更换维护人</label><span class="examples"><input data-maint-email placeholder="新维护人的邮箱"> <button type="button" class="btn small" data-app-maint="${esc(a.id)}">更换</button><br><span class="note">维护人可以下架、重新上架；原版下线后可以用开发模式安装，接着开发。</span></span></div>` : ''}</div>` : ''}`;
+    ${a.status === 'listed' ? `<div class="box"><h3 class="note" style="margin-top:0">${tr`安装`}</h3>
+      <p class="note">${tr`装好后是你自己的一个应用：只有你能看见、能执行，以你的身份和数据权限执行，配置项和密钥也是你自己的。安装不需要审批。`}</p>
+      <div class="field"><label>${tr`装到`}</label><select data-app-target>${(STORE.targets || []).map(t => `<option value="${esc(t.target)}">${esc(t.name)}</option>`).join('')}</select></div>
+      <div class="field"><label>${tr`名称`}</label><input data-app-name value="${esc(a.name)}" placeholder="${tr`同一个地方不能重名`}"></div>
+      <div class="actions"><button class="btn primary" data-app-install="${esc(a.id)}">${tr`安装`}</button></div></div>` : `<p class="note">${tr`这个应用已经下架：已经装好的照常可用，不能再新装。`}</p>`}
+    ${a.canDevInstall ? `<div class="box"><h3 class="note" style="margin-top:0">${tr`开发模式安装`}</h3>
+      <p class="note">${tr`原版已经下线。以开发模式装进一个群后，这一份就成为新的原版：以后在那个群里用同一个名字提交新版本、审核通过后，就是 Store 里的新版本。你会成为这个应用的维护人。`}</p>
+      <div class="field"><label>${tr`装到`}</label><select data-dev-target>${(STORE.targets || []).filter(t => t.target !== 'p2p').map(t => `<option value="${esc(t.target)}">${esc(t.name)}</option>`).join('')}</select></div>
+      <div class="field"><label>${tr`名称`}</label><input data-dev-name value="${esc(a.name)}"></div>
+      <div class="actions"><button class="btn" data-app-dev="${esc(a.id)}">${tr`以开发模式安装`}</button></div></div>` : ''}
+    <div class="box"><h3 class="note" style="margin-top:0">${tr`代码`}</h3><div id="appsrc" class="note">${tr`读取中……`}</div></div>
+    ${a.canDelist || a.canRelist || a.canSetMaintainer ? `<div class="manage"><h3 class="note">${tr`管理`}</h3>
+      ${a.canDelist ? `<p class="note">${tr`下架后不能再新装，已经装好的照常可用。`}</p><button class="btn" data-app-delist="${esc(a.id)}">${tr`下架`}</button>` : ''}
+      ${a.canRelist ? `<p class="note">${tr`重新上架后又可以新装（版本都审核过，不再审批）。`}</p><button class="btn" data-app-relist="${esc(a.id)}">${tr`重新上架`}</button>` : ''}
+      ${a.canSetMaintainer ? `<div class="field" style="margin-top:12px"><label>${tr`更换维护人`}</label><span class="examples"><input data-maint-email placeholder="${tr`新维护人的邮箱`}"> <button type="button" class="btn small" data-app-maint="${esc(a.id)}">${tr`更换`}</button><br><span class="note">${tr`维护人可以下架、重新上架；原版下线后可以用开发模式安装，接着开发。`}</span></span></div>` : ''}</div>` : ''}`;
   fetch(`/web/api/store/${encodeURIComponent(a.id)}/source`).then(r => r.json()).then(x => {
     const el = document.getElementById('appsrc');
     if (!el) return;
-    if (!x.ok) { el.textContent = x.message || '读取失败'; return; }
+    if (!x.ok) { el.textContent = say(x.message) || tr`读取失败`; return; }
     el.className = '';
-    el.innerHTML = codeBlock(x.code, x.lang) + `<p class="note">版本 <code>${esc(x.specHash.slice(0, 12))}</code> · 最长运行 ${esc(x.timeoutLabel)}</p>`;
+    el.innerHTML = codeBlock(x.code, x.lang) + `<p class="note">${tr`版本 <code>${esc(x.specHash.slice(0, 12))}</code> · 最长运行 ${esc(say(x.timeoutLabel))}`}</p>`;
   }).catch(() => {});
 }
 
@@ -992,7 +1135,7 @@ function assistPane() {
     </div>`;
 }
 
-const fmtDur = sec => { const m = Math.floor(sec / 60), s = sec % 60; return m === 0 ? `${s} 秒` : s === 0 ? `${m} 分钟` : `${m} 分 ${s} 秒`; };
+const fmtDur = sec => { const m = Math.floor(sec / 60), s = sec % 60; return m === 0 ? tr`${s} 秒` : s === 0 ? tr`${m} 分钟` : tr`${m} 分 ${s} 秒`; };
 // How long a run may take and how many may run at once: Amber's own machine, each executor (default here,
 // or its own on the executor's page), and per person. Over a limit, a run is refused at once, not queued.
 function limitsPane() {
@@ -1121,34 +1264,34 @@ function pagePane({ pg, scope }, part = 'info') {
   // Clicking a page opens it here, on the right (the page's own shell, framed by the website).
   if (part === 'view' || part === 'dev') {
     const url = pg.url + (part === 'dev' ? 'dev/' : '');
-    pane.innerHTML = `<div class="pg-view-head">${backBtn}<b>${esc(pg.title)}</b><a href="${esc(url)}" target="_blank" rel="noopener" title="在新标签页打开" aria-label="在新标签页打开">↗</a></div><iframe class="pg-view" src="${esc(url)}" title="${esc(pg.title)}"></iframe>`;
+    pane.innerHTML = `<div class="pg-view-head">${backBtn}<b>${esc(pg.title)}</b><a href="${esc(url)}" target="_blank" rel="noopener" title="${tr`在新标签页打开`}" aria-label="${tr`在新标签页打开`}">↗</a></div><iframe class="pg-view" src="${esc(url)}" title="${esc(pg.title)}"></iframe>`;
     return;
   }
-  const ACC = { owner: '仅我', group: '群里所有人', members: '指定的群成员', people: '指定的人' };
-  const ACC_DESC = { owner: '只有你自己能打开', group: '这个群里的人都能打开', people: '公司里你选的人能打开，不用在这个群里' };
+  const ACC = { owner: tr`仅我`, group: tr`群里所有人`, members: tr`指定的群成员`, people: tr`指定的人` };
+  const ACC_DESC = { owner: tr`只有你自己能打开`, group: tr`这个群里的人都能打开`, people: tr`公司里你选的人能打开，不用在这个群里` };
   const envApps = pg.apps.filter(a => a.env && !a.secrets);
   const group = pg.group;
   const chosen = pg.access === 'members' || pg.access === 'people';   // the older 'members' is edited as 指定的人
   document.getElementById('pane').innerHTML = `${backBtn}
-    <div class="pane-head"><h1>${esc(pg.title)}</h1><span class="chip">页面</span></div>
-    <div class="where">${esc(scope === 'p2p' && !pg.mine ? `私聊（创建人 ${pg.owner || '未知'}）` : scopeName(scope))}${pg.folder ? ' / ' + esc(pg.folder) : ''}${pg.title === pg.name ? '' : ` · 英文名 <code>${esc(pg.name)}</code>`} · 第 ${esc(pg.version)} 版 · 更新于 ${fmtTime(pg.updatedAt)}${pg.mine ? '' : pg.owner ? ` · 创建人 ${esc(pg.owner)}` : ' · 别人分享给你的'}</div>
+    <div class="pane-head"><h1>${esc(pg.title)}</h1><span class="chip">${tr`页面`}</span></div>
+    <div class="where">${esc(scope === 'p2p' && !pg.mine ? tr`私聊（创建人 ${pg.owner || tr`未知`}）` : scopeName(scope))}${pg.folder ? ' / ' + esc(pg.folder) : ''}${pg.title === pg.name ? '' : ` ${tr`· 英文名 <code>${esc(pg.name)}`}</code>`} ${tr`· 第 ${esc(pg.version)} 版 · 更新于 ${fmtTime(pg.updatedAt)}`}${pg.mine ? '' : pg.owner ? tr` · 创建人 ${esc(pg.owner)}` : tr` · 别人分享给你的`}</div>
     ${part === 'info' ? `<div class="box" id="pg-about">${pageAbout(pg)}</div>` : ''}
-    ${part === 'info' ? `${pg.usage !== undefined ? `<div class="box"><h3>使用情况</h3>${pageUsageLine(pg.usage)}<div id="pg-usage"><p class="note">加载调用记录……</p></div></div>` : ''}` : ''}
-    ${part === 'access' && pg.access !== undefined ? `<div class="box"><h3>谁能访问</h3>
-      ${pg.nextAccess ? `<p class="pg-warn">页面用到的应用正在审核，通过后改为「${ACC[pg.nextAccess]}」。</p>` : ''}
+    ${part === 'info' ? `${pg.usage !== undefined ? `<div class="box"><h3>${tr`使用情况`}</h3>${pageUsageLine(pg.usage)}<div id="pg-usage"><p class="note">${tr`加载调用记录……`}</p></div></div>` : ''}` : ''}
+    ${part === 'access' && pg.access !== undefined ? `<div class="box"><h3>${tr`谁能访问`}</h3>
+      ${pg.nextAccess ? `<p class="pg-warn">${tr`页面用到的应用正在审核，通过后改为「${ACC[pg.nextAccess]}」。`}</p>` : ''}
       ${pg.canGrant ? `<div class="pg-opts">
         ${(group ? ['owner', 'group', 'people'] : ['owner', 'people']).map(k => `<label class="pg-opt"><input type="radio" name="pg-access" value="${k}"${pg.access === k || (k === 'people' && chosen) ? ' checked' : ''}><div><b>${ACC[k]}</b><span>${ACC_DESC[k]}</span></div></label>`).join('')}
       </div>
       <div id="pg-members" class="pg-people" style="${chosen || (pg.access === 'group' && pg.members.length) ? '' : 'display:none'}">
-        <div id="pg-chosen" class="pg-members"><p class="note">加载中……</p></div>
-        ${pg.requestUrl ? requestBox(pg) : `<div class="field pg-add"><input id="pg-email" placeholder="输入公司邮箱添加，比如 zhangsan@ksher.com" style="max-width:320px"> <button type="button" class="btn small" data-pg-add="1">添加</button></div>`}
+        <div id="pg-chosen" class="pg-members"><p class="note">${tr`加载中……`}</p></div>
+        ${pg.requestUrl ? requestBox(pg) : `<div class="field pg-add"><input id="pg-email" placeholder="${tr`输入公司邮箱添加，比如 zhangsan@ksher.com`}" style="max-width:320px"> <button type="button" class="btn small" data-pg-add="1">${tr`添加`}</button></div>`}
         ${group && !pg.requestUrl ? '<div id="pg-group" class="pg-quick"></div>' : ''}
       </div>
-      ${envApps.length ? `<p class="pg-warn">访问的人会在执行端环境里运行 ${envApps.map(a => `「${esc(a.name)}」（${esc(a.env)}）`).join('、')}，能读到那个环境里的数据。</p>` : ''}
-      <div class="pg-foot"><p class="note" style="margin:0">每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。</p>
-        <button class="btn primary${pg.requestUrl ? ' pg-act' : ''}" data-pg="access">保存</button></div>`
-      : `<p>${ACC[pg.access]}${chosen ? `（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
-    ${part === 'versions' ? '<div class="box" id="pg-versions"><p class="note">加载中……</p></div>' : ''}
+      ${envApps.length ? `<p class="pg-warn">${tr`访问的人会在执行端环境里运行 ${envApps.map(a => tr`「${esc(a.name)}」（${esc(a.env)}）`).join(tr`、`)}，能读到那个环境里的数据。`}</p>` : ''}
+      <div class="pg-foot"><p class="note" style="margin:0">${tr`每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。`}</p>
+        <button class="btn primary${pg.requestUrl ? ' pg-act' : ''}" data-pg="access">${tr`保存`}</button></div>`
+      : `<p>${ACC[pg.access]}${chosen ? tr`（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
+    ${part === 'versions' ? `<div class="box" id="pg-versions"><p class="note">${tr`加载中……`}</p></div>` : ''}
     ${part === 'folder' ? (pg.canDelete ? moveBox(pg, pg.chatId ? 'group:' + pg.chatId : 'p2p') : folderBox(pg.folder)) : ''}`;
   if (part === 'info' && pg.usage !== undefined) loadPageUsage(pg);
   if (part === 'versions') loadVersions(pageVers(pg));
@@ -1193,10 +1336,10 @@ async function copyText(text) {
 // Adding people takes an approval in Feishu (config pageRequests.required): the page's name to fill in there, and the form.
 function requestBox(pg) {
   return `<div class="pg-request">
-    ${pg.unreviewed.length ? `<p class="pg-warn">应用${pg.unreviewed.map(n => `「${esc(n)}」`).join('、')}还没有审核，审核通过后才能加人。${pg.mine ? ' <button type="button" class="btn small" data-pg-review="1">提交审核</button>' : ''}</p>` : ''}
-    <div class="pg-req"><div><span class="k">报表名称</span><span class="v"><span>${esc(pg.requestName)}</span><button type="button" data-pg-copy="${esc(pg.requestName)}">复制</button></span></div>
-      <a class="btn primary pg-act" href="${esc(pg.requestUrl)}" target="_blank" rel="noopener noreferrer">去飞书提审批</a></div>
-    <p class="note">加人走飞书审批，通过后自动加上。去掉人：取消上面的勾选，再点保存。</p></div>`;
+    ${pg.unreviewed.length ? `<p class="pg-warn">${tr`应用${pg.unreviewed.map(n => tr`「${esc(n)}」`).join(tr`、`)}还没有审核，审核通过后才能加人。`}${pg.mine ? ` <button type="button" class="btn small" data-pg-review="1">${tr`提交审核`}</button>` : ''}</p>` : ''}
+    <div class="pg-req"><div><span class="k">${tr`报表名称`}</span><span class="v"><span>${esc(pg.requestName)}</span><button type="button" data-pg-copy="${esc(pg.requestName)}">${tr`复制`}</button></span></div>
+      <a class="btn primary pg-act" href="${esc(pg.requestUrl)}" target="_blank" rel="noopener noreferrer">${tr`去飞书提审批`}</a></div>
+    <p class="note">${tr`加人走飞书审批，通过后自动加上。去掉人：取消上面的勾选，再点保存。`}</p></div>`;
 }
 
 // 指定的人: who is chosen (union_id → name), and the page's group members as quick picks.
@@ -1204,17 +1347,17 @@ let PEOPLE = new Map(), GROUPMATES = [];
 function drawPeople() {
   const box = document.getElementById('pg-chosen');
   if (!box) return;
-  box.innerHTML = [...PEOPLE].map(([u, n]) => `<label><input type="checkbox" name="pg-member" value="${esc(u)}" checked data-pg-drop="1">${esc(n)}</label>`).join('') || '<p class="note">' + (document.querySelector('.pg-request') ? '还没有加人。' : '还没有选人。输入邮箱添加，或者从下面的群成员里点选。') + '</p>';
+  box.innerHTML = [...PEOPLE].map(([u, n]) => `<label><input type="checkbox" name="pg-member" value="${esc(u)}" checked data-pg-drop="1">${esc(n)}</label>`).join('') || '<p class="note">' + (document.querySelector('.pg-request') ? tr`还没有加人。` : tr`还没有选人。输入邮箱添加，或者从下面的群成员里点选。`) + '</p>';
   const quick = document.getElementById('pg-group');
   if (quick) {
     const rest = GROUPMATES.filter(u => !PEOPLE.has(u.unionId));
-    quick.innerHTML = rest.length ? `<p class="note">群成员：</p>${rest.map(u => `<button type="button" class="lnk" data-pg-pick="${esc(u.unionId)}" data-name="${esc(u.name)}">+ ${esc(u.name)}</button>`).join('')}` : '';
+    quick.innerHTML = rest.length ? `<p class="note">${tr`群成员：`}</p>${rest.map(u => `<button type="button" class="lnk" data-pg-pick="${esc(u.unionId)}" data-name="${esc(u.name)}">+ ${esc(u.name)}</button>`).join('')}` : '';
   }
 }
 
-// Where a page or an app is filed (display only): a folder of its own chat (or the top level, or a new one typed in), or a 报表中心 folder.
-// It is in one place at a time; moving a page to 报表中心 takes it out of its chat's tree (apps cannot go there).
-function moveBox(x, chatScope) {
+// Where a page or an app is filed (display only): a folder of its own chat (or the top level, or a new one typed in), or a
+// 报表中心 folder. It is in one place at a time; moving a page to 报表中心 takes it out of its chat's tree (apps cannot go there).
+function moveFields(x, chatScope) {
   const isPage = 'center' in x;
   const g = chatScope === 'p2p' ? DATA.p2p : chatScope === 'global' ? { commands: DATA.global } : DATA.groups.find(y => 'group:' + y.chatId === chatScope);
   const all = new Set();
@@ -1222,12 +1365,18 @@ function moveBox(x, chatScope) {
   const dirs = (DATA.center && DATA.center.dirs) || [];
   const cur = x.center ? 'center|' + x.center : 'chat|' + (x.folder || '');
   const opt = (v, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
-  return `<div class="box"><h3>移动到</h3><div class="field"><span class="examples"><select id="pg-move" style="max-width:300px">
-    <optgroup label="${esc(scopeName(chatScope))}">${opt('chat|', '（最外层）')}${[...all].sort().map(d => opt('chat|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>
-    ${isPage && dirs.length && DATA.isAdmin ? `<optgroup label="报表中心">${dirs.map(d => opt('center|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>` : ''}
-    </select></span></div>
-    <div class="field"><span class="examples"><input id="pg-move-new" placeholder="或在${esc(scopeName(chatScope))}里新建目录，比如 财务/上账" style="max-width:300px"> <button type="button" class="btn small" data-pg-move="1">移动</button></span></div>
-    <p class="note">${!isPage ? '只改变在网站上放在哪里，谁能使用、怎么执行都不变。' : DATA.isAdmin ? `移到报表中心后，页面只出现在「报表中心」，群里不再显示，之后只有管理员能授权、移动和删除。${dirs.length ? '' : '报表中心的目录在「系统管理 › 目录管理」里建。'}` : '要放进报表中心请找管理员。'}</p></div>`;
+  return `<label>${tr`移动到`}<select id="pg-move"><optgroup label="${esc(scopeName(chatScope))}">${opt('chat|', tr`（最外层）`)}${[...all].sort().map(d => opt('chat|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>
+    ${isPage && dirs.length && DATA.isAdmin ? `<optgroup label="${tr`报表中心`}">${dirs.map(d => opt('center|' + d, d.replace(/\//g, ' › '))).join('')}</optgroup>` : ''}</select></label>
+    <label>${tr`或新建目录`}<input id="pg-move-new" placeholder="${tr`比如 财务/上账`}"></label>
+    <p class="note">${!isPage ? tr`只改变在网站上放在哪里，谁能使用、怎么执行都不变。` : DATA.isAdmin ? tr`移到报表中心后，页面只出现在「报表中心」，群里不再显示，之后只有管理员能授权、移动和删除。${dirs.length ? '' : tr`报表中心的目录在「系统管理 › 目录管理」里建。`}` : tr`要放进报表中心请找管理员。`}</p>`;
+}
+const moveBox = (x, chatScope) => `<div class="box move">${moveFields(x, chatScope)}<div class="actions"><button type="button" class="btn small" data-pg-move="1">${tr`移动`}</button></div></div>`;
+// Unfolds the tree down to a folder, so what was just put there is in sight.
+function openTo(scope, path) {
+  if (scope.startsWith('group:')) OPEN.add('groups');
+  OPEN.add(scope);
+  let at = scope + '/';
+  for (const part of (path || '').split('/').filter(Boolean)) { at += part; OPEN.add(at); at += '/'; }
 }
 
 // 目录管理 (admins): the folders of one group, made, renamed and removed here. What is in a folder is everyone's pages
@@ -1316,49 +1465,49 @@ async function dirsDo(btn) {
 // A table with lines: headings ('#' in front: a number, right-aligned) and the cells of each row.
 const tbl = (heads, rows) => `<div class="gtbl-wrap"><table class="gtbl"><thead><tr>${heads.map(h => h.startsWith('#') ? `<th class="num">${h.slice(1)}</th>` : `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(x => `<tr>${x}</tr>`).join('')}</tbody></table></div>`;
 function pageUsageLine(u) {
-  if (!u || (!u.calls && !u.opens)) return '<p class="note">还没有人通过这个页面调用应用，也没有打开记录。</p>';
+  if (!u || (!u.calls && !u.opens)) return `<p class="note">${tr`还没有人通过这个页面调用应用，也没有打开记录。`}</p>`;
   const n = v => `<td class="num">${v}</td>`, at = t => `<td>${t ? fmtTime(t) : '—'}</td>`;
-  return tbl(['', '#次数', '#人数', '#成功', '#失败', '最近一次'], [
-    `<td>调用应用</td>${n(u.calls)}${n(u.callers)}${n(u.ok)}${n(u.failed)}${at(u.lastCallAt)}`,
-    `<td>打开页面</td>${n(u.opens)}${n(u.openers)}${n('—')}${n('—')}${at(u.lastOpenAt)}`]);
+  return tbl(['', tr`#次数`, tr`#人数`, tr`#成功`, tr`#失败`, tr`最近一次`], [
+    `<td>${tr`调用应用`}</td>${n(u.calls)}${n(u.callers)}${n(u.ok)}${n(u.failed)}${at(u.lastCallAt)}`,
+    `<td>${tr`打开页面`}</td>${n(u.opens)}${n(u.openers)}${n('—')}${n('—')}${at(u.lastOpenAt)}`]);
 }
 // The display name and description, for people to read; edited in place by those who manage the page.
 const pageAppLine = a => a.missing ? `<li><span class="name">${esc(a.name)}</span> <span class="chip warn">${esc(a.missing)}</span></li>`
-  : `<li><span class="name">${esc(a.name)}</span>${a.dev ? ' <span class="chip warn">开发版：只有你自己能用</span>' : ''}${a.global ? ' <span class="chip">全局应用</span>' : ''}${a.env ? ` <span class="chip warn">在执行端环境 ${esc(a.env)} 里运行</span>` : ''}${a.secrets ? ' <span class="chip warn">用到密钥：只有你自己能通过页面调用</span>' : ''}${a.confirm ? ' <span class="chip">执行前确认</span>' : ''}</li>`;
-const pageAbout = pg => `<h3>基本信息</h3><div class="gtbl-wrap"><table class="gtbl kv"><tbody>
-  <tr><th>名称</th><td>${esc(pg.title)}</td></tr>
-  <tr><th>英文名</th><td>${esc(pg.name)}</td></tr>
-  <tr><th>说明</th><td style="white-space:pre-wrap">${esc(pg.description) || '—'}</td></tr>
-  <tr><th>调用的应用</th><td>${pg.apps.length ? `<ul class="pg-apps">${pg.apps.map(pageAppLine).join('')}</ul>` : '—'}</td></tr>
-</tbody></table></div>${pg.apps.length ? '<p class="note">应用以打开页面的人自己的身份执行。</p>' : ''}${pg.canDelete ? '<button type="button" class="btn small" data-pge="edit">编辑名称和说明</button>' : ''}`;
-const pageAboutForm = pg => `<h3>编辑名称和说明</h3>
-  <div class="field"><label for="pge-title">显示名</label><input id="pge-title" maxlength="40" value="${esc(pg.ownTitle ?? '')}" placeholder="${esc(pg.fileTitle)}" style="flex:1;max-width:512px"></div><p class="note">最多 40 字，可以用中文。留空就用页面自带的名字「${esc(pg.fileTitle)}」。</p>
-  <div class="field"><label for="pge-desc">说明</label><textarea id="pge-desc" maxlength="1000" rows="6" placeholder="比如这个页面看什么、数据口径、找谁维护" style="width:100%;max-width:640px;box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)">${esc(pg.description)}</textarea></div>
-  <button type="button" class="btn small primary" data-pge="save">保存</button> <button type="button" class="btn small" data-pge="cancel">取消</button>`;
+  : `<li><span class="name">${esc(a.name)}</span>${a.dev ? ` <span class="chip warn">${tr`开发版：只有你自己能用`}</span>` : ''}${a.global ? ` <span class="chip">${tr`全局应用`}</span>` : ''}${a.env ? ` <span class="chip warn">${tr`在执行端环境 ${esc(a.env)} 里运行`}</span>` : ''}${a.secrets ? ` <span class="chip warn">${tr`用到密钥：只有你自己能通过页面调用`}</span>` : ''}${a.confirm ? ` <span class="chip">${tr`执行前确认`}</span>` : ''}</li>`;
+const pageAbout = pg => `<h3>${tr`基本信息`}</h3><div class="gtbl-wrap"><table class="gtbl kv"><tbody>
+  <tr><th>${tr`名称`}</th><td>${esc(pg.title)}</td></tr>
+  <tr><th>${tr`英文名`}</th><td>${esc(pg.name)}</td></tr>
+  <tr><th>${tr`说明`}</th><td style="white-space:pre-wrap">${esc(pg.description) || '—'}</td></tr>
+  <tr><th>${tr`调用的应用`}</th><td>${pg.apps.length ? `<ul class="pg-apps">${pg.apps.map(pageAppLine).join('')}</ul>` : '—'}</td></tr>
+</tbody></table></div>${pg.apps.length ? `<p class="note">${tr`应用以打开页面的人自己的身份执行。`}</p>` : ''}${pg.canDelete ? `<button type="button" class="btn small" data-pge="edit">${tr`编辑名称和说明`}</button>` : ''}`;
+const pageAboutForm = pg => `<h3>${tr`编辑名称和说明`}</h3>
+  <div class="field"><label for="pge-title">${tr`显示名`}</label><input id="pge-title" maxlength="40" value="${esc(pg.ownTitle ?? '')}" placeholder="${esc(pg.fileTitle)}" style="flex:1;max-width:512px"></div><p class="note">${tr`最多 40 字，可以用中文。留空就用页面自带的名字「${esc(pg.fileTitle)}」。`}</p>
+  <div class="field"><label for="pge-desc">${tr`说明`}</label><textarea id="pge-desc" maxlength="1000" rows="6" placeholder="${tr`比如这个页面看什么、数据口径、找谁维护`}" style="width:100%;max-width:640px;box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)">${esc(pg.description)}</textarea></div>
+  <button type="button" class="btn small primary" data-pge="save">${tr`保存`}</button> <button type="button" class="btn small" data-pge="cancel">${tr`取消`}</button>`;
 // The owner's versions: the 开发版 and those that were live. Ticking one allows going back to it; two, comparing them.
 let VERS = null;
 // The same list for a page and for an app: `what` says whose versions, and where to ask for them.
-const pageVers = pg => ({ url: `/web/api/pages/${pg.id}`, q: '', scope: {}, head: '<h3>版本历史</h3>', note: '回滚只换页面，不改应用和已经写入的数据。', ask: '能打开这个页面的人都会看到那一版。' });
-const appVers = ({ c, scope }) => ({ url: `/web/api/commands/${encodeURIComponent(c.id)}`, q: `scope=${encodeURIComponent(scope)}`, scope: { scope }, head: '', note: '回滚只换代码，不改密钥、配置项和已经写入的数据。', ask: '用这个应用的人和页面都会换成那一版。', app: true });
+const pageVers = pg => ({ url: `/web/api/pages/${pg.id}`, q: '', scope: {}, head: `<h3>${tr`版本历史`}</h3>`, note: tr`回滚只换页面，不改应用和已经写入的数据。`, ask: tr`能打开这个页面的人都会看到那一版。` });
+const appVers = ({ c, scope }) => ({ url: `/web/api/commands/${encodeURIComponent(c.id)}`, q: `scope=${encodeURIComponent(scope)}`, scope: { scope }, head: '', note: tr`回滚只换代码，不改密钥、配置项和已经写入的数据。`, ask: tr`用这个应用的人和页面都会换成那一版。`, app: true });
 async function loadVersions(what) {
   const r = await fetch(`${what.url}/versions?${what.q}`).then(x => x.json()).catch(() => ({ ok: false }));
   const box = document.getElementById('pg-versions');
   if (!box) return;
-  if (!r.ok) { box.innerHTML = `<p class="note">${esc(r.message || '读不到版本记录')}</p>`; return; }
+  if (!r.ok) { box.innerHTML = `<p class="note">${esc(say(r.message) || tr`读不到版本记录`)}</p>`; return; }
   // Another item starts at 生产版本; the same one stays where it was (after 回滚).
   if (!VERS || VERS.what.url !== what.url) VTAB = { dev: !r.history.length && r.devs.length > 0, page: 1 };
   VERS = { ...r, what };
   drawVersions();
 }
-const VER_HOW = { publish: '发布', update: '直接更新', rollback: '回滚', review: '审核通过', self: '直接生效' };
-const DEV_STATE = { pending: '审核中', approved: '审核通过，未发布' };
+const VER_HOW = { publish: tr`发布`, update: tr`直接更新`, rollback: tr`回滚`, review: tr`审核通过`, self: tr`直接生效` };
+const DEV_STATE = { pending: tr`审核中`, approved: tr`审核通过，未发布` };
 // `key` names a version wherever one is picked: "3" = V3 (was live), "d3" = 开发版 3.
 const verList = () => [...VERS.devs.map(v => ({ ...v, dev: true, key: 'd' + v.no })), ...VERS.history.map(v => ({ ...v, key: String(v.version) }))];
-const verName = v => v.dev ? `开发版 ${v.no}` : `V${v.version}`;
+const verName = v => v.dev ? tr`开发版 ${v.no}` : `V${v.version}`;
 const verOf = key => verList().find(v => v.key === key);
-const noBack = v => !v.dev ? (v.live ? '现在用的就是这个版本' : '')
-  : v.current ? '现在用的就是这个开发版' : VERS.devs.some(d => d.state === 'pending') ? '开发版正在审核，等审核结束后再换'
-  : v.live && VERS.what.app ? '它就是现在的生产版。要回到它，丢弃开发版就行' : '';
+const noBack = v => !v.dev ? (v.live ? tr`现在用的就是这个版本` : '')
+  : v.current ? tr`现在用的就是这个开发版` : VERS.devs.some(d => d.state === 'pending') ? tr`开发版正在审核，等审核结束后再换`
+  : v.live && VERS.what.app ? tr`它就是现在的生产版。要回到它，丢弃开发版就行` : '';
 let PICKS = [];   // ticked versions, at most two
 let VTAB = { dev: false, page: 1 };
 const VER_PAGE = 10;
@@ -1366,40 +1515,40 @@ function drawVersions() {
   PICKS = [];
   const act = (op, v, label, off = '') => `<button type="button" class="lnk" data-pgv="${op}" data-v="${v}"${off ? ` disabled title="${off}"` : ''}>${label}</button>`;
   const all = verList(), many = all.length > 1;
-  const how = v => !v.dev ? VER_HOW[v.how] || '' : DEV_STATE[v.state] || (v.published ? `已发布为 V${v.published}` : '未发布');
+  const how = v => !v.dev ? VER_HOW[v.how] || '' : DEV_STATE[v.state] || (v.published ? tr`已发布为 V${v.published}` : tr`未发布`);
   const mine = all.filter(v => !!v.dev === VTAB.dev), pages = Math.max(1, Math.ceil(mine.length / VER_PAGE));
   VTAB.page = Math.min(Math.max(1, VTAB.page), pages);
   const l = mine.slice((VTAB.page - 1) * VER_PAGE, VTAB.page * VER_PAGE);
   const tab = (dev, name) => `<button type="button" role="tab" aria-selected="${VTAB.dev === dev}" class="${VTAB.dev === dev ? 'on' : ''}" data-pgv="tab" data-v="${dev ? 'dev' : 'live'}">${name}</button>`;
-  const table = l.length ? `<div style="overflow-x:auto"><table class="pg-vers"><thead><tr><th></th><th>版本</th><th>提交人</th><th>${l[0].dev ? '状态' : '方式'}</th><th>时间</th><th>操作</th></tr></thead><tbody>
-    ${l.map(v => `<tr><td><input type="checkbox" data-pgv-pick="${v.key}" aria-label="选中 ${verName(v)}"></td><td><b>${verName(v)}</b>${(v.dev ? v.current : v.live) ? ' <span class="chip accent">当前</span>' : ''}</td><td>${esc(v.requestedBy || '--')}</td><td>${how(v)}</td><td>${fmtTime(v.at)}</td>
-      <td class="ops">${act('rollback', v.key, '回滚', noBack(v) || '先勾选这个版本')}${many ? act('compare', v.key, '对比') : ''}</td></tr>`).join('')}
-    </tbody></table></div>${verPager(mine.length, pages)}` : `<p class="note">还没有${VTAB.dev ? '开发版本' : '生产版本'}。</p>`;
-  document.getElementById('pg-versions').innerHTML = `${VERS.what.head}<div class="tabs" role="tablist">${tab(false, '生产版本')}${tab(true, '开发版本')}</div>${table}
-    <p class="note">勾选一个版本可以回滚，勾选两个可以对比。保留近 30 天的版本（至少 10 个）。${VTAB.dev ? '开发版本只有你能看到，回滚它不影响别人。' : ''}${VERS.what.note}</p>`;
+  const table = l.length ? `<div style="overflow-x:auto"><table class="pg-vers"><thead><tr><th></th><th>${tr`版本`}</th><th>${tr`提交人`}</th><th>${l[0].dev ? tr`状态` : tr`方式`}</th><th>${tr`时间`}</th><th>${tr`操作`}</th></tr></thead><tbody>
+    ${l.map(v => `<tr><td><input type="checkbox" data-pgv-pick="${v.key}" aria-label="${tr`选中 ${verName(v)}`}"></td><td><b>${verName(v)}</b>${(v.dev ? v.current : v.live) ? ` <span class="chip accent">${tr`当前`}</span>` : ''}</td><td>${esc(v.requestedBy || '--')}</td><td>${how(v)}</td><td>${fmtTime(v.at)}</td>
+      <td class="ops">${act('rollback', v.key, tr`回滚`, noBack(v) || tr`先勾选这个版本`)}${many ? act('compare', v.key, tr`对比`) : ''}</td></tr>`).join('')}
+    </tbody></table></div>${verPager(mine.length, pages)}` : `<p class="note">${tr`还没有${VTAB.dev ? tr`开发版本` : tr`生产版本`}。`}</p>`;
+  document.getElementById('pg-versions').innerHTML = `${VERS.what.head}<div class="tabs" role="tablist">${tab(false, tr`生产版本`)}${tab(true, tr`开发版本`)}</div>${table}
+    <p class="note">${tr`勾选一个版本可以回滚，勾选两个可以对比。保留近 30 天的版本（至少 10 个）。`}${VTAB.dev ? tr`开发版本只有你能看到，回滚它不影响别人。` : ''}${VERS.what.note}</p>`;
 }
 function verPager(total, pages) {
   const p = VTAB.page, b = (to, label, off) => `<button type="button" class="${to === p && !off && label === String(to) ? 'on' : ''}" data-pgv="page" data-v="${to}"${off ? ' disabled' : ''}>${label}</button>`;
   const near = [];
   for (let i = 1; i <= pages; i++) if (i === 1 || i === pages || Math.abs(i - p) <= 2) near.push(i); else if (near.at(-1) !== 0) near.push(0);
-  return `<div class="ver-pager"><span>共 ${total} 条</span>${b(1, '首页', p === 1)}${b(p - 1, '上一页', p === 1)}${near.map(i => i ? b(i, String(i)) : '<span>…</span>').join('')}${b(p + 1, '下一页', p === pages)}${b(pages, '尾页', p === pages)}<label>跳至 <input type="number" min="1" max="${pages}" data-pgv-jump> 页</label></div>`;
+  return `<div class="ver-pager"><span>${tr`共 ${total} 条`}</span>${b(1, tr`首页`, p === 1)}${b(p - 1, tr`上一页`, p === 1)}${near.map(i => i ? b(i, String(i)) : '<span>…</span>').join('')}${b(p + 1, tr`下一页`, p === pages)}${b(pages, tr`尾页`, p === pages)}<label>${tr`跳至`} <input type="number" min="1" max="${pages}" data-pgv-jump> ${tr`页`}</label></div>`;
 }
 // What changed between two versions, file by file. Opened from a row: that version against the live one.
 async function drawCompare(from, to) {
   const box = document.getElementById('pg-versions');
-  const pick = (id, cur) => `<select id="${id}">${[['生产版本', false], ['开发版本', true]].map(([t, dev]) => { const l = verList().filter(v => !!v.dev === dev); return l.length ? `<optgroup label="${t}">${l.map(v => `<option value="${v.key}"${v.key === cur ? ' selected' : ''}>${verName(v)}${(dev ? v.current : v.live) ? '（当前）' : ''}</option>`).join('')}</optgroup>` : ''; }).join('')}</select>`;
-  box.innerHTML = `<h3>版本对比</h3><div class="ver-cmp"><button type="button" class="btn small" data-pgv="list">← 返回列表</button><span>从</span>${pick('cmp-from', from)}<span>到</span>${pick('cmp-to', to)}</div><div id="cmp-out"><p class="note">加载中……</p></div>`;
+  const pick = (id, cur) => `<select id="${id}">${[[tr`生产版本`, false], [tr`开发版本`, true]].map(([t, dev]) => { const l = verList().filter(v => !!v.dev === dev); return l.length ? `<optgroup label="${t}">${l.map(v => `<option value="${v.key}"${v.key === cur ? ' selected' : ''}>${verName(v)}${(dev ? v.current : v.live) ? tr`（当前）` : ''}</option>`).join('')}</optgroup>` : ''; }).join('')}</select>`;
+  box.innerHTML = `<h3>${tr`版本对比`}</h3><div class="ver-cmp"><button type="button" class="btn small" data-pgv="list">${tr`← 返回列表`}</button><span>${tr`从`}</span>${pick('cmp-from', from)}<span>${tr`到`}</span>${pick('cmp-to', to)}</div><div id="cmp-out"><p class="note">${tr`加载中……`}</p></div>`;
   for (const id of ['cmp-from', 'cmp-to']) document.getElementById(id).onchange = () => drawCompare(document.getElementById('cmp-from').value, document.getElementById('cmp-to').value);
   const r = await fetch(`${VERS.what.url}/compare?from=${from}&to=${to}&${VERS.what.q}`).then(x => x.json()).catch(() => ({ ok: false }));
   const out = document.getElementById('cmp-out');
   // Another pair may have been picked meanwhile.
   if (!out || document.getElementById('cmp-from').value !== from || document.getElementById('cmp-to').value !== to) return;
-  if (!r.ok) { out.innerHTML = `<p class="note">${esc(r.message || '对比失败')}</p>`; return; }
-  const ST = { added: '新增', removed: '删除', changed: '修改' };
+  if (!r.ok) { out.innerHTML = `<p class="note">${esc(say(r.message) || tr`对比失败`)}</p>`; return; }
+  const ST = { added: tr`新增`, removed: tr`删除`, changed: tr`修改` };
   const line = l => `<tr class="${l.t === '+' ? 'add' : l.t === '-' ? 'del' : ''}"><td class="n">${l.a ?? ''}</td><td class="n">${l.b ?? ''}</td><td class="t">${l.t}</td><td>${esc(l.s)}</td></tr>`;
   out.innerHTML = r.files.length ? r.files.map(f => `<details class="cmp-file" open><summary><b>${esc(f.path)}</b> <span class="chip">${ST[f.status]}</span> <span class="note">+${f.added} −${f.removed}</span></summary>
     ${f.note ? `<p class="note">${esc(f.note)}</p>` : ''}${f.hunks.length ? `<div class="cmp-code"><table>${f.hunks.map(h => h.map(line).join('')).join('<tr class="gap"><td colspan="4">⋯</td></tr>')}</table></div>` : ''}</details>`).join('')
-    : '<p class="note">这两个版本的文件完全一样。</p>';
+    : `<p class="note">${tr`这两个版本的文件完全一样。`}</p>`;
 }
 async function versionDo(op, key) {
   if (op === 'list') return drawVersions();
@@ -1415,11 +1564,11 @@ async function versionDo(op, key) {
     return drawCompare(two[0], two[1]);
   }
   const v = verOf(key), review = !v.dev && !!v.review;
-  if (!confirm(v.dev ? `开发版换成${verName(v)}？只有你看到的开发版会换，别人用的不变。` : review ? `V${v.version} 没有审核过，要先提交审核。通过后才会换成这一版，之前大家用的还是现在的版本。提交审核？` : `回滚到 V${v.version}？${VERS.what.ask}`)) return;
+  if (!confirm(v.dev ? tr`开发版换成${verName(v)}？只有你看到的开发版会换，别人用的不变。` : review ? tr`V${v.version} 没有审核过，要先提交审核。通过后才会换成这一版，之前大家用的还是现在的版本。提交审核？` : tr`回滚到 V${v.version}？${VERS.what.ask}`)) return;
   const r = await post(`${VERS.what.url}/rollback`, { ...(v.dev ? { dev: v.no } : { version: v.version }), ...(review ? { submit: true } : {}), ...VERS.what.scope }).catch(e => ({ ok: false, message: e.message }));
-  if (!r.ok) alert(r.message || '操作失败');
-  else if (r.missing?.length) alert(`已回滚。这一版用到的应用现在不能用了：${r.missing.join('、')}`);
-  else toast(v.dev ? (r.dev ? `开发版已换成${verName(v)}` : '它就是现在的生产版，开发版已收起') : r.submitted ? '已提交审核，通过后换成这一版' : '已回滚');
+  if (!r.ok) alert(r.message || tr`操作失败`);
+  else if (r.missing?.length) alert(tr`已回滚。这一版用到的应用现在不能用了：${r.missing.join(tr`、`)}`);
+  else toast(v.dev ? (r.dev ? tr`开发版已换成${verName(v)}` : tr`它就是现在的生产版，开发版已收起`) : r.submitted ? tr`已提交审核，通过后换成这一版` : tr`已回滚`);
   await reload(r.commandId ? SEL.replace(/[^:]+$/, r.commandId) : SEL);
 }
 addEventListener('keydown', ev => {
@@ -1438,11 +1587,11 @@ async function loadPageUsage(pg) {
   const r = await fetch(`/web/api/pages/${pg.id}/usage`).then(x => x.json()).catch(() => ({ ok: false }));
   const box = document.getElementById('pg-usage');
   if (!box) return;
-  if (!r.ok) { box.innerHTML = '<p class="note">读不到调用记录</p>'; return; }
-  const ST = { ok: '成功', failed: '失败', running: '运行中' };
-  box.innerHTML = `${r.runs.length ? `<h4>最近调用</h4>${tbl(['时间', '调用人', '应用', '结果'], r.runs.map(x => `<td>${fmtTime(x.startedAt)}</td><td>${esc(x.caller)}</td><td>${esc(x.app)}</td><td>${esc(ST[x.status] || x.status)}${x.error ? `（${esc(x.error)}）` : ''}</td>`))}` : ''}
-    ${r.openers.length ? `<h4>谁打开过</h4>${tbl(['人', '#打开次数', '最近一次'], r.openers.map(x => `<td>${esc(x.name)}</td><td class="num">${x.opens}</td><td>${fmtTime(x.lastAt)}</td>`))}` : ''}
-    <p class="note">同一个人 30 分钟内反复打开只算一次。打开记录从这个功能上线起才有，之前的只有调用记录。</p>`;
+  if (!r.ok) { box.innerHTML = `<p class="note">${tr`读不到调用记录`}</p>`; return; }
+  const ST = { ok: tr`成功`, failed: tr`失败`, running: tr`运行中` };
+  box.innerHTML = `${r.runs.length ? `<h4>${tr`最近调用`}</h4>${tbl([tr`时间`, tr`调用人`, tr`应用`, tr`结果`], r.runs.map(x => `<td>${fmtTime(x.startedAt)}</td><td>${esc(x.caller)}</td><td>${esc(x.app)}</td><td>${esc(ST[x.status] || x.status)}${x.error ? tr`（${esc(x.error)}）` : ''}</td>`))}` : ''}
+    ${r.openers.length ? `<h4>${tr`谁打开过`}</h4>${tbl([tr`人`, tr`#打开次数`, tr`最近一次`], r.openers.map(x => `<td>${esc(x.name)}</td><td class="num">${x.opens}</td><td>${fmtTime(x.lastAt)}</td>`))}` : ''}
+    <p class="note">${tr`同一个人 30 分钟内反复打开只算一次。打开记录从这个功能上线起才有，之前的只有调用记录。`}</p>`;
 }
 
 function exeLimitBlock(e) {
@@ -1492,8 +1641,8 @@ function exePane({ e }) {
 }
 
 // ---- triggers: when something happens in Amber, a notice in your private chat or a group (@ a bot to wake an agent)
-const TG_STATUS = { done: '已发送', pending: '发送中', failed: '发送失败', skipped: '未发送' };
-const TG_SKIP = { not_visible: '你现在看不到这个事件', not_member: '你已不在目标群里', rate_limited: '触发太频繁', trigger_paused: '触发器已暂停', gone: '触发器已删除' };
+const TG_STATUS = { done: tr`已发送`, pending: tr`发送中`, failed: tr`发送失败`, skipped: tr`未发送` };
+const TG_SKIP = { not_visible: tr`你现在看不到这个事件`, not_member: tr`你已不在目标群里`, rate_limited: tr`触发太频繁`, trigger_paused: tr`触发器已暂停`, gone: tr`触发器已删除` };
 function tgEventLabel(type) { return ((TRIG && TRIG.events) || []).find(e => e.type === type)?.label || type; }
 
 function trigPane(t, others = false) {
@@ -1519,7 +1668,7 @@ function trigAllPane() {
 
 // A 「?」 next to a field: why it offers these choices, for you, and how to get others. It opens a small popover
 // (nothing moves on the page), which closes on a click elsewhere, Esc or scrolling.
-const helpQ = k => `<button type="button" class="help-q" data-help="${k}" title="为什么是这些选项" aria-expanded="false">?</button>`;
+const helpQ = k => `<button type="button" class="help-q" data-help="${k}" title="${tr`为什么是这些选项`}" aria-expanded="false">?</button>`;
 const helpBox = (k, html) => `<template id="help-${k}">${html}</template>`;
 function closeHelp() {
   document.getElementById('help-pop')?.remove();
@@ -1603,13 +1752,13 @@ function trigNewPane() {
 async function runPane({ r }) {
   document.getElementById('pane').innerHTML = `${backBtn}
     <div class="pane-head"><h1>${esc(r.command)}</h1><span class="chip">${esc(CH[r.channel] || r.channel)}</span>
-      <span class="chip" style="color:${r.status === 'ok' ? 'var(--ok)' : 'var(--warn)'}">${r.status === 'ok' ? '成功' : r.status === 'failed' ? '失败' : '运行中'}</span></div>
-    <div class="where">${fmtTime(r.startedAt)} · run ${esc(r.id)}${r.elapsedMs != null ? ` · ${(r.elapsedMs / 1000).toFixed(1)} 秒` : ''}${Object.keys(r.args || {}).length ? ' · ' + Object.entries(r.args).map(([k, v]) => `${esc(k)}=${esc(v)}`).join(' ') : ''}</div>
-    <div class="output wait" id="out" style="margin-top:16px">读取中……</div>`;
+      <span class="chip" style="color:${r.status === 'ok' ? 'var(--ok)' : 'var(--warn)'}">${r.status === 'ok' ? tr`成功` : r.status === 'failed' ? tr`失败` : tr`运行中`}</span></div>
+    <div class="where">${fmtTime(r.startedAt)} · run ${esc(r.id)}${r.elapsedMs != null ? tr` · ${(r.elapsedMs / 1000).toFixed(1)} 秒` : ''}${Object.keys(r.args || {}).length ? ' · ' + Object.entries(r.args).map(([k, v]) => `${esc(k)}=${esc(v)}`).join(' ') : ''}</div>
+    <div class="output wait" id="out" style="margin-top:16px">${tr`读取中……`}</div>`;
   const x = await fetch('/web/api/runs/' + encodeURIComponent(r.id)).then(z => z.json()).catch(() => ({ ok: false }));
   const out = document.getElementById('out');
   if (!out) return;
-  if (!x.ok) return showOutput(out, { ok: false, message: x.message || '读取失败' });
+  if (!x.ok) return showOutput(out, { ok: false, message: say(x.message) || tr`读取失败` });
   if (x.status !== 'ok') return showOutput(out, { ok: false, message: x.error || x.status });
   showOutput(out, { ok: true, markdown: x.markdown });
 }
@@ -1627,29 +1776,29 @@ async function loadSource() {
   const it = ITEMS.get(SEL);
   if (!el || !it || it.kind !== 'cmd' || el.dataset.loaded) return;
   const x = await fetch(`/web/api/commands/${encodeURIComponent(it.c.id)}/source?scope=${encodeURIComponent(it.scope)}`).then(r => r.json()).catch(() => ({ ok: false }));
-  if (!x.ok) { el.textContent = x.message || '读取失败'; return; }
+  if (!x.ok) { el.textContent = say(x.message) || tr`读取失败`; return; }
   el.dataset.loaded = '1';
   const sc = x.script;
-  const how = '沙盒脚本';
-  const net = sc.network ? '可访问外网' : Object.keys(sc.services).length ? `以执行人身份调用：${Object.entries(sc.services).map(([n, u]) => n === 'data-mcp' ? n : `${n}（每次执行最多 ${u.calls} 次调用）`).join('、')}（不能访问外网）` : '不联网';
-  const larkNote = (sc.larkUser ? '；⚠️ 以执行人本人的飞书身份运行（网络只能到飞书）' : '') + (sc.toAgent ? '；⚠️ 结果可以交给 agent（执行人在私聊卡片上允许后）' : '');
+  const how = tr`沙盒脚本`;
+  const net = sc.network ? tr`可访问外网` : Object.keys(sc.services).length ? tr`以执行人身份调用：${Object.entries(sc.services).map(([n, u]) => n === 'data-mcp' ? n : tr`${n}（每次执行最多 ${u.calls} 次调用）`).join(tr`、`)}（不能访问外网）` : tr`不联网`;
+  const larkNote = (sc.larkUser ? tr`；⚠️ 以执行人本人的飞书身份运行（网络只能到飞书）` : '') + (sc.toAgent ? tr`；⚠️ 结果可以交给 agent（执行人在私聊卡片上允许后）` : '');
   el.className = '';
   el.innerHTML = `<dl class="kv">
-      <dt>运行方式</dt><dd>${esc(how)}，${esc(net)}${esc(larkNote)}，最长运行 ${esc(sc.timeoutLabel)}</dd>${sc.interpreter ? `
-      <dt>解释器</dt><dd>${esc(sc.interpreter)}</dd>` : ''}${sc.env ? `
-      <dt>执行位置</dt><dd>执行端 ${esc(sc.env)}</dd>` : ''}${(sc.secrets || []).length ? `
-      <dt>密钥</dt><dd>${esc(sc.secrets.join('、'))}（值不在代码里，运行时由 Amber 交给脚本${sc.secretsOptional ? '；可以只设置一部分，脚本只拿到已设置的' : ''}）</dd>` : ''}
+      <dt>${tr`运行方式`}</dt><dd>${tr`${esc(how)}，${esc(net)}${esc(larkNote)}，最长运行 ${esc(say(sc.timeoutLabel))}`}</dd>${sc.interpreter ? `
+      <dt>${tr`解释器`}</dt><dd>${esc(sc.interpreter)}</dd>` : ''}${sc.env ? `
+      <dt>${tr`执行位置`}</dt><dd>${tr`执行端 ${esc(sc.env)}`}</dd>` : ''}${(sc.secrets || []).length ? `
+      <dt>${tr`密钥`}</dt><dd>${esc(sc.secrets.join(tr`、`))}${tr`（值不在代码里，运行时由 Amber 交给脚本${sc.secretsOptional ? tr`；可以只设置一部分，脚本只拿到已设置的` : ''}）`}</dd>` : ''}
 ${Object.entries(sc.services).filter(([, u]) => u.requires).map(([n, u]) => `
-      <dt>${esc(n)} 声明</dt><dd>${u.requires.length ? u.requires.map(t => `<code>${esc(t)}</code>`).join('、') : '无'}</dd>`).join('')}
-      <dt>语言</dt><dd>${esc(sc.lang)}</dd>
-      <dt>版本</dt><dd>第 ${x.version} 版 · <code>${esc(x.specHash)}</code></dd>
-      ${x.status === 'active' ? `<dt>生效时间</dt><dd>${fmtTime(x.createdAt)}</dd>` : ''}
-      ${x.reviewDocUrl ? `<dt>审核文档</dt><dd><a href="${esc(x.reviewDocUrl)}" target="_blank" rel="noopener noreferrer">在飞书知识库查看</a></dd>` : ''}${x.submission ? `
-      <dt>提交审核</dt><dd>${esc(x.submission.name ?? '姓名没有取到')}（<code>${esc(x.submission.unionId)}</code>），${fmtTime(x.submission.at)}</dd>` : ''}
+      <dt>${tr`${esc(n)} 声明`}</dt><dd>${u.requires.length ? u.requires.map(t => `<code>${esc(t)}</code>`).join(tr`、`) : tr`无`}</dd>`).join('')}
+      <dt>${tr`语言`}</dt><dd>${esc(sc.lang)}</dd>
+      <dt>${tr`版本`}</dt><dd>${tr`第 ${x.version} 版 · <code>${esc(x.specHash)}`}</code></dd>
+      ${x.status === 'active' ? `<dt>${tr`生效时间`}</dt><dd>${fmtTime(x.createdAt)}</dd>` : ''}
+      ${x.reviewDocUrl ? `<dt>${tr`审核文档`}</dt><dd><a href="${esc(x.reviewDocUrl)}" target="_blank" rel="noopener noreferrer">${tr`在飞书知识库查看`}</a></dd>` : ''}${x.submission ? `
+      <dt>${tr`提交审核`}</dt><dd>${esc(x.submission.name ?? tr`姓名没有取到`)}${tr`（<code>${esc(x.submission.unionId)}</code>），${fmtTime(x.submission.at)}`}</dd>` : ''}
     </dl>
     ${codeBlock(sc.code, sc.lang)}
-    ${x.history.length ? `<p class="note">历史版本：${x.history.map(v => `第 ${v.version} 版 <code>${esc(v.specHash.slice(0, 8))}</code>（${fmtTime(v.createdAt)}${v.reviewDocUrl ? `，<a href="${esc(v.reviewDocUrl)}" target="_blank" rel="noopener noreferrer">审核文档</a>` : ''}）`).join('；')}</p>` : ''}
-    <p class="note">这就是${x.status !== 'active' ? '开发版' : x.selfApproved ? '' : '审核通过、'}实际运行的代码。版本是应用定义（名称、参数、代码、选项）的哈希，每次执行前都会重新核对。</p>`;
+    ${x.history.length ? `<p class="note">${tr`历史版本：`}${x.history.map(v => `${tr`第 ${v.version} 版 <code>${esc(v.specHash.slice(0, 8))}</code>（${fmtTime(v.createdAt)}${v.reviewDocUrl ? `${tr`，`}<a href="${esc(v.reviewDocUrl)}" target="_blank" rel="noopener noreferrer">${tr`审核文档`}</a>` : ''}）`}`).join(tr`；`)}</p>` : ''}
+    <p class="note">${tr`这就是${x.status !== 'active' ? tr`开发版` : x.selfApproved ? '' : tr`审核通过、`}实际运行的代码。版本是应用定义（名称、参数、代码、选项）的哈希，每次执行前都会重新核对。`}</p>`;
 }
 
 function formArgs(form) {
@@ -1714,7 +1863,7 @@ document.addEventListener('click', async ev => {
     const inp = document.getElementById('pg-email'), email = inp.value.trim();
     if (!email) return;
     const r = await post('/web/api/users', { email }).catch(e => ({ ok: false, message: e.message }));
-    if (!r.ok) return alert(r.message || '没有找到这个人');
+    if (!r.ok) return alert(r.message || tr`没有找到这个人`);
     for (const u of r.users) if (u.unionId !== DATA.me) PEOPLE.set(u.unionId, u.name);
     inp.value = '';
     return drawPeople();
@@ -1723,30 +1872,23 @@ document.addEventListener('click', async ev => {
     const it = ITEMS.get(SEL);
     if (!it || it.kind !== 'dir') return;
     const r = await post('/web/api/folders', { chatId: it.scope.replace(/^group:/, ''), op: 'move', path: it.path, to: document.getElementById('dir-move').value }).catch(e => ({ ok: false, message: e.message }));
-    if (!r.ok) return alert(r.message || '移动失败');
-    if (it.scope.startsWith('group:')) OPEN.add('groups');
-    OPEN.add(it.scope);
-    let at = it.scope + '/';
-    for (const part of r.path.split('/')) { at += part; OPEN.add(at); at += '/'; }
-    toast('已移动');
+    if (!r.ok) return alert(r.message || tr`移动失败`);
+    openTo(it.scope, r.path);
+    toast(tr`已移动`);
     await reload('d:' + it.scope + '/' + r.path);
     return;
   }
   if (ev.target.closest('[data-pg-move]')) {
     const it = ITEMS.get(SEL);
-    if (!it || (it.kind !== 'page' && it.kind !== 'cmd')) return;
+    if (!it || it.kind !== 'page') return;
     const typed = document.getElementById('pg-move-new').value.trim(), v = document.getElementById('pg-move').value;
     const toCenter = !typed && v.startsWith('center|'), folder = typed || v.slice(v.indexOf('|') + 1);
-    const r = await (it.kind === 'cmd' ? post(`/web/api/commands/${encodeURIComponent(it.c.id)}/folder`, { scope: it.scope, folder }) : post(`/web/api/pages/${it.pg.id}/${toCenter ? 'center' : 'folder'}`, { folder })).catch(e => ({ ok: false, message: e.message }));
-    if (!r.ok) return alert(r.message || '移动失败');
-    const scope = toCenter ? 'center' : it.kind === 'cmd' ? it.scope : it.pg.chatId ? 'group:' + it.pg.chatId : 'p2p';
-    if (scope.startsWith('group:')) OPEN.add('groups');
-    OPEN.add(scope);
-    let at = scope + '/';
-    for (const part of (r.folder || '').split('/').filter(Boolean)) { at += part; OPEN.add(at); at += '/'; }
-    toast('已移动');
+    const r = await post(`/web/api/pages/${it.pg.id}/${toCenter ? 'center' : 'folder'}`, { folder }).catch(e => ({ ok: false, message: e.message }));
+    if (!r.ok) return alert(r.message || tr`移动失败`);
+    openTo(toCenter ? 'center' : it.pg.chatId ? 'group:' + it.pg.chatId : 'p2p', r.folder);
+    toast(tr`已移动`);
     // The page's row now sits elsewhere in the tree (报表中心 rows have their own key).
-    await reload(it.kind === 'cmd' ? SEL : 'pg:' + (toCenter ? 'c:' : '') + it.pg.id);
+    await reload('pg:' + (toCenter ? 'c:' : '') + it.pg.id);
     return;
   }
   const aboutBtn = ev.target.closest('[data-pge]');
@@ -1756,9 +1898,9 @@ document.addEventListener('click', async ev => {
     if (aboutBtn.dataset.pge === 'edit') { box.innerHTML = pageAboutForm(it.pg); return document.getElementById('pge-title').focus(); }
     if (aboutBtn.dataset.pge === 'cancel') { box.innerHTML = pageAbout(it.pg); return; }
     const r = await post(`/web/api/pages/${it.pg.id}/edit`, { title: document.getElementById('pge-title').value, description: document.getElementById('pge-desc').value }).catch(e => ({ ok: false, message: e.message }));
-    if (!r.ok) return alert(r.message || '保存失败');
+    if (!r.ok) return alert(r.message || tr`保存失败`);
     await reload(SEL);
-    return toast('已保存');
+    return toast(tr`已保存`);
   }
   const verPick = ev.target.closest('[data-pgv-pick]');
   if (verPick) {   // 回滚 is on for a version ticked alone; a third tick lets go of the first
@@ -1767,7 +1909,7 @@ document.addEventListener('click', async ev => {
     document.querySelectorAll('[data-pgv-pick]').forEach(c => { c.checked = PICKS.includes(c.dataset.pgvPick); });
     document.querySelectorAll('[data-pgv=rollback]').forEach(b => {
       const v = b.dataset.v, no = noBack(verOf(v));
-      b.title = no || (PICKS.length === 2 ? '只勾选一个版本才能回滚' : PICKS[0] === v ? '' : '先勾选这个版本');
+      b.title = no || (PICKS.length === 2 ? tr`只勾选一个版本才能回滚` : PICKS[0] === v ? '' : tr`先勾选这个版本`);
       b.disabled = !!b.title;
     });
     return;
@@ -1777,19 +1919,21 @@ document.addEventListener('click', async ev => {
     await versionDo(verBtn.dataset.pgv, verBtn.dataset.v);
     return;
   }
+  const appOp = ev.target.closest('[data-app-op]');
+  if (appOp) return appDo(SEL, appOp.dataset.appOp);
   const appDev = ev.target.closest('[data-appdev]');
   if (appDev) {
     const it = ITEMS.get(SEL), op = appDev.dataset.appdev;
     if (!it || it.kind !== 'cmd') return;
     if (op === 'open') return select('dev:' + it.c.devView.id, false);
     if (op === 'close') return select(it.live);
-    const ASK = { submit: `把「${it.c.name}」提交审核？通过后生效，在那之前别人用的不变。`, golive: `发布「${it.c.name}」？用这个应用的人和页面都会换成这一版。`, drop: `丢弃「${it.c.name}」的开发版？${it.c.hasLive ? '以后还能在版本历史里找回。' : '不能恢复。'}` };
+    const ASK = { submit: tr`把「${it.c.name}」提交审核？通过后生效，在那之前别人用的不变。`, golive: tr`发布「${it.c.name}」？用这个应用的人和页面都会换成这一版。`, drop: tr`丢弃「${it.c.name}」的开发版？${it.c.hasLive ? tr`以后还能在版本历史里找回。` : tr`不能恢复。`}` };
     if (!confirm(ASK[op])) return;
     appDev.disabled = true;
     const r = await post(`/web/api/commands/${encodeURIComponent(it.c.id)}/${op}`, { scope: it.scope }).catch(e => ({ ok: false, message: e.message }));
     appDev.disabled = false;
-    if (!r.ok) return alert(r.message || '操作失败');
-    toast({ submit: '已提交审核', golive: '已发布', drop: '已丢弃' }[op]);
+    if (!r.ok) return alert(r.message || tr`操作失败`);
+    toast({ submit: tr`已提交审核`, golive: tr`已发布`, drop: tr`已丢弃` }[op]);
     const back = it.live || SEL;
     await reload(back);
     if (!ITEMS.has(back)) welcome();
@@ -1797,14 +1941,14 @@ document.addEventListener('click', async ev => {
   }
   const copyBtn = ev.target.closest('[data-pg-copy]');
   if (copyBtn) {
-    return toast(await copyText(copyBtn.dataset.pgCopy) ? '已复制' : '没有复制成功，请选中名称手动复制');
+    return toast(await copyText(copyBtn.dataset.pgCopy) ? tr`已复制` : tr`没有复制成功，请选中名称手动复制`);
   }
   if (ev.target.closest('[data-pg-review]')) {
     const it = ITEMS.get(SEL);
     if (!it || it.kind !== 'page') return;
     const r = await post(`/web/api/pages/${it.pg.id}/review`, {}).catch(e => ({ ok: false, message: e.message }));
-    if (!r.ok) return alert(r.message || '提交失败');
-    toast('已提交审核');
+    if (!r.ok) return alert(r.message || tr`提交失败`);
+    toast(tr`已提交审核`);
     await reload(SEL);
     return;
   }
@@ -1817,10 +1961,10 @@ document.addEventListener('click', async ev => {
     const save = submit => post(`/web/api/pages/${it.pg.id}/access`, { access, members, submit }).catch(e => ({ ok: false, message: e.message }));
     let r = await save(false);
     // Apps nobody reviewed: sent to review first, shared once they have passed.
-    if (r.error === 'needs_review' && it.pg.mine) { if (!confirm(`${r.message}。\n\n现在提交审核？`)) return; r = await save(true); }
-    if (!r.ok) return alert(r.message || '保存失败');
+    if (r.error === 'needs_review' && it.pg.mine) { if (!confirm(tr`${r.message}。\n\n现在提交审核？`)) return; r = await save(true); }
+    if (!r.ok) return alert(r.message || tr`保存失败`);
     await reload(SEL);
-    if (r.submitted.length) toast('已提交审核，通过后分享生效');
+    if (r.submitted.length) toast(tr`已提交审核，通过后分享生效`);
     return;
   }
   const limBtn = ev.target.closest('[data-exe-limit]');
@@ -1902,29 +2046,31 @@ document.addEventListener('click', async ev => {
     if (c.options.confirm && !doBtn.dataset.armed) {
       doBtn.dataset.armed = '1';
       const text = doBtn.textContent;
-      doBtn.textContent = '再点一次确认';
+      doBtn.textContent = tr`再点一次确认`;
       setTimeout(() => { delete doBtn.dataset.armed; doBtn.textContent = text; }, 5000);
       return;
     }
     delete doBtn.dataset.armed;
     const text = doBtn.textContent;
     doBtn.disabled = true;
-    doBtn.textContent = doBtn.dataset.do === 'run' ? '执行中……' : '创建中……';
+    doBtn.textContent = doBtn.dataset.do === 'run' ? tr`执行中……` : tr`创建中……`;
     try {
       if (doBtn.dataset.do === 'run') {
         const out = document.getElementById('out');
         out.className = 'output wait';
-        out.textContent = '执行中……';
+        out.dataset.busy = '1';
+        document.getElementById('last-at').textContent = '';
+        out.textContent = tr`执行中……`;
         const t0 = Date.now();
         let r = await post('/web/api/run', { scope, commandId: c.id, args: formArgs(form), confirm: c.options.confirm });
         // A long run comes back as a job: ask for it every few seconds until it ends.
         const job = r.ok && r.pending ? r.job : null;
         while (job && r.ok && r.pending) {
-          if (SEL === key) document.getElementById('out').textContent = `执行中……已运行 ${Math.round((Date.now() - t0) / 1000)} 秒`;
+          if (SEL === key) document.getElementById('out').textContent = tr`执行中……已运行 ${Math.round((Date.now() - t0) / 1000)} 秒`;
           await new Promise(ok => setTimeout(ok, 3000));
           r = await fetch('/web/api/run-jobs/' + job).then(x => x.json()).catch(() => ({ ok: true, pending: true }));
         }
-        const meta = r.ok ? `${c.dev ? '【开发版】' : ''}以你的身份执行 · ${(r.elapsedMs / 1000).toFixed(1)} 秒 · run ${esc(r.runId)} · ${fmtTime(Date.now())}` : '';
+        const meta = r.ok ? tr`${c.dev ? tr`【开发版】` : ''}以你的身份执行 · ${(r.elapsedMs / 1000).toFixed(1)} 秒 · run ${esc(r.runId)} · ${fmtTime(Date.now())}` : '';
         LAST.set(key, { r, meta });
         if (SEL === key) showOutput(document.getElementById('out'), r, meta);
         await refreshRuns();
@@ -1935,7 +2081,7 @@ document.addEventListener('click', async ev => {
         const msg = form.querySelector('.sch-msg');
         const r = await post('/web/api/schedules', { scope, commandId: c.id, args: formArgs(form), at: form.querySelector('[name=__at]').value, tz: form.querySelector('[name=__tz]').value, confirm: c.options.confirm });
         msg.style.color = r.ok ? 'var(--ok)' : 'var(--warn)';
-        msg.textContent = r.ok ? `✅ 已创建定时任务 ${r.scheduleId}：${r.rule}，首次运行 ${r.next}` : '❌ ' + (r.message || r.error);
+        msg.textContent = r.ok ? tr`✅ 已创建定时任务 ${r.scheduleId}：${say(r.rule)}，首次运行 ${say(r.next)}` : '❌ ' + (r.message || r.error);
         if (r.ok) { await reload(null); SEL = key; markSelected(); }
       }
     } catch (e) {
@@ -1946,21 +2092,6 @@ document.addEventListener('click', async ev => {
     doBtn.textContent = text;
     return;
   }
-  const ret = ev.target.closest('[data-retire]');
-  if (ret) {
-    const { c, scope } = ITEMS.get(SEL);
-    if (!confirm(`确定下线「${c.name}」？下线后不能再执行，它的定时任务会暂停。`)) return;
-    // An app's original: the app can stay in the Store (no more new versions), or go too.
-    const delist = !!(c.listed && c.listed.status === 'listed') && confirm('它已上架到 Amber Store。要同时下架吗？\n确定 = 同时下架（不能再新装）；取消 = 应用留在 Store，别人照常可以安装，但不会再有新版本。');
-    ret.disabled = true;
-    const r = await post(`/web/api/commands/${encodeURIComponent(c.id)}/retire`, { scope, confirm: true, delist });
-    if (!r.ok) { alert(r.message || r.error); ret.disabled = false; return; }
-    alert(`「${r.name}」已下线${r.schedules ? `，${r.schedules} 个定时任务已暂停` : ''}${r.delisted ? '，并已从 Amber Store 下架' : ''}。`);
-    history.replaceState(null, '', '#');
-    await reload(null);
-    welcome();
-    return;
-  }
   const inst = ev.target.closest('[data-app-install]');
   if (inst) {
     const target = document.querySelector('[data-app-target]').value, name = document.querySelector('[data-app-name]').value.trim();
@@ -1968,20 +2099,20 @@ document.addEventListener('click', async ev => {
     const r = await post(`/web/api/store/${encodeURIComponent(inst.dataset.appInstall)}/install`, { target, name });
     inst.disabled = false;
     if (!r.ok) { alert(r.message || r.error); return; }
-    const todo = [...(r.needs.config.length ? ['配置项：' + r.needs.config.join('、')] : []), ...(r.needs.secrets.length ? ['密钥：' + r.needs.secrets.join('、')] : [])];
-    alert(`已安装「${r.name}」。${todo.length ? '\n执行前请先在应用页面底部设置' + todo.join('；') + '。' : ''}`);
+    const todo = [...(r.needs.config.length ? [tr`配置项：` + r.needs.config.join(tr`、`)] : []), ...(r.needs.secrets.length ? [tr`密钥：` + r.needs.secrets.join(tr`、`)] : [])];
+    alert(tr`已安装「${r.name}」。${todo.length ? tr`\n执行前请先在「应用配置」里设置` + todo.join(tr`；`) + tr`。` : ''}`);
     await reload('c:' + r.scope + ':' + r.commandId);
     return;
   }
   const dev = ev.target.closest('[data-app-dev]');
   if (dev) {
     const target = document.querySelector('[data-dev-target]').value, name = document.querySelector('[data-dev-name]').value.trim();
-    if (!confirm('以开发模式安装？这一份会成为新的原版，你会成为维护人。')) return;
+    if (!confirm(tr`以开发模式安装？这一份会成为新的原版，你会成为维护人。`)) return;
     dev.disabled = true;
     const r = await post(`/web/api/store/${encodeURIComponent(dev.dataset.appDev)}/install`, { target, name, dev: true });
     dev.disabled = false;
     if (!r.ok) { alert(r.message || r.error); return; }
-    alert(`已安装「${r.name}」，它现在是这个应用的原版。`);
+    alert(tr`已安装「${r.name}」，它现在是这个应用的原版。`);
     await reload('c:' + r.scope + ':' + r.commandId);
     return;
   }
@@ -1995,63 +2126,19 @@ document.addEventListener('click', async ev => {
   const mt = ev.target.closest('[data-app-maint]');
   if (mt) {
     const email = document.querySelector('[data-maint-email]').value.trim();
-    if (!email) { alert('请填写邮箱'); return; }
+    if (!email) { alert(tr`请填写邮箱`); return; }
     const r = await post(`/web/api/store/${encodeURIComponent(mt.dataset.appMaint)}/maintainer`, { email });
     if (!r.ok) { alert(r.message || r.error); return; }
-    alert(`维护人已改为 ${r.maintainer || email}。`);
+    alert(tr`维护人已改为 ${r.maintainer || email}。`);
     await reload('a:' + mt.dataset.appMaint);
     return;
   }
   const dl = ev.target.closest('[data-app-delist]');
   if (dl) {
-    if (!confirm('下架这个应用？已经装好的照常可用，不能再新装。')) return;
+    if (!confirm(tr`下架这个应用？已经装好的照常可用，不能再新装。`)) return;
     const r = await post(`/web/api/store/${encodeURIComponent(dl.dataset.appDelist)}/delist`, { confirm: true });
     if (!r.ok) { alert(r.message || r.error); return; }
     await reload('a:' + dl.dataset.appDelist);
-    return;
-  }
-  const ud = ev.target.closest('[data-upgrade-diff]');
-  if (ud) {
-    const { c, scope } = ITEMS.get(SEL);
-    const x = await fetch(`/web/api/commands/${encodeURIComponent(c.id)}/upgrade?scope=${encodeURIComponent(scope)}`).then(r => r.json()).catch(() => ({ ok: false }));
-    const box = document.getElementById('upgrade-box');
-    if (!x.ok) { box.innerHTML = `<p class="note">${esc(x.message || '读取失败')}</p>`; return; }
-    const extra = [x.newConfig.length ? '新增配置项：' + x.newConfig.map(esc).join('、') : '', x.newSecrets.length ? '新增密钥：' + x.newSecrets.map(esc).join('、') : '', x.paramsChanged ? '参数有变化' : '', x.optionsChanged ? '选项有变化' : ''].filter(Boolean);
-    box.innerHTML = `${x.diff === null ? '<p class="note">代码改动太大，无法逐行比较。</p>' : x.diff ? `<p class="note">代码：新增 ${esc(x.stat.added)} 行，删除 ${esc(x.stat.removed)} 行</p><pre class="diff">${esc(x.diff)}</pre>` : '<p class="note">代码没有变化。</p>'}
-      ${extra.length ? `<p class="note">${extra.join('；')}${x.newConfig.length || x.newSecrets.length ? '。升级后要在下面补填，填好之前不能执行。' : ''}</p>` : ''}
-      <button class="btn primary" data-upgrade="1">升级到第 ${esc(x.to)} 版</button>`;
-    return;
-  }
-  const up = ev.target.closest('[data-upgrade]');
-  if (up) {
-    const { c, scope } = ITEMS.get(SEL);
-    up.disabled = true;
-    const r = await post(`/web/api/commands/${encodeURIComponent(c.id)}/upgrade`, { scope, confirm: true });
-    if (!r.ok) { alert(r.message || r.error); up.disabled = false; return; }
-    alert(`已升级到第 ${r.version} 版。`);
-    await reload('c:' + scope + ':' + r.commandId);
-    return;
-  }
-  const pub = ev.target.closest('[data-publish]');
-  if (pub) {
-    const { c, scope } = ITEMS.get(SEL);
-    if (!confirm(`申请把「${c.name}」上架到 Amber Store？审核人通过后，别人可以安装自己的一份（自己的配置项和密钥，以自己的身份执行）。`)) return;
-    pub.disabled = true;
-    const r = await post(`/web/api/commands/${encodeURIComponent(c.id)}/publish`, { scope });
-    if (!r.ok) { alert(r.message || r.error); pub.disabled = false; return; }
-    alert('已提交上架审核，结果会私聊通知你。');
-    await reload(SEL);
-    return;
-  }
-  const cl = ev.target.closest('[data-clone]');
-  if (cl) {
-    const { c, scope } = ITEMS.get(SEL);
-    const sel = document.querySelector('[data-clone-to]');
-    if (!sel || !sel.value) { alert('请先选择群成员'); return; }
-    cl.disabled = true;
-    const r = await post(`/web/api/commands/${encodeURIComponent(c.id)}/clone`, { scope, to: sel.value });
-    cl.disabled = false;
-    alert(r.ok ? '已私聊发出确认卡，对方接收后就是他自己的应用。' : (r.message || r.error));
     return;
   }
   const la = ev.target.closest('[data-lark-auth]');
@@ -2062,67 +2149,14 @@ document.addEventListener('click', async ev => {
     await loadLarkAuth();
     return;
   }
-  const gl = ev.target.closest('[data-global]');
-  if (gl) {
-    const { c, scope } = ITEMS.get(SEL);
-    const on = gl.dataset.global === 'on';
-    const warn = on && c.secrets.length ? `\n\n这个应用使用密钥（${c.secrets.map(x => x.name).join('、')}）：设为全局后，任何人执行都会用到同一份密钥。` : '';
-    if (!confirm(on ? `把「${c.name}」设为全局应用？Amber 所在的任何群和私聊都能使用。${warn}` : `把「${c.name}」改回只在创建处可用？其他地方将不能再使用它。`)) return;
-    gl.disabled = true;
-    const r = await post(`/web/api/commands/${encodeURIComponent(c.id)}/global`, { scope, global: on, confirm: true });
-    gl.disabled = false;
-    if (!r.ok) { alert(r.message || r.error); return; }
-    const key = SEL;
-    await reload(key);
-    if (!ITEMS.has(key)) welcome();
-    return;
-  }
-  const ra = ev.target.closest('[data-reassign]');
-  if (ra) {
-    const { c, scope } = ITEMS.get(SEL);
-    const sel = document.querySelector('[data-reassign-to]');
-    if (!sel || !sel.value) { alert('请先选择群成员'); return; }
-    if (!confirm(`把「${c.name}」交给 ${sel.options[sel.selectedIndex].text}？对方在飞书上点「接收」后才生效。`)) return;
-    ra.disabled = true;
-    const r = await post(`/web/api/commands/${encodeURIComponent(c.id)}/reassign`, { scope, to: sel.value });
-    ra.disabled = false;
-    alert(r.ok ? '已私聊发出确认卡，对方接收后生效。' : (r.message || r.error));
-    return;
-  }
-  const cfg = ev.target.closest('[data-config]');
-  if (cfg) {
-    const { c, scope } = ITEMS.get(SEL);
-    const [name, op] = cfg.dataset.config.split(':');
-    const input = document.querySelector(`[data-config-input="${CSS.escape(name)}"]`);
-    if (op === 'set' && !(input && input.value.trim())) { alert('请先填写值'); return; }
-    cfg.disabled = true;
-    const r = await post(`/web/api/commands/${encodeURIComponent(c.id)}/config`, op === 'set' ? { scope, name, value: input.value } : { scope, name, delete: true });
-    if (!r.ok) { alert(r.message || r.error); cfg.disabled = false; return; }
-    await reload(SEL);
-    return;
-  }
-  const sec = ev.target.closest('[data-secret]');
-  if (sec) {
-    const { c, scope } = ITEMS.get(SEL);
-    const [name, op] = sec.dataset.secret.split(':');
-    const input = document.querySelector(`[data-secret-input="${CSS.escape(name)}"]`);
-    if (op === 'set' && !(input && input.value)) { alert('请先填写值'); return; }
-    if (op === 'delete' && !confirm(`删除密钥 ${name}？删除后这个应用不能运行，直到重新设置。`)) return;
-    sec.disabled = true;
-    const r = await post(`/web/api/commands/${encodeURIComponent(c.id)}/secrets`, op === 'set' ? { scope, name, value: input.value } : { scope, name, delete: true });
-    if (input) input.value = '';
-    if (!r.ok) { alert(r.message || r.error); sec.disabled = false; return; }
-    await reload(SEL);
-    return;
-  }
   const sch = ev.target.closest('[data-sch]');
   if (sch) {
     const [id, op] = sch.dataset.sch.split(':');
-    if (op === 'delete' && !confirm('删除这个定时任务？')) return;
+    if (op === 'delete' && !confirm(tr`删除这个定时任务？`)) return;
     sch.disabled = true;
     const r = await post(`/web/api/schedules/${id}/${op}`, {});
     if (!r.ok) { alert(r.message || r.error); sch.disabled = false; return; }
-    if (op === 'run') alert(r.lastStatus === 'failed' ? '运行失败，详情见「最近运行」' : r.lastStatus === 'server_error' ? '这次没有执行：Amber 服务端问题，稍后再试' : /^unreachable/.test(r.lastStatus || '') ? '这次没有执行：执行端暂时连不上，稍后再试' : '已运行，结果已发到原来的位置');
+    if (op === 'run') alert(r.lastStatus === 'failed' ? tr`运行失败，详情见「最近运行」` : r.lastStatus === 'server_error' ? tr`这次没有执行：Amber 服务端问题，稍后再试` : /^unreachable/.test(r.lastStatus || '') ? tr`这次没有执行：执行端暂时连不上，稍后再试` : tr`已运行，结果已发到原来的位置`);
     await reload(op === 'delete' ? null : 's:' + id);
     if (op === 'delete') welcome();
   }
@@ -2137,6 +2171,12 @@ const ICON = {
   link: '<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>',
   add: '<path d="M1.8 4.2V12.6h12.4V5.4H7.6L6.2 3.6H1.8zM8 7v4M6 9h4"/>',
   rename: '<path d="M3 13l.6-2.6 7-7 2 2-7 7L3 13zM9.4 4.6l2 2"/>',
+  config: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M12.4 3.6L11 5M5 11l-1.4 1.4"/>',
+  clone: '<rect x="5.6" y="5.6" width="8" height="8" rx="1"/><path d="M3.6 10.4H2.4v-8h8v1.2"/>',
+  publish: '<path d="M8 10.5V2.6M5 5.4l3-2.8 3 2.8M2.6 10v3.4h10.8V10"/>',
+  global: '<circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c3.4 3.6 3.4 8.4 0 12M8 2c-3.4 3.6-3.4 8.4 0 12"/>',
+  transfer: '<path d="M2.4 5.4h10.8M10.6 2.8l2.6 2.6-2.6 2.6M13.6 11H2.8M5.4 8.4L2.8 11l2.6 2.6"/>',
+  retire: '<circle cx="8" cy="8" r="6"/><path d="M3.8 3.8l8.4 8.4"/>',
   delete: '<path d="M2.8 4.4h10.4M6.4 4.4V2.8h3.2v1.6M4.2 4.4l.6 8.8h6.4l.6-8.8"/>',
 };
 function closeMenu() {
@@ -2152,13 +2192,14 @@ function pageMenu(btn) {
   const m = document.createElement('div');
   m.id = 'pg-menu'; m.className = 'menu'; m.dataset.key = key;
   // In 报表中心 only admins grant, move and delete: others see those greyed out.
-  const OFF = '报表中心的页面只有管理员可以操作';
+  const OFF = tr`报表中心的页面只有管理员可以操作`;
   const may = (on, op, label, cls = '') => on ? item(op, label, cls) : pg.inCenter ? item(op, label, cls + ' off').replace('<button ', `<button disabled title="${OFF}" `) : '';
-  if (kind === 'dir') m.innerHTML = (path.split('/').length < 3 ? item('add', path ? '新建子目录' : '新建目录') : '')
-    + (path ? item('rename', '重命名') + (canDelete ? item('folder', '移动') : item('folder', '移动', 'off').replace('<button ', '<button disabled title="只有建这个目录的人和管理员可以移动" ')) + '<hr>' + (canDelete ? item('delete', '删除', 'danger') : item('delete', '删除', 'danger off').replace('<button ', '<button disabled title="只有建这个目录的人和管理员可以删除" ')) : '');
-  else if (kind === 'cmd') m.innerHTML = c.canManage ? item('folder', '移动') : item('folder', '移动', 'off').replace('<button ', '<button disabled title="只有应用的创建人和管理员可以移动" ');
-  else m.innerHTML = item('info', '页面信息') + (pg.mine ? item('versions', '版本历史') : '') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
-    + item('link', '复制链接') + (pg.canDelete || pg.inCenter ? '<hr>' + may(pg.canDelete, 'delete', '删除', 'danger') : '');
+  if (kind === 'dir') m.innerHTML = (path.split('/').length < 3 ? item('add', path ? tr`新建子目录` : tr`新建目录`) : '')
+    + (path ? item('rename', tr`重命名`) + (canDelete ? item('folder', tr`移动`) : item('folder', tr`移动`, 'off').replace('<button ', `<button disabled title="${tr`只有建这个目录的人和管理员可以移动`}" `)) + '<hr>' + (canDelete ? item('delete', tr`删除`, 'danger') : item('delete', tr`删除`, 'danger off').replace('<button ', `<button disabled title="${tr`只有建这个目录的人和管理员可以删除`}" `)) : '');
+  else if (kind === 'cmd') m.innerHTML = appOps(c).map(([op, label]) => op === 'folder' && !c.canManage ? item(op, label, 'off').replace('<button ', `<button disabled title="${tr`只有应用的创建人和管理员可以移动`}" `) : item(op, label)).join('')
+    + (c.canManage && !c.dev ? '<hr>' + item('retire', tr`下线应用`, 'danger') : '');
+  else m.innerHTML = item('info', tr`页面信息`) + (pg.mine ? item('versions', tr`版本历史`) : '') + may(pg.canGrant, 'access', tr`授权`) + may(pg.canDelete, 'folder', tr`移动`)
+    + item('link', tr`复制链接`) + (pg.canDelete || pg.inCenter ? '<hr>' + may(pg.canDelete, 'delete', tr`删除`, 'danger') : '');
   document.body.appendChild(m);
   btn.classList.add('on');
   const r = btn.getBoundingClientRect(), h = m.offsetHeight, w = m.offsetWidth;
@@ -2175,25 +2216,22 @@ function toast(text) {
 async function dirMenuDo({ scope, path }, op) {
   const send = async body => {
     const r = await post('/web/api/folders', { chatId: scope.replace(/^group:/, ''), ...body }).catch(e => ({ ok: false, message: e.message }));
-    if (!r.ok) { alert(r.message || '操作失败'); return false; }
-    if (scope.startsWith('group:')) OPEN.add('groups');
-    OPEN.add(scope);
-    let at = scope + '/';
-    for (const part of (r.path || '').split('/').filter(Boolean)) { at += part; OPEN.add(at); at += '/'; }
+    if (!r.ok) { alert(r.message || tr`操作失败`); return false; }
+    openTo(scope, r.path);
     await reload(SEL === 'dirs' ? SEL : null);   // the tree only: what is open on the right stays
     return true;
   };
   const parent = path.split('/').slice(0, -1).join('/');
   if (op === 'folder') return select('d:' + scope + '/' + path);
   if (op === 'delete') {
-    if (!confirm(scope === 'center' && !parent ? `删除报表中心的目录「${path}」？目录里要先没有报表。` : `删除目录「${path}」？里面的页面、应用和子目录移到${parent ? `「${parent}」` : '最外层'}，不会删除任何东西。`)) return;
-    if (await send({ op, path })) toast('目录已删除');
+    if (!confirm(scope === 'center' && !parent ? tr`删除报表中心的目录「${path}」？目录里要先没有报表。` : tr`删除目录「${path}」？里面的页面、应用和子目录移到${parent ? tr`「${parent}」` : tr`最外层`}，不会删除任何东西。`)) return;
+    if (await send({ op, path })) toast(tr`目录已删除`);
     return;
   }
   const box = document.querySelector(`#tree details.node[data-node="${CSS.escape(path ? scope + '/' + path : scope)}"]`);
   if (!box) return;
   const inp = document.createElement('input');
-  inp.className = 'dir-edit'; inp.maxLength = 20; inp.placeholder = '目录名'; inp.setAttribute('aria-label', '目录名');
+  inp.className = 'dir-edit'; inp.maxLength = 20; inp.placeholder = tr`目录名`; inp.setAttribute('aria-label', tr`目录名`);
   const old = op === 'rename' ? path.split('/').pop() : '';
   inp.value = old;
   let row, put;
@@ -2204,9 +2242,9 @@ async function dirMenuDo({ scope, path }, op) {
     if (over) return;
     const name = inp.value.trim();
     if (!save || !name || name === old) { over = true; return put(); }
-    if (name.includes('/')) { alert('目录名里不能有 /'); return inp.focus(); }
+    if (name.includes('/')) { alert(tr`目录名里不能有 /`); return inp.focus(); }
     over = true;
-    if (await send(op === 'rename' ? { op, path, name } : { op, path: path ? path + '/' + name : name })) toast(op === 'rename' ? '已重命名' : '目录已新建');
+    if (await send(op === 'rename' ? { op, path, name } : { op, path: path ? path + '/' + name : name })) toast(op === 'rename' ? tr`已重命名` : tr`目录已新建`);
     else { over = false; inp.focus(); }
   };
   inp.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); });
@@ -2218,14 +2256,15 @@ async function pageMenuDo(key, op) {
   const it = ITEMS.get(key);
   if (!it) return;
   if (it.kind === 'dir') return dirMenuDo(it, op);
+  if (it.kind === 'cmd') return appDo(key, op);
   if (op === 'link') {
     const url = new URL(it.pg.url, location.href).href;
-    return await copyText(url) ? toast('链接已复制') : prompt('复制这个链接', url);
+    return await copyText(url) ? toast(tr`链接已复制`) : prompt(tr`复制这个链接`, url);
   }
   if (op === 'delete') {
-    if (!confirm(`删除页面「${it.pg.title}」？链接立即失效，页面文件一起删除，应用不受影响。`)) return;
+    if (!confirm(tr`删除页面「${it.pg.title}」？链接立即失效，页面文件一起删除，应用不受影响。`)) return;
     const r = await post(`/web/api/pages/${it.pg.id}/delete`, {}).catch(e => ({ ok: false, message: e.message }));
-    if (!r.ok) return alert(r.message || '删除失败');
+    if (!r.ok) return alert(r.message || tr`删除失败`);
     if (SEL === key) { SEL = null; await reload(null); return welcome(); }
     return reload(SEL);
   }
@@ -2243,7 +2282,7 @@ addEventListener('resize', closeMenu);
 async function main() {
   const me = await fetch('/web/api/me').then(r => r.json()).catch(() => null);
   if (!me || !me.ok) return loginView();
-  whoEl.innerHTML = `<span class="name">${esc(me.name)}</span><button id="logout">退出</button>`;
+  whoEl.innerHTML = `<span class="name">${esc(me.name)}</span><button id="logout">${tr`退出`}</button>`;
   document.getElementById('logout').onclick = async () => { await post('/web/api/logout', {}).catch(() => {}); loginView(); };
   app.className = 'split';
   app.innerHTML = '<nav id="tree"></nav><section id="pane"></section>';
