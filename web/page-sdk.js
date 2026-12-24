@@ -2,7 +2,7 @@
 //   const r = await Amber.run('应用名', { 参数: '值' });   // runs the app as the person looking at the page
 //   r.markdown  the app's output; r.blocks  [{kind:'markdown',text} | {kind:'table',data} | {kind:'chart',data} | {kind:'json',data}]
 //   r.json      the first ```json block's data, when the app prints one
-//   Amber.render(element, r)   shows the result the way Amber's cards do (text, tables, charts)
+//   Amber.render(element, r)   shows the result the way Amber's cards do (text, tables, charts), with the module tools (below)
 //   Amber.open(url)            opens a link on the network allow list (Feishu by default) in a new tab
 //   Amber.me()                 { name, page, embedded, dev }
 // Embedding other pages (amber.json "embeds"; the embedded page allows it with "embeddable"):
@@ -137,6 +137,7 @@
         } else continue;   // json: data for the page, not shown
         el.appendChild(box);
       }
+      renderTools(el, (r && r.blocks) || []);
     },
   };
 
@@ -300,6 +301,7 @@
     const items = [];
     const m = {
       box,
+      drop() { mods.splice(mods.indexOf(m), 1); box.classList.remove('tools-on'); if (seen) seen.disconnect(); col.remove(); },
       add(t) {
         const b = document.createElement('button');
         b.type = 'button';
@@ -319,20 +321,25 @@
           for (const [b, t] of items) b.style.display = t.when && !t.when() ? 'none' : '';
           box.classList.add('amber-mod');
           if (col.parentNode !== box) box.appendChild(col);
-          // Too close to the window's edge for the column to fit outside: put it just inside.
-          col.classList.toggle('inside', box.getBoundingClientRect().left < 46);
+          // No room for the column outside, at the window's edge or in a box that cuts off what leaves it: put it just inside.
+          let edge = 0;
+          for (let n = box; n && n !== document.body; n = n.parentElement) if (getComputedStyle(n).overflowX !== 'visible') edge = Math.max(edge, n.getBoundingClientRect().left);
+          col.classList.toggle('inside', box.getBoundingClientRect().left - edge < 46);
         }
         box.classList.toggle('tools-on', want && items.some(([b]) => b.style.display !== 'none'));
       },
     };
     // A page that redraws the box with innerHTML takes the column with it: put it back while it is showing.
-    if (window.MutationObserver) new MutationObserver(() => { if (col.parentNode !== box && box.classList.contains('tools-on')) box.appendChild(col); }).observe(box, { childList: true });
+    const seen = window.MutationObserver && new MutationObserver(() => { if (col.parentNode !== box && box.classList.contains('tools-on')) box.appendChild(col); });
+    if (seen) seen.observe(box, { childList: true });
     mods.push(m);
     return m;
   };
   if (!EMBEDDED) document.addEventListener('click', ev => {
     let m = null;
     for (let n = ev.target; n && n !== document && !m; n = n.parentNode) m = mods.find(x => x.box === n) || null;
+    // Tools Amber.render added give way to a module the page made around it.
+    if (m && m.auto) m = mods.find(x => !x.auto && x.box.contains(m.box)) || m;
     if (!m) return hideTools();
     if (ev.defaultPrevented || isControl(ev.target, m.box)) return;
     m.show();
@@ -458,7 +465,8 @@
     opts = opts || {};
     el = typeof el === 'string' ? document.querySelector(el) : el;
     if (!el) throw new Error('Amber.module：找不到这个元素');
-    if (el.__amberModule) return el.__amberModule;
+    if (el.__amberModule && (!el.__amberModule.auto || opts.auto)) return el.__amberModule;
+    if (el.__amberModule) el.__amberModule.drop();
     const title = opts.title || el.getAttribute('data-amber-module') || ((el.querySelector('h1,h2,h3,h4') || {}).textContent || '').trim() || document.title || '报表';
     const st = { link: true };
     let kit = null;
@@ -469,10 +477,12 @@
       emit: f => { if (!st.link) return false; if (EMBEDDED) return Amber.emit(f); setFilter(f); return true; },
       showTools: on => kit && kit.show(on !== false),
     };
+    if (opts.auto) { h.auto = true; h.drop = () => kit && kit.drop(); }
     el.__amberModule = h;
     // Inside another page the host shows the tools for the whole page.
     if (EMBEDDED) return h;
     kit = toolKit(el);
+    kit.auto = !!opts.auto;
     if (opts.link) {
       const k = `amber-module:${PAGE_ID}:${opts.key || title}`;
       const saved = store(k);
@@ -495,6 +505,20 @@
       } catch (err) { alert('导出失败：' + (err && err.message || err)); }
     } });
     return h;
+  };
+  /** What Amber.render drew gets the tools too, unless the page made a module of it (or does later: that one counts).
+   *  The box around it, when it holds nothing else but a heading: that is the report people see and click. */
+  const renderTools = (el, blocks) => {
+    el.__amberBlocks = blocks;
+    if (EMBEDDED || !el.parentElement || !blocks.some(b => b.kind === 'table' || b.kind === 'chart')) return;
+    if (el.closest('.amber-mod') || el.querySelector('.amber-mod')) return;
+    const up = el.parentElement;
+    const box = up !== document.body && up.tagName !== 'MAIN' && [...up.children].every(c => c === el || /^H[1-6]$/.test(c.tagName)) ? up : el;
+    const sheets = () => (el.__amberBlocks || []).map(b => {
+      const d = b.data || {}, rows = b.kind === 'table' ? d.rows : b.kind === 'chart' && d.data && d.data.values;
+      return Array.isArray(rows) && rows.length ? { name: typeof d.title === 'string' ? d.title : '', columns: b.kind === 'table' ? d.columns : undefined, rows } : null;
+    }).filter(Boolean).map((sh, i) => Object.assign(sh, { name: sh.name || `表${i + 1}` }));
+    Amber.module(box, { auto: true, export: () => ({ sheets: sheets() }) });
   };
   const autoModules = () => document.querySelectorAll('[data-amber-module]').forEach(el => { try { Amber.module(el); } catch (e) { console.error(e); } });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', autoModules); else setTimeout(autoModules, 0);
