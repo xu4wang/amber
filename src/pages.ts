@@ -30,6 +30,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, writeFileSync, renameSync, rmSync, readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, extname, relative } from 'node:path';
 import type { Store, PageRow, PageApp, PageAccess, PagePending, PageRelease, PageVersion, CommandRow, ScopeType } from './db.ts';
+import { keptVersions } from './db.ts';
 import { AmberError, findVisible, findUsable, ownDev, runCommand, type Caller, type CallerFacts, type RunOutcome } from './engine.ts';
 import { sanitizeMarkdown, person, closedCard } from './cards.ts';
 import { diffFile, type FileDiff } from './textdiff.ts';
@@ -41,8 +42,6 @@ export const MAX_PAGE_FILES = 200;
 export const MAX_PAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_PAGE_APPS = 20;
 export const MAX_PAGE_EMBEDS = 10;
-/** Versions kept to go back to, the live one included. */
-export const MAX_PAGE_VERSIONS = 10;
 export const MAX_PAGE_DESCRIPTION = 1000;
 const FIELD = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
 const KEY = /^[A-Za-z0-9_-]{1,40}$/;
@@ -247,7 +246,7 @@ export class PageService {
   }
   /** Makes a version live. */
   private goLive(p: PageRow, version: number, apps: PageApp[], by: string | null, how: PageVersion['how'], requestedBy: string | undefined, more: { dev?: null; ownerOpenId?: string | null } = {}): void {
-    const history = [{ version, apps, at: Date.now(), by, how, ...(requestedBy ? { requestedBy } : {}) }, ...this.historyOf(p).filter(h => h.version !== version)].slice(0, MAX_PAGE_VERSIONS);
+    const history = keptVersions([{ version, apps, at: Date.now(), by, how, ...(requestedBy ? { requestedBy } : {}) }, ...this.historyOf(p).filter(h => h.version !== version)], h => h.at);
     this.store.updatePage(p.id, { version, apps, status: 'active', pending: null, history, ...more });
     this.prune(p.id);
   }

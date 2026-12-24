@@ -7,7 +7,7 @@ import type * as lark from '@larksuiteoapi/node-sdk';
 import { randomUUID } from 'node:crypto';
 import type { Store, CommandRow, ParamDef, Script, CommandOptions, LiveHow } from './db.ts';
 import { normalizeOptions } from './db.ts';
-import { computeSpecHash } from './db.ts';
+import { computeSpecHash, keptVersions } from './db.ts';
 import { validateScript, describeServices, describeRequires, missingRequires, parseEnv } from './runner.ts';
 import { getLimits, fmtDuration, LONG_RUN_MS } from './limits.ts';
 import { describeSecrets } from './secrets.ts';
@@ -648,18 +648,17 @@ export class Flow {
   }
   private rows(c: CommandRow): { v: CommandRow; n: number; dev: boolean }[] {
     const nums = this.numbered(c);
-    const live = [...nums].map(([id, n]) => ({ v: this.store.getCommand(id)!, n, dev: false })).filter(x => x.v.ownerUnionId === c.ownerUnionId).sort((a, b) => Number(b.v.status === 'active') - Number(a.v.status === 'active') || (b.v.liveAt ?? b.v.createdAt) - (a.v.liveAt ?? a.v.createdAt)).slice(0, 10);
+    const live = keptVersions([...nums].map(([id, n]) => ({ v: this.store.getCommand(id)!, n, dev: false })).filter(x => x.v.ownerUnionId === c.ownerUnionId).sort((a, b) => Number(b.v.status === 'active') - Number(a.v.status === 'active') || (b.v.liveAt ?? b.v.createdAt) - (a.v.liveAt ?? a.v.createdAt)), x => x.v.liveAt ?? x.v.createdAt);
     const dev = this.store.devVersions(c.ownerUnionId).filter(d => d.chatId === c.chatId && d.line === c.line).at(-1);
     return [...(dev ? [{ v: dev, n: nums.size + 1, dev: true }] : []), ...live];
   }
   versions(c: CommandRow) {
-    const used = this.inUse(c);
     const view = (x: { v: CommandRow; n: number }) => ({ version: x.n, at: x.v.liveAt ?? x.v.devAt ?? x.v.createdAt, requestedBy: this.store.getMeta(x.v.id).submittedBy ?? null });
     const all = this.rows(c), dev = all.find(x => x.dev);
     return {
       dev: dev ? { ...view(dev), state: dev.v.status === 'pending' ? 'pending' : dev.v.approved ? 'approved' : 'dev' } : null,
       history: all.filter(x => !x.dev).map(x => ({ ...view(x), how: x.v.liveHow ?? (x.v.selfApproved ? 'self' : 'review'), live: x.v.status === 'active',
-        ...(used && x.v.selfApproved && x.v.status !== 'active' ? { off: '这个版本没有审核过，有别人在用时不能回滚到它' } : {}) })),
+        ...(x.v.status !== 'active' && this.needsReview(x.v) ? { review: true } : {}) })),
     };
   }
   /** Code and definition, from one version to another. */
@@ -673,8 +672,13 @@ export class Flow {
     const a = files(from), b = files(to);
     return { files: ['代码', '设置'].map((f, i) => { const d = diffFile(f + '.txt', a[i], b[i]); return d && { ...d, path: f }; }).filter(f => f !== undefined) };
   }
-  /** The creator goes back to a version that was live. Code only: settings, configuration and data stay as they are. */
-  async rollback(c: CommandRow, actor: string, version: number): Promise<CommandRow> {
+  /** It was live for its creator alone, and may not be live now without review (others use the app). */
+  private needsReview(v: CommandRow): boolean { return v.selfApproved && !this.selfUseAllowed(v); }
+
+  /** The creator goes back to a version that was live. Code only: settings, configuration and data stay as they are.
+   *  One that needs review first (`submit`: the creator agreed) goes there as their 开发版, and is live once it passes. */
+  async rollback(c: CommandRow, by: Pick<Caller, 'unionId' | 'openId'>, version: number, submit = false): Promise<{ cmd: CommandRow; submitted: boolean }> {
+    const actor = by.unionId;
     if (c.ownerUnionId !== actor) throw new AmberError('forbidden', '只有应用的创建人可以回滚');
     if (c.status !== 'active') throw new AmberError('bad_request', '还没有生效的版本，不能回滚');
     if (this.store.installOf(c.id)) throw new AmberError('bad_request', '从 Amber Store 安装的应用不能回滚');
@@ -683,12 +687,20 @@ export class Flow {
     if (t.id === c.id) throw new AmberError('bad_request', '现在用的就是这个版本');
     if (computeSpecHash(t) !== t.specHash) throw new AmberError('spec_mismatch', '这个版本的定义和当时生效的不一致，不能回滚');
     try { validateScript(t.script); } catch (e) { throw new AmberError('invalid_script', `这个版本不符合现在的要求，不能回滚：${(e as Error).message}`); }
-    if (t.selfApproved && !this.selfUseAllowed(t)) throw new AmberError('review_required', '这个版本没有审核过，现在不能回滚到它');
     if (c.global && t.script.env) throw new AmberError('env_not_global', ENV_NOT_GLOBAL);
+    if (this.needsReview(t)) {
+      if (!submit) throw new AmberError('review_required', '这个版本没有审核过，要先提交审核，通过后才能回滚到它');
+      if (this.store.devVersions(actor).some(d => d.chatId === c.chatId && d.line === c.line)) throw new AmberError('has_dev', '这个应用已经有一个开发版。先发布或丢弃它，再回滚到没审核过的版本');
+      const copy = this.reviewCopy(t);
+      this.store.setDev(copy.id);
+      try { await this.submit(this.store.getCommand(copy.id)!, by); } catch (e) { this.store.setStatus(copy.id, 'rejected'); throw e; }
+      this.store.audit(actor, 'command.rollback', { id: copy.id, name: t.name, from: c.id, version, review: true });
+      return { cmd: c, submitted: true };
+    }
     const prev = this.swap(t, 'rollback', { via: 'rollback', by: actor });
     this.store.audit(actor, 'command.rollback', { id: t.id, name: t.name, from: c.id, version });
     await this.handOver(prev, t.id);
-    return this.store.getCommand(t.id)!;
+    return { cmd: this.store.getCommand(t.id)!, submitted: false };
   }
 
   /** Claim-card actions. `caller.chatId` is the chat where the card was clicked. */
@@ -786,7 +798,7 @@ export class Flow {
       try {
         const creator = name ?? (await this.nameOf(caller.unionId)) ?? '认领人';
         const prevC = this.prevOf(c.id);
-        const doc = await this.review.createDoc(fresh, { creator, submittedBy: meta.submittedBy, trial: this.store.lastTrialResult(c.id) ?? (meta.replaces && prevC?.specHash === c.specHash ? this.store.lastTrialResult(prevC.id) : undefined), prev: prevC, listed: !!prevC && this.isListed(prevC) });
+        const doc = await this.review.createDoc(fresh, { creator, submittedBy: meta.submittedBy, trial: this.store.lastTrialResult(c.id) ?? (meta.replaces && this.store.getCommand(meta.replaces)?.specHash === c.specHash ? this.store.lastTrialResult(meta.replaces) : undefined), prev: prevC, listed: !!prevC && this.isListed(prevC) });
         const instance = await this.review.startApproval(fresh, caller.openId!, this.reviewerOpenIds, doc.url, creator, this.prevOf(c.id));
         this.store.setReview(c.id, { instance, docUrl: doc.url, docId: doc.docId });
         this.store.audit(caller.unionId, 'review.feishu_started', { id: c.id, instance, doc: doc.url });

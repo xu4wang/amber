@@ -135,6 +135,14 @@ export interface PageRelease { version?: number; access?: PageAccess; members?: 
  *  them; `ok` = the owner has claimed one of them from a card that showed this upload. */
 export interface PagePending { version: number; apps: string[]; embeds?: string[]; requestedBy: string; machine: string; messageId?: string | null; at: number;
   files?: number; bytes?: number; imageKey?: string; held?: boolean; ok?: { openId?: string } }
+/** Versions one can go back to (pages and apps, newest first): those that went live in the last 30 days, and at least the latest 10. */
+export function keptVersions<T>(list: T[], at: (v: T) => number, now = Date.now()): T[] {
+  return list.filter((v, i) => i < 10 || (i < MAX_KEPT_VERSIONS && at(v) > now - KEEP_VERSIONS_MS));
+}
+export const KEEP_VERSIONS_MS = 30 * 86400_000;
+/** …and never more than this: each version of a page keeps its files. */
+export const MAX_KEPT_VERSIONS = 100;
+
 export interface PageDev { version: number; apps: string[]; requestedBy: string; machine: string; at: number }
 /** `apps` is what the owner confirmed for that version; `by` null = an agent's content-only update; `requestedBy` = the
  *  agent that uploaded it (not known for pages from before versions were kept). */

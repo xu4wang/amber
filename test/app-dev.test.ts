@@ -249,7 +249,7 @@ test('app versions: the creator goes back to a version that was live; in use, on
     assert.equal((await t.post(carolC, `/web/api/commands/${v3}/rollback`, { scope, version: 2 })).status, 404);
 
     await t.post(bobC, `${p.api}/access`, { access: 'group' });
-    assert.equal((await list(v3)).history.find((h: any) => h.version === 1).off !== undefined, true);
+    assert.equal((await list(v3)).history.find((h: any) => h.version === 1).review, true);
     assert.equal((await t.post(bobC, `/web/api/commands/${v3}/rollback`, { scope, version: 1 })).body.error, 'review_required');
     const r = (await t.post(bobC, `/web/api/commands/${v3}/rollback`, { scope, version: 2 })).body;
     assert.deepEqual([r.ok, r.commandId, st(v2), st(v3), st(v1.id)], [true, v2, 'active', 'retired', 'retired']);
@@ -258,6 +258,17 @@ test('app versions: the creator goes back to a version that was live; in use, on
     // A new version after that replaces the one that is live now.
     const v4 = await t.say('回', 'print("四")');
     assert.deepEqual([st(v2), st(v4)], ['retired', 'active']);
+    // One never reviewed goes to review first; everyone keeps the live one until it passes.
+    const back = () => t.post(bobC, `/web/api/commands/${v4}/rollback`, { scope, version: 1, submit: true });
+    let b = (await back()).body;
+    assert.deepEqual([b.ok, b.submitted, b.commandId, st(v4)], [true, true, v4, 'active']);
+    assert.equal((await list(v4)).dev.state, 'pending');
+    assert.equal((await back()).body.error, 'has_dev');
+    const copy = store.listAll().find(x => x.name === '回' && x.status === 'pending')!;
+    assert.match((await t.post(carolC, `${p.api}/run`, { app: '回' })).body.markdown, /四/);
+    await t.decide(copy.id, 'APPROVED');
+    assert.deepEqual([st(copy.id), st(v4)], ['active', 'retired']);
+    assert.match((await t.post(carolC, `${p.api}/run`, { app: '回' })).body.markdown, /一/);
     assert.equal(store.listActiveByChat(GROUP).filter(x => x.name === '回').length, 1);
   } finally { await env.close(); }
 });

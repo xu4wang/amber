@@ -299,9 +299,10 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .themebtn .i-sun, :root[data-theme="dark"] .themebtn .i-moon { display: none; }
 :root[data-theme="dark"] .themebtn .i-sun { display: inline; }
 /* Page settings: apps it calls, who may open it (option cards), chosen members. */
-.pg-vers { width: 100%; border-collapse: collapse; }
-.pg-vers th, .pg-vers td { text-align: left; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
-.pg-vers .ops button { margin-right: 14px; }
+.pg-vers { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
+.pg-vers th, .pg-vers td { text-align: left; vertical-align: middle; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
+.pg-vers .ops button { margin-right: 8px; padding: 3px 12px; font-size: 12px; line-height: 20px; min-height: 0; }
+.pg-vers input { display: block; margin: 0 0 0 4px; }
 .pg-vers .ops button:disabled { opacity: .4; cursor: not-allowed; }
 .app-ver { display: flex; align-items: center; gap: 12px; padding: 5px 12px; margin: 0 0 14px; background: var(--bg); font-size: 13px; }
 .app-ver span { flex: 1; min-width: 0; }
@@ -1254,11 +1255,11 @@ const pageAboutForm = pg => `<h3>编辑名称和说明</h3>
   <div class="field"><label for="pge-title">显示名</label><input id="pge-title" maxlength="40" value="${esc(pg.ownTitle ?? '')}" placeholder="${esc(pg.fileTitle)}" style="flex:1;max-width:512px"></div><p class="note">最多 40 字，可以用中文。留空就用页面自带的名字「${esc(pg.fileTitle)}」。</p>
   <div class="field"><label for="pge-desc">说明</label><textarea id="pge-desc" maxlength="1000" rows="6" placeholder="比如这个页面看什么、数据口径、找谁维护" style="width:100%;max-width:640px;box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)">${esc(pg.description)}</textarea></div>
   <button type="button" class="btn small primary" data-pge="save">保存</button> <button type="button" class="btn small" data-pge="cancel">取消</button>`;
-// The owner's versions: the 开发版 and those that were live. Ticking one allows going back to it.
+// The owner's versions: the 开发版 and those that were live. Ticking one allows going back to it; two, comparing them.
 let VERS = null;
 // The same list for a page and for an app: `what` says whose versions, and where to ask for them.
-const pageVers = pg => ({ url: `/web/api/pages/${pg.id}`, q: '', scope: {}, note: '回滚只换页面，不改应用和已经写入的数据。', ask: '能打开这个页面的人都会看到那一版。' });
-const appVers = ({ c, scope }) => ({ url: `/web/api/commands/${encodeURIComponent(c.id)}`, q: `scope=${encodeURIComponent(scope)}`, scope: { scope }, note: '回滚只换代码，不改密钥、配置项和已经写入的数据。', ask: '用这个应用的人和页面都会换成那一版。' });
+const pageVers = pg => ({ url: `/web/api/pages/${pg.id}`, q: '', scope: {}, head: '<h3>版本历史</h3>', note: '回滚只换页面，不改应用和已经写入的数据。', ask: '能打开这个页面的人都会看到那一版。' });
+const appVers = ({ c, scope }) => ({ url: `/web/api/commands/${encodeURIComponent(c.id)}`, q: `scope=${encodeURIComponent(scope)}`, scope: { scope }, head: '', note: '回滚只换代码，不改密钥、配置项和已经写入的数据。', ask: '用这个应用的人和页面都会换成那一版。' });
 async function loadVersions(what) {
   const r = await fetch(`${what.url}/versions?${what.q}`).then(x => x.json()).catch(() => ({ ok: false }));
   const box = document.getElementById('pg-versions');
@@ -1271,13 +1272,16 @@ const VER_HOW = { publish: '发布', update: '直接更新', rollback: '回滚',
 const DEV_STATE = { pending: '审核中', approved: '审核通过，未发布' };
 const verList = () => [...(VERS.dev ? [{ ...VERS.dev, dev: true }] : []), ...VERS.history];
 const verName = v => `V${v.version}${v.dev ? '（开发版）' : v.live ? '（生产版）' : ''}`;
+const noBack = v => v.dev ? '还没有发布过，不能回滚' : v.live ? '现在用的就是这个版本' : '';
+let PICKS = [];   // ticked versions, at most two
 function drawVersions() {
+  PICKS = [];
   const act = (op, v, label, off = '') => `<button type="button" class="lnk" data-pgv="${op}" data-v="${v}"${off ? ` disabled title="${off}"` : ''}>${label}</button>`;
   const many = verList().length > 1;
-  document.getElementById('pg-versions').innerHTML = `<h3>版本历史</h3><div style="overflow-x:auto"><table class="pg-vers"><thead><tr><th></th><th>版本</th><th>提交人</th><th>方式</th><th>时间</th><th>操作</th></tr></thead><tbody>
-    ${verList().map(v => `<tr><td>${v.dev || v.live || v.off ? '' : `<input type="checkbox" data-pgv-pick="${v.version}" aria-label="选中 V${v.version}">`}</td><td><b>${verName(v)}</b></td><td>${esc(v.requestedBy || '--')}</td><td>${v.dev ? DEV_STATE[v.state] || '未发布' : VER_HOW[v.how] || ''}</td><td>${fmtTime(v.at)}</td>
-      <td class="ops">${act('rollback', v.version, '回滚', v.dev ? '还没有发布过，不能回滚' : v.live ? '现在用的就是这个版本' : v.off || '先勾选这个版本')}${many ? act('compare', v.version, '对比') : ''}</td></tr>`).join('')}
-    </tbody></table></div><p class="note">勾选一个版本后可以回滚。最多保留最近 10 个生效过的版本，${VERS.what.note}</p>`;
+  document.getElementById('pg-versions').innerHTML = `${VERS.what.head}<div style="overflow-x:auto"><table class="pg-vers"><thead><tr><th></th><th>版本</th><th>提交人</th><th>方式</th><th>时间</th><th>操作</th></tr></thead><tbody>
+    ${verList().map(v => `<tr><td><input type="checkbox" data-pgv-pick="${v.version}" aria-label="选中 V${v.version}"></td><td><b>${verName(v)}</b></td><td>${esc(v.requestedBy || '--')}</td><td>${v.dev ? DEV_STATE[v.state] || '未发布' : VER_HOW[v.how] || ''}</td><td>${fmtTime(v.at)}</td>
+      <td class="ops">${act('rollback', v.version, '回滚', noBack(v) || '先勾选这个版本')}${many ? act('compare', v.version, '对比') : ''}</td></tr>`).join('')}
+    </tbody></table></div><p class="note">勾选一个版本可以回滚，勾选两个可以对比。保留近 30 天生效过的版本（至少 10 个），${VERS.what.note}</p>`;
 }
 // What changed between two versions, file by file. Opened from a row: that version against the live one.
 async function drawCompare(from, to) {
@@ -1299,16 +1303,19 @@ async function drawCompare(from, to) {
 async function versionDo(op, version) {
   if (op === 'list') return drawVersions();
   if (op === 'compare') {
+    const two = [...new Set([...PICKS, version])];
+    if (two.length === 2) return drawCompare(Math.min(...two), Math.max(...two));
     // Older to newer: against the live version; the live one against the one before it.
     const live = VERS.history.find(h => h.live)?.version ?? VERS.dev.version;
     const other = version !== live ? live : (VERS.history.find(h => !h.live) || VERS.dev).version;
     return drawCompare(Math.min(version, other), Math.max(version, other));
   }
-  if (!confirm(`回滚到 V${version}？${VERS.what.ask}`)) return;
-  const r = await post(`${VERS.what.url}/rollback`, { version, ...VERS.what.scope }).catch(e => ({ ok: false, message: e.message }));
+  const review = !!VERS.history.find(h => h.version === version)?.review;
+  if (!confirm(review ? `V${version} 没有审核过，要先提交审核。通过后才会换成这一版，之前大家用的还是现在的版本。提交审核？` : `回滚到 V${version}？${VERS.what.ask}`)) return;
+  const r = await post(`${VERS.what.url}/rollback`, { version, ...(review ? { submit: true } : {}), ...VERS.what.scope }).catch(e => ({ ok: false, message: e.message }));
   if (!r.ok) alert(r.message || '操作失败');
   else if (r.missing?.length) alert(`已回滚。这一版用到的应用现在不能用了：${r.missing.join('、')}`);
-  else toast('已回滚');
+  else toast(r.submitted ? '已提交审核，通过后换成这一版' : '已回滚');
   await reload(r.commandId ? SEL.replace(/[^:]+$/, r.commandId) : SEL);
 }
 // Published from the bar of a 开发版 open on the right: that frame goes to the published page by itself.
@@ -1632,12 +1639,14 @@ document.addEventListener('click', async ev => {
     return toast('已保存');
   }
   const verPick = ev.target.closest('[data-pgv-pick]');
-  if (verPick) {   // one at a time: 回滚 is on for the ticked one only
-    document.querySelectorAll('[data-pgv-pick]').forEach(c => { if (c !== verPick) c.checked = false; });
+  if (verPick) {   // 回滚 is on for a version ticked alone; a third tick lets go of the first
+    const n = Number(verPick.dataset.pgvPick);
+    PICKS = [...PICKS.filter(x => x !== n), ...(verPick.checked ? [n] : [])].slice(-2);
+    document.querySelectorAll('[data-pgv-pick]').forEach(c => { c.checked = PICKS.includes(Number(c.dataset.pgvPick)); });
     document.querySelectorAll('[data-pgv=rollback]').forEach(b => {
-      if (!document.querySelector(`[data-pgv-pick="${b.dataset.v}"]`)) return;   // the live one and the 开发版
-      b.disabled = !(verPick.checked && b.dataset.v === verPick.dataset.pgvPick);
-      b.title = b.disabled ? '先勾选这个版本' : '';
+      const v = Number(b.dataset.v), no = noBack(verList().find(x => x.version === v));
+      b.title = no || (PICKS.length === 2 ? '只勾选一个版本才能回滚' : PICKS[0] === v ? '' : '先勾选这个版本');
+      b.disabled = !!b.title;
     });
     return;
   }
