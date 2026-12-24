@@ -90,16 +90,21 @@ if (PAGE.draft) {
   document.body.classList.toggle('dev', PAGE.dev);
   el('ver').classList.add('on');
   el('ver-tag').textContent = PAGE.dev ? '开发版' : '生产版';
-  el('ver-txt').textContent = PAGE.dev ? `未发布，仅你可见　·　操作的是真实数据　·　${at} 修改` : `有未发布的改动，${at} 修改`;
+  const D = PAGE.draft, names = a => a.map(n => `「${n}」`).join('、');
+  el('ver-txt').textContent = D.waiting ? `审核中，通过后页面和应用一起发布${PAGE.dev ? '　·　操作的是真实数据' : ''}` : PAGE.dev ? `未发布，仅你可见　·　操作的是真实数据　·　${at} 修改`
+    : D.only.length ? `应用${names(D.only)}还是【开发版】，只有你能用，操作的是真实数据` : `有未发布的改动，${at} 修改`;
   el('ver-go').textContent = PAGE.dev ? '回到生产版' : '打开开发版';
   el('ver-go').onclick = () => { location.href = `/p/${PAGE.id}/${PAGE.dev ? '' : 'dev/'}`; };
-  el('ver-pub').hidden = !PAGE.dev;
+  el('ver-pub').hidden = !PAGE.dev || D.waiting;
   el('ver-pub').onclick = async () => {
-    if (!(await ask({ title: '发布这个开发版？', lead: '发布后，能打开这个页面的人都会看到这一版。需要时可以在「版本历史」里回滚。', detail: PAGE.draft.changes.join('\n'), ok: '发布' }))) return;
+    if (!(await ask(D.review.length
+      ? { title: '提交审核？', lead: `应用${names(D.review)}还没有审核。提交后，全部通过时页面和应用一起发布；在那之前别人看到的不变。`, detail: D.changes.join('\n'), ok: '提交审核' }
+      : { title: '发布这个开发版？', lead: '发布后，能打开这个页面的人都会看到这一版。需要时可以在「版本历史」里回滚。', detail: D.changes.join('\n'), ok: '发布' }))) return;
     el('ver-pub').disabled = true;
-    const r = await fetch(`/web/api/pages/${PAGE.id}/publish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version: PAGE.draft.version }) }).then(x => x.json()).catch(() => ({ ok: false }));
+    const r = await fetch(`/web/api/pages/${PAGE.id}/publish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version: D.version, apps: D.apps, submit: D.review.length > 0 }) }).then(x => x.json()).catch(() => ({ ok: false }));
     el('ver-pub').disabled = false;
     if (!r.ok) return alert(r.message || '发布失败，请稍后再试');
+    if (r.submitted.length) return location.reload();   // the bar now says it is in review
     // Open inside Amber's website: its list still says there is a 开发版.
     if (parent !== window) parent.postMessage({ amberPagePublished: PAGE.id }, location.origin);
     location.href = `/p/${PAGE.id}/`;

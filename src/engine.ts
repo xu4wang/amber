@@ -69,7 +69,7 @@ export function missingSecrets(c: { chatId: string; name: string; line?: string;
 /** After a command line ends (retired, or a draft dropped / rejected with nothing active left under that
  *  name), its secrets and configuration values go too, so a later, unrelated command with the same name cannot inherit them. */
 export function dropOrphanSettings(store: Store, chatId: string, name: string, actor: string | null): void {   // name: the line
-  if (store.activeByName(chatId, name) || store.nameInProgress(chatId, name)) return;
+  if (store.lineTaken(chatId, name)) return;
   const c = store.deleteConfigOf(chatId, name);
   if (c) store.audit(actor, 'config.drop_all', { chatId, name, count: c });
   if (!VAULT) return;
@@ -125,6 +125,35 @@ export function findVisible(store: Store, caller: Caller, idOrName: string): Com
   // Out-of-scope and non-existent look the same to the caller.
   if (!c) throw new AmberError('not_found', `没有找到应用「${idOrName}」`);
   return c;
+}
+
+/** How a 开发版 is named wherever it is shown or its result is. */
+export const DEV_MARK = '【开发版】';
+export const shownName = (c: CommandRow): string => (c.status === 'active' ? '' : DEV_MARK) + c.name;
+
+/** Whether `unionId` may run this 开发版: its creator alone, while the app is still theirs. */
+export function devRunnable(store: Store, c: CommandRow, unionId: string): boolean {
+  if (!(c.status === 'dev' || (c.status === 'pending' && c.devAt)) || !unionId || c.ownerUnionId !== unionId) return false;
+  const live = store.activeByName(c.chatId, c.line);
+  return !live || live.ownerUnionId === unionId;
+}
+/** A person's own 开发版 of an app. */
+export function ownDev(store: Store, unionId: string, chatId: string, line: string): CommandRow | undefined {
+  return store.devVersions(unionId).filter(c => c.chatId === chatId && c.line === line && devRunnable(store, c, unionId)).at(-1);
+}
+const devsHere = (store: Store, caller: Caller) => (caller.unionId ? store.devVersions(caller.unionId) : [])
+  .filter(c => (c.scopeType === 'p2p' ? caller.chatType === 'p2p' : c.chatId === caller.chatId) && devRunnable(store, c, caller.unionId));
+/** The caller's apps here that have only a 开发版. */
+export function devOnly(store: Store, caller: Caller): CommandRow[] {
+  return devsHere(store, caller).filter(c => !store.activeByName(c.chatId, c.line));
+}
+/** For running by hand: the live version, else the caller's own 开发版 — by name when the app has nothing live, by id always. */
+export function findUsable(store: Store, caller: Caller, idOrName: string): CommandRow {
+  try { return findVisible(store, caller, idOrName); } catch (e) {
+    const c = devsHere(store, caller).find(x => x.id === idOrName) ?? devOnly(store, caller).find(x => x.name === idOrName);
+    if (!c) throw e;
+    return c;
+  }
 }
 
 /** An app that runs in an executor environment (script.env) can never be global: that would let everyone run
@@ -196,8 +225,11 @@ export interface RunOutcome { runId: string; ok: boolean; blocks: Block[]; markd
 /** `脚本退出码 …`, from Amber's own sandbox or (prefixed by Amber) an executor's. */
 export const isExitFailure = (error: string | undefined): boolean => /^(执行端：)?脚本退出码 /.test(error ?? '');
 
-export async function runCommand(store: Store, cmd: CommandRow, rawArgs: Record<string, string | undefined>, caller: Caller, facts: CallerFacts = {}, opts: { trial?: boolean; viaForm?: boolean; asPerson?: boolean; envProof?: string } = {}): Promise<RunOutcome> {
-  if (cmd.status !== 'active' && !(opts.trial && cmd.status === 'draft')) throw new AmberError('not_active', '应用未生效');
+export async function runCommand(store: Store, cmd: CommandRow, rawArgs: Record<string, string | undefined>, caller: Caller, facts: CallerFacts = {}, opts: { trial?: boolean; viaForm?: boolean; asPerson?: boolean; envProof?: string; dev?: boolean } = {}): Promise<RunOutcome> {
+  if (opts.dev && cmd.status !== 'active') {
+    // 开发版: not reviewed (or not published). Its creator, by hand; an agent's request only with the creator's click.
+    if (!devRunnable(store, cmd, caller.unionId) || caller.channel === 'schedule' || (caller.channel === 'agent' && !opts.asPerson)) throw new AmberError('forbidden', '开发版只有创建人本人能手动执行');
+  } else if (cmd.status !== 'active' && !(opts.trial && cmd.status === 'draft')) throw new AmberError('not_active', '应用未生效');
   if (computeSpecHash(cmd) !== cmd.specHash) throw new AmberError('spec_mismatch', '应用定义与审核通过的版本不一致，已拒绝执行');
   // The stored definition is re-validated with the same rules as a new draft, and only the validated
   // copy runs: unknown kinds, the old services list (D41), calls outside 1–MAX_SERVICE_CALLS, services
@@ -272,7 +304,7 @@ export async function runCommand(store: Store, cmd: CommandRow, rawArgs: Record<
     const started = Date.now();
     const runId = store.startRun({ commandId: cmd.id, specHash: cmd.specHash, channel: opts.trial ? `${caller.channel}.trial` : caller.channel, callerUnionId: caller.unionId, chatId: caller.chatId, args, ...(caller.pageId ? { pageId: caller.pageId } : {}) });
     // chatId: where it was run from. app*: where the app itself belongs (a group, or its owner's private chat), as of this run.
-    store.audit(caller.unionId, 'run.start', { runId, commandId: cmd.id, name: cmd.name, channel: caller.channel, chatId: caller.chatId, ...(caller.pageId ? { pageId: caller.pageId } : {}),
+    store.audit(caller.unionId, 'run.start', { runId, commandId: cmd.id, name: cmd.name, channel: caller.channel, chatId: caller.chatId, ...(caller.pageId ? { pageId: caller.pageId } : {}), ...(cmd.status !== 'active' && opts.dev ? { dev: true } : {}),
       appScope: cmd.scopeType, appChatId: cmd.chatId, ...(cmd.scopeType === 'p2p' ? { appOwner: cmd.ownerUnionId } : {}), ...(cmd.global ? { appGlobal: true } : {}) });
     // The script gets one single-use ticket per declared call (D41), never a signed token and never the service's
     // address: its call goes to the run's relay port (ExecutorHub, relay-port.ts), and Amber signs the token for the

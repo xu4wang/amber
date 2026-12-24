@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 export type ScopeType = 'group' | 'p2p';
-export type CommandStatus = 'draft' | 'pending' | 'active' | 'rejected' | 'retired';
+export type CommandStatus = 'draft' | 'pending' | 'dev' | 'active' | 'rejected' | 'retired';
 
 export interface ParamDef {
   name: string;
@@ -60,7 +60,17 @@ export interface CommandRow {
   /** Went live without review, for its creator's own use (self-use): only its creator may run it, and it cannot be
    *  shared (global, copy, reassign) until a reviewed version replaces it. */
   selfApproved: boolean;
+  /** 开发版 (status 'dev'): claimed and trial-run, not live; its creator alone runs it, by hand. Set since then; a
+   *  version submitted for review from there (status 'pending') keeps it, and comes back to 'dev' when rejected. */
+  devAt?: number;
+  /** A 开发版 that passed review and waits to be published (with a page, or on its own). */
+  approved?: boolean;
+  /** Submitted for review through a page: once approved it waits for the page instead of going live alone. */
+  hold?: boolean;
+  /** When and how it last went live (absent for versions from before this was recorded). */
+  liveAt?: number; liveHow?: LiveHow;
 }
+export type LiveHow = 'review' | 'self' | 'rollback';
 
 export function computeSpecHash(c: Pick<CommandRow, 'name' | 'params' | 'script' | 'options'>): string {
   const canonical = JSON.stringify({ name: c.name, params: c.params, script: c.script, options: c.options });
@@ -110,10 +120,15 @@ export interface PageRow {
   dev: PageDev | null;
   /** Versions that have been live (the current one included), the latest to go live first. */
   history: PageVersion[];
+  /** What happens to the page once apps it uses pass review. */
+  release: PageRelease | null;
   /** Set on the website: a display name that wins over amber.json's title (null = that one), and a description. */
   title: string | null; description: string;
   createdAt: number; updatedAt: number;
 }
+/** `version`: publish that 开发版 (or, without one, the page as it is) together with `commands`; `access`: share the page.
+ *  Checked again when it is carried out (pages.ts releaseOf). */
+export interface PageRelease { version?: number; access?: PageAccess; members?: string[]; commands: string[]; by: string; openId?: string; at: number }
 export interface PageDev { version: number; apps: string[]; requestedBy: string; machine: string; at: number }
 /** `apps` is what the owner confirmed for that version; `by` null = an agent's content-only update; `requestedBy` = the
  *  agent that uploaded it (not known for pages from before versions were kept). */
@@ -238,6 +253,8 @@ export class Store {
       ['app_version', 'INTEGER'],
       ['self_approved', 'INTEGER NOT NULL DEFAULT 0'],   // live without review, for its creator only (self-use)
       ['env_proof', 'TEXT'],             // draft's HMAC proving it came from inside its environment (self-use)
+      ['dev_at', 'INTEGER'], ['approved_at', 'INTEGER'], ['hold', 'INTEGER'],   // 开发版 (CommandRow)
+      ['live_at', 'INTEGER'], ['live_how', 'TEXT'],
       ['env_proven', 'TEXT'],            // '1' = the executor confirmed env_proof on the latest successful trial
     ] as const) if (!cols.includes(col)) this.db.exec(`ALTER TABLE commands ADD COLUMN ${col} ${ddl}`);
     // One active command per line per chat (#4; a submitted command's line is its name). A new version
@@ -420,6 +437,7 @@ export class Store {
     const pageCols = (this.db.prepare('PRAGMA table_info(pages)').all() as { name: string }[]).map(c => c.name);
     if (!pageCols.includes('dev_json')) this.db.exec('ALTER TABLE pages ADD COLUMN dev_json TEXT');
     if (!pageCols.includes('history_json')) this.db.exec('ALTER TABLE pages ADD COLUMN history_json TEXT');
+    if (!pageCols.includes('release_json')) this.db.exec('ALTER TABLE pages ADD COLUMN release_json TEXT');
     if (!pageCols.includes('title')) this.db.exec('ALTER TABLE pages ADD COLUMN title TEXT');
     if (!pageCols.includes('description')) this.db.exec(`ALTER TABLE pages ADD COLUMN description TEXT NOT NULL DEFAULT ''`);
     this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS pages_chat_name ON pages(chat_id, name) WHERE status != 'deleted'`);
@@ -538,7 +556,26 @@ export class Store {
       global: Number(r.global ?? 0) === 1,
       line: r.line ? String(r.line) : String(r.name),
       selfApproved: Number(r.self_approved ?? 0) === 1,
+      ...(r.dev_at ? { devAt: Number(r.dev_at) } : {}), ...(r.approved_at ? { approved: true } : {}), ...(r.hold ? { hold: true } : {}),
+      ...(r.live_at ? { liveAt: Number(r.live_at), liveHow: r.live_how as LiveHow } : {}),
     };
+  }
+
+  /** Saves a claimed version as its creator's 开发版. */
+  setDev(id: string): void { this.db.prepare(`UPDATE commands SET status = 'dev', dev_at = ?, approved_at = NULL, hold = NULL WHERE id = ?`).run(Date.now(), id); }
+  /** Passed review, but waits to be published. */
+  setApproved(id: string): void { this.db.prepare(`UPDATE commands SET status = 'dev', approved_at = ?, hold = NULL WHERE id = ?`).run(Date.now(), id); }
+  setHold(id: string, v: boolean): void { this.db.prepare('UPDATE commands SET hold = ? WHERE id = ?').run(v ? 1 : null, id); }
+  setLive(id: string, how: LiveHow): void { this.db.prepare(`UPDATE commands SET status = 'active', live_at = ?, live_how = ?, dev_at = NULL, approved_at = NULL, hold = NULL WHERE id = ?`).run(Date.now(), how, id); }
+  /** One person's 开发版s (those under review included), oldest first. */
+  devVersions(owner: string): CommandRow[] {
+    return (this.db.prepare(`SELECT * FROM commands WHERE owner_union_id = ? AND (status = 'dev' OR (status = 'pending' AND dev_at IS NOT NULL)) ORDER BY created_at, rowid`).all(owner) as Record<string, unknown>[]).map(r => this.toRow(r));
+  }
+  /** The app changed hands or went offline: nobody keeps running its 开发版 (one under review only loses that). */
+  dropDevs(chatId: string, line: string): string[] {
+    const ids = (this.db.prepare(`SELECT id FROM commands WHERE chat_id = ? AND COALESCE(line, name) = ? AND (status = 'dev' OR (status = 'pending' AND dev_at IS NOT NULL))`).all(chatId, line) as { id: string }[]).map(r => r.id);
+    for (const id of ids) this.db.prepare(`UPDATE commands SET status = CASE status WHEN 'dev' THEN 'rejected' ELSE status END, dev_at = NULL, approved_at = NULL, hold = NULL WHERE id = ?`).run(id);
+    return ids;
   }
 
   insertCommand(c: Omit<CommandRow, 'id' | 'specHash' | 'createdAt' | 'global' | 'line' | 'selfApproved'> & { line?: string }): CommandRow {
@@ -670,6 +707,11 @@ export class Store {
     return (this.db.prepare(`SELECT id FROM commands WHERE chat_id = ? AND COALESCE(line, name) = ? AND status IN ('pending','draft')`).all(chatId, line) as { id: string }[]).some(r => !except.includes(r.id));
   }
 
+  /** Whether any version (a 开发版 included) holds this line: it is not free for another app, and its settings stay. */
+  lineTaken(chatId: string, line: string, except: string[] = []): boolean {
+    return (this.db.prepare(`SELECT id FROM commands WHERE chat_id = ? AND COALESCE(line, name) = ? AND status IN ('pending','draft','dev','active')`).all(chatId, line) as { id: string }[]).some(r => !except.includes(r.id));
+  }
+
   /** A draft or a revision under review with this name here, whatever its line. */
   nameDraftInProgress(chatId: string, name: string, except: string[] = []): boolean {
     return (this.db.prepare(`SELECT id FROM commands WHERE chat_id = ? AND name = ? AND status IN ('pending','draft')`).all(chatId, name) as { id: string }[]).some(r => !except.includes(r.id));
@@ -714,7 +756,7 @@ export class Store {
     while (cur && out.length < 50) {
       const c = this.getCommand(cur);
       if (!c) break;
-      out.push(c);
+      if (c.status !== 'rejected' && c.status !== 'dev') out.push(c);   // a 开发版 that was never live is not a version
       cur = this.getMeta(cur).replaces;
     }
     return out;
@@ -723,6 +765,11 @@ export class Store {
   recordReview(commandId: string, specHash: string, reviewer: string, decision: 'approve' | 'reject', reason: string | null): void {
     this.db.prepare(`INSERT OR REPLACE INTO reviews (command_id, spec_hash, reviewer_union_id, decision, reason, at) VALUES (?,?,?,?,?,?)`)
       .run(commandId, specHash, reviewer, decision, reason, Date.now());
+  }
+
+  clearReviews(commandId: string): void {
+    this.db.prepare('DELETE FROM reviews WHERE command_id = ?').run(commandId);
+    this.setReview(commandId, { instance: null, docUrl: null, docId: null });
   }
 
   reviewsFor(commandId: string, specHash: string): { reviewer: string; decision: string; reason: string | null }[] {
@@ -929,7 +976,7 @@ export class Store {
   }
 
   groupChatsWithContent(): string[] {
-    return (this.db.prepare(`SELECT DISTINCT chat_id FROM commands WHERE status = 'active' AND scope_type = 'group'
+    return (this.db.prepare(`SELECT DISTINCT chat_id FROM commands WHERE (status IN ('active','dev') OR (status = 'pending' AND dev_at IS NOT NULL)) AND scope_type = 'group'
       UNION SELECT DISTINCT chat_id FROM schedules WHERE status != 'deleted' AND chat_type = 'group'`).all() as { chat_id: string }[]).map(r => r.chat_id);
   }
 
@@ -1107,6 +1154,7 @@ export class Store {
       access: r.access as PageAccess, members: JSON.parse(String(r.members_json)), apps: JSON.parse(String(r.apps_json)), version: Number(r.version), status: r.status as PageRow['status'],
       pending: r.pending_json ? JSON.parse(String(r.pending_json)) : null,
       dev: r.dev_json ? JSON.parse(String(r.dev_json)) : null, history: r.history_json ? JSON.parse(String(r.history_json)) : [],
+      release: r.release_json ? JSON.parse(String(r.release_json)) : null,
       title: (r.title as string) ?? null, description: String(r.description ?? ''),
       createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
     };
@@ -1180,7 +1228,7 @@ export class Store {
     this.db.prepare(`INSERT INTO pages (id, name, chat_id, chat_type, owner_union_id, owner_open_id, status, pending_json, created_at, updated_at) VALUES (?,?,?,?,?,?,'pending',?,?,?)`)
       .run(p.id, p.name, p.chatId, p.chatType, p.ownerUnionId, p.ownerOpenId, p.pending ? JSON.stringify(p.pending) : null, now, now);
   }
-  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'title' | 'description' | 'ownerOpenId'>>): void {
+  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'release' | 'title' | 'description' | 'ownerOpenId'>>): void {
     const cols: string[] = [], args: (string | number | null)[] = [];
     const set = (c: string, v: string | number | null) => { cols.push(`${c} = ?`); args.push(v); };
     if (f.access !== undefined) set('access', f.access);
@@ -1190,12 +1238,13 @@ export class Store {
     if (f.status !== undefined) set('status', f.status);
     if (f.pending !== undefined) set('pending_json', f.pending ? JSON.stringify(f.pending) : null);
     if (f.dev !== undefined) set('dev_json', f.dev ? JSON.stringify(f.dev) : null);
+    if (f.release !== undefined) set('release_json', f.release ? JSON.stringify(f.release) : null);
     if (f.history !== undefined) set('history_json', JSON.stringify(f.history));
     if (f.title !== undefined) set('title', f.title);
     if (f.description !== undefined) set('description', f.description);
     if (f.ownerOpenId !== undefined) set('owner_open_id', f.ownerOpenId);
     // Saving a 开发版 changes nothing for the people using the page.
-    if (Object.keys(f).some(k => k !== 'dev' && k !== 'pending')) set('updated_at', Date.now());
+    if (Object.keys(f).some(k => k !== 'dev' && k !== 'pending' && k !== 'release')) set('updated_at', Date.now());
     this.db.prepare(`UPDATE pages SET ${cols.join(', ')} WHERE id = ?`).run(...args, id);
   }
 

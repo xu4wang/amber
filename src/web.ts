@@ -10,11 +10,12 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Store, CommandRow, ScheduleRow, PageRow, PageUsage } from './db.ts';
 import type { Caller } from './engine.ts';
-import { runCommand, AmberError, ENV_NOT_GLOBAL, secretVault, lineOf, runParams, configParams, configValues, validateArgs } from './engine.ts';
+import { runCommand, ownDev, devOnly, devRunnable, AmberError, ENV_NOT_GLOBAL, secretVault, lineOf, runParams, configParams, configValues, validateArgs } from './engine.ts';
 import type { Signer } from './identity.ts';
 import type { Scheduler } from './scheduler.ts';
 import { envsHash, effectiveAccess, credentialPaths, type ExecutorHub } from './executors.ts';
 import type { AppStore } from './apps.ts';
+import type { Flow } from './flow.ts';
 import { outputBlocks, type PageService } from './pages.ts';
 import type { TriggerService } from './triggers.ts';
 import type { LarkUserVault, AuthOutcome } from './lark-user.ts';
@@ -72,6 +73,8 @@ export interface WebDeps {
   chatBots?(chatId: string): Promise<{ openId: string; name: string }[]>;
   /** Page apps (pages.ts) and the separate origin their files are served from. */
   pages?: PageService;
+  /** 开发版s and earlier versions of an app (flow.ts). */
+  flow: Flow;
   pagesBaseUrl?: string;
   /** Feishu user identity (D54): the logged-in person can authorize here too, not only in their private chat. */
   larkUser?: LarkUserVault;
@@ -132,12 +135,13 @@ function readJson(req: IncomingMessage): Promise<any> {
  * Where a command is being used from the website, and whether this person may use it there.
  * scope: "p2p" (their private-chat commands), "global", or "group:<chat id>" (they must be a member).
  */
-/** The command a request is about. Running needs it to be the person's own command (or a global one, #4);
+/** `dev`: also the person's own 开发版.
+ *  The command a request is about. Running needs it to be the person's own command (or a global one, #4);
  *  `manage` (read the code, settings, take offline) also lets an admin reach anyone's command. */
-async function target(store: Store, deps: WebDeps, unionId: string, scope: string, commandId: string, manage = false): Promise<{ cmd: CommandRow; chatId: string; chatType: 'group' | 'p2p' }> {
+async function target(store: Store, deps: WebDeps, unionId: string, scope: string, commandId: string, manage = false, dev = false): Promise<{ cmd: CommandRow; chatId: string; chatType: 'group' | 'p2p' }> {
   const cmd = store.getCommand(String(commandId));
   const nf = new AmberError('not_found', '没有找到这个应用');
-  if (!cmd || cmd.status !== 'active') throw nf;
+  if (!cmd || (cmd.status !== 'active' && !(dev && devRunnable(store, cmd, unionId)))) throw nf;
   const adminView = manage && deps.isAdmin(unionId);
   if (scope === 'p2p') {
     if (cmd.scopeType !== 'p2p' || (cmd.ownerUnionId !== unionId && !adminView)) throw nf;
@@ -322,7 +326,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         const from = /^[0-9a-f]{8}$/.test(url.searchParams.get('from') ?? '') ? store.getPage(url.searchParams.get('from')!) : undefined;
         const back = from && from.id !== p.id && (await deps.pages.canView(from, who.unionId)) ? { url: `/p/${from.id}/${url.searchParams.get('dev') === '1' && deps.pages.devOf(from, who.unionId) ? 'dev/' : ''}`, name: deps.pages.label(from) } : null;
         const title = dev ? `【开发版】${deps.pages.label(p, dev.version)}` : deps.pages.label(p);
-        const draft = p.dev && p.ownerUnionId === who.unionId ? deps.pages.versions(p.id, who.unionId).dev : null;
+        const draft = deps.pages.draftOf(p, who.unionId);
         const data = JSON.stringify({ id: p.id, name: p.name, dev: !!dev, draft, src: `${pagesOrigin}/c/${deps.pages.token(dev ?? p, who.unionId)}/`, pagesOrigin, me: (await deps.nameOf(who.unionId)) ?? '', allowHosts: getGlobalAllowHosts(store), embeds, back }).replace(/</g, '\\u003c');
         return send(res, 200, 'text/html; charset=utf-8', shellTpl.replace('__TITLE__', () => escHtml(title)).replace('__PAGE_DATA__', () => data), {
           'content-security-policy': `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-src ${pagesOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
@@ -509,13 +513,18 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         }
         if (req.method === 'GET' && (m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/source$/.exec(url.pathname))) {
           // Whoever may run a command may read its code; so may an admin.
-          const t = await target(store, deps, who.unionId, String(url.searchParams.get('scope') ?? ''), m[1], true);
-          const c = t.cmd;
+          const t = await target(store, deps, who.unionId, String(url.searchParams.get('scope') ?? ''), m[1], true, true);
+          const c = t.cmd, nums = deps.flow.numbered(c);
           const review = store.getReview(c.id);
-          return json(res, 200, { ok: true, id: c.id, name: c.name, specHash: c.specHash, createdAt: c.createdAt,
+          return json(res, 200, { ok: true, id: c.id, name: c.name, specHash: c.specHash, createdAt: c.liveAt ?? c.createdAt, version: nums.get(c.id) ?? nums.size + 1, status: c.status, selfApproved: c.selfApproved,
             script: { kind: c.script.kind, lang: c.script.lang, network: !!c.script.network, services: c.script.services ?? {}, secrets: c.script.secrets ?? [], secretsOptional: !!c.script.secretsOptional, interpreter: c.script.interpreter ?? null, env: c.script.env ?? null, larkUser: !!c.script.larkUser, toAgent: !!c.script.toAgent, timeoutMs: c.script.timeoutMs ?? null, timeoutLabel: timeoutLabel(c.script.timeoutMs, getLimits(store)), code: c.script.code },
             params: c.params, options: c.options, reviewDocUrl: review.docUrl ?? null, ...submissionView(store, c, who.unionId, deps),
-            history: store.versionsOf(c.id).map(v => ({ id: v.id, specHash: v.specHash, createdAt: v.createdAt, reviewDocUrl: store.getReview(v.id).docUrl ?? null })) });
+            history: [...nums].filter(([id]) => id !== c.id).reverse().map(([id, n]) => ({ ...store.getCommand(id)!, n })).map(v => ({ id: v.id, version: v.n, specHash: v.specHash, createdAt: v.createdAt, reviewDocUrl: store.getReview(v.id).docUrl ?? null })) });
+        }
+        if (req.method === 'GET' && (m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/(versions|compare)$/.exec(url.pathname))) {
+          const { cmd } = await target(store, deps, who.unionId, String(url.searchParams.get('scope') ?? ''), m[1], false, true);
+          if (cmd.ownerUnionId !== who.unionId) throw new AmberError('forbidden', '只有应用的创建人可以看版本历史');
+          return json(res, 200, { ok: true, ...(m[2] === 'versions' ? deps.flow.versions(cmd) : deps.flow.compare(cmd, Number(url.searchParams.get('from')), Number(url.searchParams.get('to')))) });
         }
         if (req.method !== 'POST') return json(res, 404, { ok: false, error: 'not_found' });
         // Cross-site request protection: JSON only (forces a CORS preflight, which is never granted) and same origin.
@@ -549,9 +558,9 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         }
         if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|delete|folder|center|publish|rollback|edit)$/.exec(url.pathname))) {
           const id = m[1];
-          if (m[2] === 'access') { const p = deps.pages.setAccess(id, who.unionId, body.access, body.members); return json(res, 200, { ok: true, access: p.access, members: p.members }); }
+          if (m[2] === 'access') { const { page: p, submitted } = await deps.pages.setAccess(id, { unionId: who.unionId, openId: who.openId ?? undefined }, body.access, body.members, body.submit === true); return json(res, 200, { ok: true, access: p.access, members: p.members, submitted }); }
           if (m[2] === 'delete') { deps.pages.remove(id, who.unionId, deps.isAdmin(who.unionId)); return json(res, 200, { ok: true }); }
-          if (m[2] === 'publish') { const p = await deps.pages.publishDev(id, { unionId: who.unionId, openId: who.openId ?? undefined }, Number(body.version)); return json(res, 200, { ok: true, version: p.version }); }
+          if (m[2] === 'publish') { const r = await deps.pages.publishDev(id, { unionId: who.unionId, openId: who.openId ?? undefined }, Number(body.version), { submit: body.submit === true, apps: body.apps }); return json(res, 200, { ok: true, version: r.page.version, submitted: r.submitted }); }
           if (m[2] === 'edit') { deps.pages.edit(id, who.unionId, deps.isAdmin(who.unionId), body.title, body.description); return json(res, 200, { ok: true }); }
           if (m[2] === 'rollback') return json(res, 200, { ok: true, ...deps.pages.rollback(id, who.unionId, Number(body.version)) });
           if (m[2] === 'folder') return json(res, 200, { ok: true, folder: deps.pages.setFolder(id, who.unionId, deps.isAdmin(who.unionId), body.folder) });
@@ -560,16 +569,16 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           const args: Record<string, string> = {};
           for (const [k, v] of Object.entries(body.args ?? {})) if (v !== null && v !== undefined) args[k] = String(v).slice(0, 2000);
           const run = deps.pages.run(id, { unionId: who.unionId, openId: who.openId ?? undefined }, String(body.app ?? ''), args, body.confirm === true, body.dev === true ? { allowNew: body.allowNew === true } : undefined);
-          return await longRun(res, who.unionId, run, r => ({ ok: r.ok, runId: r.runId, markdown: r.markdown, ...outputBlocks(r.markdown), error: r.error, elapsedMs: r.elapsedMs }));
+          return await longRun(res, who.unionId, run, r => ({ ok: r.ok, runId: r.runId, markdown: r.markdown, ...outputBlocks(r.markdown), error: r.error, elapsedMs: r.elapsedMs, ...(r.dev ? { dev: true } : {}) }));
         }
         if (url.pathname === '/web/api/run') {
           rateLimit(who.unionId);
-          const t = await target(store, deps, who.unionId, String(body.scope ?? ''), String(body.commandId ?? ''));
+          const t = await target(store, deps, who.unionId, String(body.scope ?? ''), String(body.commandId ?? ''), false, true);
           if (t.cmd.options.confirm && body.confirm !== true) throw new AmberError('needs_confirm', '这个应用需要确认后执行');
           const args: Record<string, string> = {};
           for (const [k, v] of Object.entries(body.args ?? {})) if (v !== null && v !== undefined) args[k] = String(v).slice(0, 2000);
           const run = runCommand(store, t.cmd, args, { ...person, chatId: t.chatId, chatType: t.chatType },
-            { city: () => deps.cityOf(who.unionId), signer: deps.signer }, { viaForm: true });
+            { city: () => deps.cityOf(who.unionId), signer: deps.signer }, { viaForm: true, dev: t.cmd.status !== 'active' });
           return await longRun(res, who.unionId, run, r => ({ ok: r.ok, runId: r.runId, markdown: r.markdown, error: r.error, elapsedMs: r.elapsedMs }));
         }
         if (url.pathname === '/web/api/schedules') {
@@ -663,8 +672,19 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           }
           throw new AmberError('bad_request', '不认识的操作');
         }
+        // The creator's 开发版 (submitted for review, published once approved, dropped) and going back to an earlier version.
+        if ((m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/(submit|golive|drop|rollback)$/.exec(url.pathname))) {
+          const t = await target(store, deps, who.unionId, String(body.scope ?? ''), m[1], false, m[2] !== 'rollback'), c = t.cmd;
+          if (c.ownerUnionId !== who.unionId) throw new AmberError('forbidden', '只有应用的创建人可以操作');
+          if (m[2] === 'rollback') { const n = await deps.flow.rollback(c, who.unionId, Number(body.version)); return json(res, 200, { ok: true, commandId: n.id }); }
+          if (c.status !== 'dev') throw new AmberError('closed', c.status === 'pending' ? '这个版本正在审核' : '这个应用没有开发版，可能已经发布过了');
+          if (m[2] === 'golive') { await deps.flow.goLiveTogether([c], who.unionId); return json(res, 200, { ok: true }); }
+          if (m[2] === 'submit' && c.approved) throw new AmberError('closed', '已经通过审核，可以直接发布');
+          await deps.flow.onClaimAction(m[2] === 'submit' ? 'claim_submit' : 'claim_drop', c.id, { ...person, chatId: t.chatId, chatType: t.chatType }, { city: () => deps.cityOf(who.unionId), signer: deps.signer });
+          return json(res, 200, { ok: true });
+        }
         if ((m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/folder$/.exec(url.pathname))) {
-          const t = await target(store, deps, who.unionId, String(body.scope ?? ''), m[1], true);
+          const t = await target(store, deps, who.unionId, String(body.scope ?? ''), m[1], true, true);
           const c = t.cmd;
           if (c.ownerUnionId !== who.unionId && !deps.isAdmin(who.unionId)) throw new AmberError('forbidden', '只有应用的创建人或管理员可以修改目录');
           const folder = normFolder(body.folder);
@@ -673,7 +693,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           return json(res, 200, { ok: true, folder });
         }
         if ((m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/secrets$/.exec(url.pathname))) {
-          const t = await target(store, deps, who.unionId, String(body.scope ?? ''), m[1], true);
+          const t = await target(store, deps, who.unionId, String(body.scope ?? ''), m[1], true, true);
           const c = t.cmd;
           if (c.ownerUnionId !== who.unionId && !deps.isAdmin(who.unionId)) throw new AmberError('forbidden', '只有应用的创建人或管理员可以设置密钥');
           const name = String(body.name ?? '');
@@ -704,7 +724,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         }
         if ((m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/config$/.exec(url.pathname))) {
           // Configuration items (#3) are set here only: by the command's creator or an admin.
-          const t = await target(store, deps, who.unionId, String(body.scope ?? ''), m[1], true);
+          const t = await target(store, deps, who.unionId, String(body.scope ?? ''), m[1], true, true);
           const c = t.cmd;
           if (c.ownerUnionId !== who.unionId && !deps.isAdmin(who.unionId)) throw new AmberError('forbidden', '只有应用的创建人或管理员可以设置配置项');
           const p = configParams(c.params).find(x => x.name === String(body.name ?? ''));
@@ -865,21 +885,27 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
   return server;
 }
 
-function cmdView(c: CommandRow, viewer?: string, isAdmin?: (u: string) => boolean, store?: Store, apps?: AppStore) {
+function cmdView(c: CommandRow, viewer?: string, isAdmin?: (u: string) => boolean, store?: Store, apps?: AppStore, flow?: Flow): Record<string, unknown> {
   const canManage = !!viewer && (c.ownerUnionId === viewer || !!isAdmin?.(viewer));
   // Secret names for everyone; when and what tail only for those who may change them (D48). Never values.
   const secrets = c.script.secrets?.length ? (secretVault()?.info(lineOf(c), c.script.secrets) ?? c.script.secrets.map(name => ({ name, set: false })))
     .map(i => (canManage ? i : { name: i.name, set: i.set })) : [];
+  const dev = c.status !== 'active';
+  const newer = !dev && flow && viewer && c.ownerUnionId === viewer ? ownDev(store!, viewer, c.chatId, c.line) : undefined;
   return {
     canManage,
+    // 开发版: the whole view is one, or the live app has one its creator can open.
+    ...(dev ? { dev: c.status === 'pending' ? 'pending' : c.approved ? 'approved' : 'dev', devAt: c.devAt, hasLive: !!store?.activeByName(c.chatId, c.line) } : {}),
+    ...(newer ? { devView: { ...cmdView(newer, viewer, isAdmin, store, apps, flow), scope: newer.scopeType === 'p2p' ? 'p2p' : 'group:' + newer.chatId } } : {}),
+    hasVersions: !!flow && c.ownerUnionId === viewer && !store?.installOf(c.id),
     // Global or not is the admins' call (it changes who can run it).
-    canScope: !!viewer && !!isAdmin?.(viewer) && (c.global || !c.script.env),
+    canScope: !dev && !!viewer && !!isAdmin?.(viewer) && (c.global || !c.script.env),
     // Only the creator runs their command (#4); everyone may run a global one. An admin may look, not run.
     canRun: !!viewer && (c.global || c.ownerUnionId === viewer),
     // Amber Store (#4): listed from here (the original), installed from the Store, or can be listed.
-    ...(store && apps ? storeInfo(c, viewer, store, apps) : {}),
+    ...(store && apps && !dev ? storeInfo(c, viewer, store, apps) : {}),
     secrets,
-    version: store ? store.versionsOf(c.id).length + 1 : 1,
+    version: flow?.numbered(c).get(c.id) ?? (store ? store.versionsOf(c.id).length + 1 : 1),
     id: c.id, name: c.name, description: c.description, global: c.global, options: c.options,
     folder: store ? store.folderOf(c.chatId, appFolderKey(c)) : '',
     // Runs as the person running it, with their Feishu authorization (D54).
@@ -950,7 +976,8 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
         return { chatId, name: (await deps.chatName(chatId)) ?? chatId, commands: [], schedules: [], pages: shared, dirs: [] };
       }
     }
-    const commands = store.listActiveByChat(chatId).filter(c => c.scopeType === 'group' && (admin || c.ownerUnionId === unionId));
+    const commands = [...store.listActiveByChat(chatId).filter(c => c.scopeType === 'group' && (admin || c.ownerUnionId === unionId)),
+      ...devOnly(store, { unionId, chatId, chatType: 'group', channel: 'web' })];
     const schedules = store.schedulesInChat(chatId).filter(s => admin || s.creatorUnionId === unionId);
     const pages = pagesIn(chatId);
     const dirs = store.dirsOf(chatId);
@@ -960,7 +987,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
     if (admin) await Promise.all(commands.map(async c => { if (await deps.isOrphan(c) === true) orphans.add(c.id); }));
     return {
       chatId, name: (await deps.chatName(chatId)) ?? chatId,
-      commands: commands.map(c => ({ ...cmdView(c, unionId, deps.isAdmin, store, deps.apps), orphan: orphans.has(c.id) })),
+      commands: commands.map(c => ({ ...cmdView(c, unionId, deps.isAdmin, store, deps.apps, deps.flow), orphan: orphans.has(c.id) })),
       schedules: schedules.map(s => schView(store, s, unionId, deps.isAdmin)),
       pages,
       dirs,
@@ -978,12 +1005,12 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
   return {
     center: { pages: centerPages, dirs: store.dirsOf(CENTER) },
     p2p: {
-      commands: store.listActiveP2pByOwner(unionId).map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps)),
+      commands: [...store.listActiveP2pByOwner(unionId), ...devOnly(store, { unionId, chatId: `p2p:${unionId}`, chatType: 'p2p', channel: 'web' })].map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps, deps.flow)),
       schedules: store.schedulesByCreator(unionId).filter(s => s.chatType === 'p2p').map(s => schView(store, s, unionId)),
       pages: allPages.filter(p => p.chatType === 'p2p' && p.ownerUnionId === unionId && !inCenter.has(pageFolderKey(p.id))).map(p => pageView(store, deps, p, unionId)),
     },
     groups,
-    global: store.listActiveGlobal().map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps)),
+    global: store.listActiveGlobal().map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps, deps.flow)),
     membershipUnknown,
     me: unionId,
     isAdmin: deps.isAdmin(unionId),
@@ -1008,15 +1035,15 @@ function usageOf(store: Store): Map<string, PageUsage> {
 function pageView(store: Store, deps: WebDeps, p: PageRow, viewer: string) {
   const mine = p.ownerUnionId === viewer, admin = deps.isAdmin(viewer);
   return {
-    id: p.id, name: p.name, title: deps.pages!.label(p), ownTitle: p.title, fileTitle: deps.pages!.fileTitle(p), description: p.description, version: p.version, updatedAt: p.updatedAt, mine, url: `/p/${p.id}/`, hasDev: mine && !!p.dev,
+    id: p.id, name: p.name, title: deps.pages!.label(p), ownTitle: p.title, fileTitle: deps.pages!.fileTitle(p), description: p.description, version: p.version, updatedAt: p.updatedAt, mine, url: `/p/${p.id}/`, hasDev: !!deps.pages!.devOf(p, viewer),
     canDelete: deps.pages!.canManage(p, viewer, admin), canGrant: deps.pages!.canGrant(p, viewer, admin), inCenter: deps.pages!.inCenter(p.id),
     folder: store.folderOf(p.chatId, pageFolderKey(p.id)),
     center: store.folderOf(CENTER, pageFolderKey(p.id)), group: p.chatType === 'group',
-    ...(mine || admin ? { access: p.access, members: p.members, chatId: p.chatType === 'group' ? p.chatId : null, usage: usageOf(store).get(p.id) ?? null } : {}),
+    ...(mine || admin ? { access: p.access, members: p.members, nextAccess: deps.pages!.releaseOf(p)?.access ?? null, chatId: p.chatType === 'group' ? p.chatId : null, usage: usageOf(store).get(p.id) ?? null } : {}),
     apps: p.apps.map(a => {
       try {
-        const c = deps.pages!.resolveApp(p, a.name);
-        return { name: a.name, global: c.global, env: c.script.env ?? null, secrets: !!c.script.secrets?.length, confirm: !!c.options.confirm };
+        const c = deps.pages!.resolveApp(p, a.name, viewer);
+        return { name: a.name, global: c.global, env: c.script.env ?? null, secrets: !!c.script.secrets?.length, confirm: !!c.options.confirm, ...(c.status !== 'active' ? { dev: true } : {}) };
       } catch (e) { return { name: a.name, missing: (e as Error).message }; }
     }),
   };

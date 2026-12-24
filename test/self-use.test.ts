@@ -15,13 +15,13 @@ async function tried(env: any, name: string, extra: Record<string, unknown> = {}
   return r;
 }
 
-test('self-use off (default): only 提交审核 after the trial run', async () => {
+test('self-use off (default): 直接生效 only saves a 开发版', async () => {
   const env = await makeEnv();
   try {
     const r = await tried(env, '默认');
-    assert.equal(button(env.fake.cardOf(r.claimMessageId), 'claim_self'), undefined);
-    assert.match(JSON.stringify(await env.click(env.bob, r.claimMessageId, { a: 'claim_self', c: r.id })), /需要审核/);
-    assert.equal(env.amber.store.getCommand(r.id)!.status, 'draft');
+    assert.match(FakeFeishu.text(env.fake.cardOf(r.claimMessageId)), /会存为\*\*开发版/);
+    assert.match(JSON.stringify(await env.click(env.bob, r.claimMessageId, { a: 'claim_self', c: r.id })), /已存为开发版/);
+    assert.equal(env.amber.store.getCommand(r.id)!.status, 'dev');
   } finally { await env.close(); }
 });
 
@@ -54,16 +54,17 @@ test('self-use: live for its creator alone, and cannot be shared', async () => {
   } finally { await env.close(); }
 });
 
-test('self-use: apps that reach more than the agent can are reviewed', async () => {
+test('self-use: apps that reach more than the agent can are saved as a 开发版', async () => {
   for (const extra of [{ secrets: ['TOKEN'] }, { network: true }, { larkUser: true }]) {
     const env = await makeEnv({ selfUse: { services: [] } });
     try {
       const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '扩权', params: [], script: script('print(1)', extra) });
-      // Force a successful trial on record without running it (secrets/larkUser would need set-up): the button and the
-      // action both follow the script, not the trial.
+      // A successful trial on record without running it (secrets/larkUser would need set-up).
       env.amber.store.setMeta(r.id, { trialBy: env.bob.unionId });
-      assert.equal(button(env.amber.bot.flow.trialUnshownCard(r.id, { unionId: env.bob.unionId, chatId: GROUP, chatType: 'group', channel: 'bot' }), 'claim_self'), undefined, JSON.stringify(extra));
-      assert.match(JSON.stringify(await env.click(env.bob, r.claimMessageId, { a: 'claim_self', c: r.id })), /需要审核/);
+      const card = env.amber.bot.flow.trialUnshownCard(r.id, { unionId: env.bob.unionId, chatId: GROUP, chatType: 'group', channel: 'bot' });
+      assert.ok(button(card, 'claim_self') && button(card, 'claim_submit'), JSON.stringify(extra));
+      assert.match(JSON.stringify(await env.click(env.bob, r.claimMessageId, { a: 'claim_self', c: r.id })), /已存为开发版/);
+      assert.equal(env.amber.store.getCommand(r.id)!.status, 'dev');
     } finally { await env.close(); }
   }
   const s = (x: Record<string, unknown>) => ({ kind: 'script', lang: 'python', code: 'print(1)', ...x }) as any;
@@ -73,14 +74,16 @@ test('self-use: apps that reach more than the agent can are reviewed', async () 
   assert.match(selfUseBlockers(s({ env: 'mac/台账' }), ['data-mcp']).join(), /env/);
 });
 
-test('self-use: a new version of a global app is reviewed', async () => {
+test('self-use: a new version of a global app is saved as a 开发版', async () => {
   const env = await makeEnv({ selfUse: { services: [] } });
   try {
     const id = await activate(env, { chatId: GROUP, chatType: 'group', name: '全局', params: [], script: script('print(1)') }, env.bob);
     env.amber.store.setGlobal(id, true);
     const r = await tried(env, '全局');
-    assert.equal(button(env.fake.cardOf(r.claimMessageId), 'claim_self'), undefined);
-    assert.match(JSON.stringify(await env.click(env.bob, r.claimMessageId, { a: 'claim_self', c: r.id })), /需要审核/);
+    assert.match(FakeFeishu.text(env.fake.cardOf(r.claimMessageId)), /有别人在用/);
+    assert.match(JSON.stringify(await env.click(env.bob, r.claimMessageId, { a: 'claim_self', c: r.id })), /已存为开发版/);
+    assert.equal(env.amber.store.getCommand(id)!.status, 'active');
+    assert.equal(env.amber.store.getCommand(id)!.global, true);
   } finally { await env.close(); }
 });
 
@@ -106,8 +109,9 @@ test('self-use: a new version of a self-use app may be self-use too; a reviewed 
 test('self-use: a new self-use version carries its creator\'s schedules over; a reviewed one still asks', async () => {
   const env = await makeEnv({ selfUse: { services: [] }, approval: undefined });
   try {
+    let n = 0;
     const sub = async () => {
-      const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '日报', params: [], script: script('print(1)'), options: { schedulable: true } });
+      const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '日报', params: [], script: script(`print(${++n})`), options: { schedulable: true } });
       await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id });
       await env.waitFor(() => button(env.fake.cardOf(r.claimMessageId), 'claim_submit'));
       return r;

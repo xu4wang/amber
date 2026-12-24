@@ -61,7 +61,7 @@ amber info                                        # 检查：显示服务地址�
 ```text
 amber list                                   这个会话里能用的应用
 amber show <应用>                            参数，以及 run 会直接执行还是要确认
-amber run <应用> [参数名=值 ...]             执行（或者发确认卡片）
+amber run <应用> [参数名=值 ...] [--dev]     执行（或者发确认卡片）；--dev 执行创建人的开发版，每次都要创建人点卡片
 amber wait <请求编号> [--timeout 秒]         等确认卡片的结果（默认最多 600 秒）
 amber schedule add <应用> --at "每天 09:00" [--tz <时区>] [参数名=值 ...]
 amber schedule list

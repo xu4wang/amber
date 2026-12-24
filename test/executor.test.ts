@@ -874,7 +874,7 @@ test('environment proof: a draft from inside a botmux environment may go live fo
     assert.equal(env.amber.store.getCommand(id)!.status, 'active');
     assert.equal(env.amber.store.getCommand(id)!.selfApproved, true);
 
-    // A wrong proof, a proof for other code, a proof for a hand-made environment, or none: reviewed.
+    // A wrong proof, a proof for other code, a proof for a hand-made environment, or none: a 开发版 at most.
     const cases: [string, string, string | undefined][] = [
       ['伪造', 'bot-box/机器人', 'a'.repeat(64)],
       ['别的代码', 'bot-box/机器人', proof('bot-box/机器人', 'print(2)')],
@@ -885,8 +885,9 @@ test('environment proof: a draft from inside a botmux environment may go live fo
       const r = await env.submit({ chatId: GROUP, chatType: 'group', name, params: [], script: { kind: 'script', lang: 'python', code, env: ref }, ...(envProof ? { envProof } : {}) });
       assert.equal(r.ok, true, JSON.stringify(r));
       const c = await tryIt(r.id);
-      assert.equal(button(c, 'claim_self'), undefined, name);
-      assert.match(JSON.stringify(await env.click(alice, r.claimMessageId, { a: 'claim_self', c: r.id })), /需要审核/, name);
+      assert.match(FakeFeishu.text(c), /会存为\*\*开发版/, name);
+      assert.match(JSON.stringify(await env.click(alice, r.claimMessageId, { a: 'claim_self', c: r.id })), /已存为开发版/, name);
+      assert.equal(env.amber.store.getCommand(r.id)!.status, 'dev', name);
     }
     // Amber checks the environment too: even an executor that vouched for a hand-made environment would not do.
     const hand = env.amber.store.listAll().find((c: any) => c.name === '手写环境')!;
