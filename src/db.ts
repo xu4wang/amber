@@ -110,6 +110,8 @@ export interface PageRow {
   dev: PageDev | null;
   /** Versions that have been live (the current one included), the latest to go live first. */
   history: PageVersion[];
+  /** Set on the website: a display name that wins over amber.json's title (null = that one), and a description. */
+  title: string | null; description: string;
   createdAt: number; updatedAt: number;
 }
 export interface PageDev { version: number; apps: string[]; requestedBy: string; machine: string; at: number }
@@ -418,6 +420,8 @@ export class Store {
     const pageCols = (this.db.prepare('PRAGMA table_info(pages)').all() as { name: string }[]).map(c => c.name);
     if (!pageCols.includes('dev_json')) this.db.exec('ALTER TABLE pages ADD COLUMN dev_json TEXT');
     if (!pageCols.includes('history_json')) this.db.exec('ALTER TABLE pages ADD COLUMN history_json TEXT');
+    if (!pageCols.includes('title')) this.db.exec('ALTER TABLE pages ADD COLUMN title TEXT');
+    if (!pageCols.includes('description')) this.db.exec(`ALTER TABLE pages ADD COLUMN description TEXT NOT NULL DEFAULT ''`);
     this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS pages_chat_name ON pages(chat_id, name) WHERE status != 'deleted'`);
     // Triggers: events are written first, then each matching trigger gets a delivery that is retried until done.
     this.db.exec(`CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL)`);
@@ -1103,6 +1107,7 @@ export class Store {
       access: r.access as PageAccess, members: JSON.parse(String(r.members_json)), apps: JSON.parse(String(r.apps_json)), version: Number(r.version), status: r.status as PageRow['status'],
       pending: r.pending_json ? JSON.parse(String(r.pending_json)) : null,
       dev: r.dev_json ? JSON.parse(String(r.dev_json)) : null, history: r.history_json ? JSON.parse(String(r.history_json)) : [],
+      title: (r.title as string) ?? null, description: String(r.description ?? ''),
       createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
     };
   }
@@ -1175,7 +1180,7 @@ export class Store {
     this.db.prepare(`INSERT INTO pages (id, name, chat_id, chat_type, owner_union_id, owner_open_id, status, pending_json, created_at, updated_at) VALUES (?,?,?,?,?,?,'pending',?,?,?)`)
       .run(p.id, p.name, p.chatId, p.chatType, p.ownerUnionId, p.ownerOpenId, p.pending ? JSON.stringify(p.pending) : null, now, now);
   }
-  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'ownerOpenId'>>): void {
+  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'title' | 'description' | 'ownerOpenId'>>): void {
     const cols: string[] = [], args: (string | number | null)[] = [];
     const set = (c: string, v: string | number | null) => { cols.push(`${c} = ?`); args.push(v); };
     if (f.access !== undefined) set('access', f.access);
@@ -1186,6 +1191,8 @@ export class Store {
     if (f.pending !== undefined) set('pending_json', f.pending ? JSON.stringify(f.pending) : null);
     if (f.dev !== undefined) set('dev_json', f.dev ? JSON.stringify(f.dev) : null);
     if (f.history !== undefined) set('history_json', JSON.stringify(f.history));
+    if (f.title !== undefined) set('title', f.title);
+    if (f.description !== undefined) set('description', f.description);
     if (f.ownerOpenId !== undefined) set('owner_open_id', f.ownerOpenId);
     // Saving a 开发版 changes nothing for the people using the page.
     if (Object.keys(f).some(k => k !== 'dev' && k !== 'pending')) set('updated_at', Date.now());

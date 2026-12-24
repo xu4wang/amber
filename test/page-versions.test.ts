@@ -164,3 +164,38 @@ test('page versions: line differences', () => {
   const big = (c: string) => Buffer.from(Array.from({ length: 3000 }, (_, i) => c + i).join('\n'));
   assert.equal(diffFile('a.js', big('a'), big('b'))!.removed, 3000);
 });
+
+test('page info: the display name and description are edited on the website', async () => {
+  const { env, bob, carol, login, post, get, publish, confirm, open } = await setup();
+  try {
+    await publish('v1', { title: '文件里的名字' });
+    await confirm();
+    const id = env.amber.store.pageByName(GROUP, 'report')!.id, api = `/web/api/pages/${id}`;
+    const bobC = await login(bob), carolC = await login(carol);
+    await post(bobC, `${api}/access`, { access: 'group' });
+    const row = async (c: string) => JSON.parse((await get(c, '/web/api/overview')).text).groups.find((g: any) => g.chatId === GROUP).pages[0];
+    assert.equal((await post(carolC, `${api}/edit`, { title: '我来改' })).status, 403);
+    assert.equal((await post(bobC, `${api}/edit`, { title: '长'.repeat(41) })).status, 400);
+    assert.equal((await post(bobC, `${api}/edit`, { title: '好', description: '长'.repeat(1001) })).status, 400);
+    assert.equal((await post(bobC, `${api}/edit`, { title: ' 经营\n看板 ', description: '口径：T+1\n找小王' })).body.ok, true);
+    // At once for everyone, though the page is shared: no 开发版.
+    assert.equal((await open(carolC, `/p/${id}/`)).tab, '经营 看板');
+    const seen = await row(carolC);
+    assert.deepEqual([seen.title, seen.description, seen.name, seen.canDelete, seen.hasDev], ['经营 看板', '口径：T+1\n找小王', 'report', false, false]);
+    // It survives an agent's upload, which is told so, publishing, and going back.
+    const r = await publish('v2', { title: '新的文件名' });
+    assert.match(r.message, /显示名仍是网站上设置的「经营 看板」/);
+    assert.equal((await post(bobC, `${api}/publish`, { version: r.version })).body.ok, true);
+    assert.equal((await open(carolC, `/p/${id}/`)).tab, '经营 看板');
+    assert.equal((await post(bobC, `${api}/rollback`, { version: 1 })).body.ok, true);
+    assert.equal((await row(bobC)).description, '口径：T+1\n找小王');
+    // Cleared: the files' title again.
+    assert.equal((await post(bobC, `${api}/edit`, { title: '', description: '' })).body.ok, true);
+    assert.equal((await open(carolC, `/p/${id}/`)).tab, '文件里的名字');
+    // In 报表中心 only admins edit it, like moving and deleting.
+    env.amber.store.setFolder('center', `page:${id}`, '财务');
+    const inCenter = (env.amber.bot as any).pages.inCenter(id);
+    if (inCenter) assert.equal((await post(bobC, `${api}/edit`, { title: 'x' })).status, 403);
+    assert.ok(inCenter);
+  } finally { await env.close(); }
+});
