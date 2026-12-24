@@ -106,6 +106,19 @@ test('late declarations: a corrected list does not slip into a request with the 
     const d = store.getPageRequest('INST')!.data;
     assert.equal(d.problems.length, 1);
     assert.deepEqual(d.pages, before.pages);
+    // One already approved: it stops as well, and says so there.
+    env.amber.bot.cfg.pageRequests!.commentAs = 'ou_alice';
+    store.insertPageRequest('DONE', 'PENDING', { ...before, pages: [{ ...before.pages[0], undeclared: [], apps: [{ name: '双', commandId: c.id, specHash: c.specHash, requires: { other: ['库.旧'] } }] }] });
+    store.setPageRequestCommented('DONE');
+    env.fake.approvals.set('DONE', { ...env.fake.approvals.get('INST')!, status: 'APPROVED' });
+    await poll();
+    assert.equal(store.getPageRequest('DONE')!.status, 'APPROVED');
+    assert.match(env.fake.comments.filter(x => x.instance === 'DONE').map(x => x.text).join(), /请重新提交[^]*已经更正/);
+    // Approved long ago: not looked at any more, so not to be acted on.
+    store.db.prepare(`UPDATE page_requests SET updated_at = ? WHERE instance = 'DONE'`).run(Date.now() - 8 * 24 * 3600_000);
+    await poll();
+    assert.equal(store.getPageRequest('DONE')!.status, 'EXPIRED');
+    assert.equal(store.getPageRequest('INST')!.status, 'PENDING');
   } finally { await env.close(); }
 });
 

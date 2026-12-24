@@ -1208,6 +1208,8 @@ export class Store {
   }
   /** Still being approved, or approved since `since`. */
   openPageRequests(since: number): string[] { return (this.db.prepare(`SELECT instance FROM page_requests WHERE status = 'PENDING' OR (status = 'APPROVED' AND updated_at >= ?)`).all(since) as { instance: string }[]).map(r => r.instance); }
+  /** Approved before `before` and never acted on: from then on it takes a new request. */
+  expirePageRequests(before: number): void { this.db.prepare(`UPDATE page_requests SET status = 'EXPIRED' WHERE status = 'APPROVED' AND updated_at < ?`).run(before); }
   insertPageRequest(instance: string, status: string, data: PageRequestData): void {
     const now = Date.now();
     this.db.prepare('INSERT INTO page_requests (instance, status, data_json, created_at, updated_at) VALUES (?,?,?,?,?)').run(instance, status, JSON.stringify(data), now, now);

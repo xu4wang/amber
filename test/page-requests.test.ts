@@ -88,7 +88,7 @@ test('page requests: what the request says is checked, and every problem is told
     assert.equal(await problems(env.carol, 'mine，theirs', [env.carol]), '', 'for themselves');
     assert.equal(await problems(env.carol, 'mine，theirs', [env.alice, env.bob]), '', 'for others, whoever made the pages');
     assert.match(await problems(env.bob, ' ', []), /人员.*\|.*报表名称/);
-    assert.match(env.fake.comments.at(-1)!.text, /请拒绝后重新提交/);
+    assert.match(env.fake.comments.at(-1)!.text, /请重新提交/);
     assert.match(await problems(env.bob, Array.from({ length: 21 }, (_, i) => `r${i}`).join('，'), [env.carol]), /最多填 20 张/);
   } finally { await env.close(); }
 });
@@ -218,7 +218,7 @@ test('page requests: declaring what was missing must not change what the same ap
       await poll(env); await poll(env);
       const d = got(env, id).data;
       assert.equal(ready(d), !stops, name);
-      if (stops) { assert.deepEqual(d.pages, before.pages); assert.match(env.fake.comments.at(-1)!.text, /请拒绝后重新提交[^]*原来声明的内容也变了/); }
+      if (stops) { assert.deepEqual(d.pages, before.pages); assert.match(env.fake.comments.at(-1)!.text, /请重新提交[^]*原来声明的内容也变了/); }
       else assert.deepEqual(d.pages[0].requires, { other: ['库.旧'], stock: ['库.补'] });
       assert.equal(env.fake.comments.filter(c => c.instance === id).length, 2);
     }
@@ -242,7 +242,7 @@ test('page requests: a declaration counts only when it is the same app, not anot
     assert.equal(ready(d), false);
     assert.deepEqual(d.pages, before.pages);
     assert.equal(env.fake.comments.length, 2);
-    assert.match(env.fake.comments[1].text, /请拒绝后重新提交[^]*「老」已经换成另一个应用/);
+    assert.match(env.fake.comments[1].text, /请重新提交[^]*「老」已经换成另一个应用/);
     assert.doesNotMatch(env.fake.comments[1].text, /库\.别的/);
   } finally { await env.close(); }
 });
@@ -284,6 +284,6 @@ test('page requests: pages shown inside a requested page are part of the request
     assert.match(got(env, big).data.problems.join(), /一张单最多 20 张报表，连同嵌入的共有 24 张/);
     // Cut when long, but never the verdict and the reminder at its top.
     const long = findings({ ...d, problems: Array.from({ length: 200 }, (_, i) => `问题 ${i} ${'长'.repeat(40)}`) });
-    assert.match(long, /^【Amber 检查】[^\n]*请拒绝后重新提交。\n注意：直接写在网页里的数据[^\n]*\n\n问题：\n- 问题 0 [^]*后面的省略）$/);
+    assert.match(long, /^【Amber 检查】[^\n]*请重新提交。\n注意：直接写在网页里的数据[^\n]*\n\n问题：\n- 问题 0 [^]*后面的省略）$/);
   } finally { await env.close(); }
 });

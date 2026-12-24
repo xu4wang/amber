@@ -90,6 +90,7 @@ export class PageRequests {
 
   /** Feishu does not push approval changes over the long connection, so Amber looks: new requests, and open ones. */
   async poll(now = Date.now()): Promise<void> {
+    this.store.expirePageRequests(now - LOOKBACK_MS);   // no longer looked at, so no longer to be acted on
     const codes = new Set(this.store.openPageRequests(now - LOOKBACK_MS));   // approved ones too: they can still be taken back
     let token: string | undefined;
     for (let i = 0; i < 50; i++) {
@@ -128,7 +129,7 @@ export class PageRequests {
     }
     if (!row.data.problems.length && (row.status === PAGE_REQUEST_OPEN || row.status === 'APPROVED')) row = this.corrected(row);
     if (row.status === PAGE_REQUEST_OPEN && !row.data.problems.length && !ready(row.data)) row = this.declaredSince(row);
-    if (this.cfg.commentAs && !row.commentedAt && row.status === PAGE_REQUEST_OPEN) {
+    if (this.cfg.commentAs && !row.commentedAt && (row.status === PAGE_REQUEST_OPEN || (row.status === 'APPROVED' && row.data.problems.length))) {
       const text = findings(row.data);
       // A post that timed out may have arrived: what is on the approval counts, not what Amber remembers.
       const there = (d.comment_list ?? []).some((c: any) => c?.open_id === this.cfg.commentAs && String(c?.comment ?? '').trim() === text);
@@ -275,7 +276,7 @@ const short = (s: string) => { const t = s.replace(/\s+/g, ' ').trim(); return t
 /** The comment on the approval: what was found, for the people deciding. */
 export function findings(d: PageRequestData): string {
   const lines: string[] = [];
-  if (d.problems.length) lines.push('【Amber 检查】这张单不能按现在填的内容处理，请拒绝后重新提交。');
+  if (d.problems.length) lines.push('【Amber 检查】这张单不能按现在的内容处理，请重新提交。');
   else if (!ready(d)) lines.push('【Amber 检查】暂时不能办理：有应用没有声明用到的表，请报表创建人补上声明。补好后会自动更新检查结果，不用重新提交。');
   else lines.push('【Amber 检查】报表和人员都已核对。');
   // Amber cannot tell what a page carries in its own files, so this is said of every page, where a long comment is not cut.
