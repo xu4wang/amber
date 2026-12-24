@@ -1126,7 +1126,7 @@ function pagePane({ pg, scope }, part = 'info') {
 function requestBox(pg) {
   return `<div class="pg-request"><p>加人要走飞书审批，通过后 Amber 自动加上。去掉人直接在上面取消勾选，再点保存。</p>
     ${pg.unreviewed.length ? `<p class="pg-warn">应用${pg.unreviewed.map(n => `「${esc(n)}」`).join('、')}还没有审核，审核通过后才能加人。${pg.mine ? ' <button type="button" class="btn small" data-pg-review="1">提交审核</button>' : ''}</p>` : ''}
-    <p>报表名称：<code>${esc(pg.requestName)}</code> <button type="button" class="btn small" data-pg-copy="${esc(pg.requestName)}">复制</button>　<a class="btn small primary" href="${esc(pg.requestUrl)}" target="_blank" rel="noopener noreferrer">去飞书提审批</a></p></div>`;
+    <p style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">报表名称：<code>${esc(pg.requestName)}</code> <button type="button" class="btn small" data-pg-copy="${esc(pg.requestName)}">复制</button><a class="btn small primary" style="display:inline-flex;align-items:center" href="${esc(pg.requestUrl)}" target="_blank" rel="noopener noreferrer">去飞书提审批</a></p></div>`;
 }
 
 // 指定的人: who is chosen (union_id → name), and the page's group members as quick picks.
