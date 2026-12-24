@@ -174,7 +174,7 @@ test('page requests: once the creator declares what an app needs, the same reque
     await activate(env, app('老', { stock: { calls: 1 } }), env.bob);
     setServices(SERVICES as any);
     await activate(env, app('甲', { stock: { calls: 1, requires: ['库.商户'] } }), env.bob);
-    page(env, 'p1', 'old', ['老']); page(env, 'p2', 'new', ['甲']);
+    page(env, 'p1', 'old', ['老', '甲']); page(env, 'p2', 'new', ['甲']);
     const id = ask(env, env.bob, 'old，new', [env.carol]);
     await poll(env); await poll(env);
     assert.equal(ready(got(env, id).data), false);
@@ -185,8 +185,16 @@ test('page requests: once the creator declares what an app needs, the same reque
     await poll(env); await poll(env);
     const d = got(env, id).data;
     assert.ok(ready(d));
-    assert.deepEqual(d.pages.map(p => p.requires.stock), [['库.交易'], ['库.商户']], 'what was complete stays as it was');
+    assert.deepEqual(d.pages.map(p => p.requires.stock), [['库.商户', '库.交易'], ['库.商户']], 'what was declared stays as it was, on the same page too');
     assert.equal(env.fake.comments.length, 2);
-    assert.match(env.fake.comments[1].text, /都已核对[^]*用到的表：库\.交易/);
+    assert.match(env.fake.comments[1].text, /都已核对[^]*用到的表：库\.商户、库\.交易/);
+    // The same words from someone else are not Amber's comment.
+    const other = ask(env, env.bob, 'new', [env.carol]);
+    env.fake.commentFails = true;
+    await poll(env);
+    env.fake.comments.push({ instance: other, as: 'ou_carol', text: findings(got(env, other).data) });
+    env.fake.commentFails = false;
+    await poll(env);
+    assert.deepEqual(env.fake.comments.filter(c => c.instance === other).map(c => c.as), ['ou_carol', 'ou_alice']);
   } finally { await env.close(); }
 });

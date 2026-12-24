@@ -89,7 +89,7 @@ export class PageRequests {
       if (!d.has_more || !d.page_token) break;
       token = d.page_token;
     }
-    for (const c of codes) await this.sync(c).catch(e => log('request not read, will retry', c, (e as Error).message));
+    for (const c of codes) await this.sync(c).catch(e => log('request not finished, will retry', c, (e as Error).message));
   }
 
   /** Reads one request from Feishu. One at a time per request: a slow read and the next poll must not both record it. */
@@ -121,21 +121,28 @@ export class PageRequests {
     if (this.cfg.commentAs && !row.commentedAt && row.status === PAGE_REQUEST_OPEN) {
       const text = findings(row.data);
       // A post that timed out may have arrived: what is on the approval counts, not what Amber remembers.
-      const there = (d.comment_list ?? []).some((c: any) => String(c?.comment ?? '').trim() === text);
+      const there = (d.comment_list ?? []).some((c: any) => c?.open_id === this.cfg.commentAs && String(c?.comment ?? '').trim() === text);
       if (!there) await this.req('POST', `/open-apis/approval/v4/instances/${encodeURIComponent(instance)}/comments`, { user_id_type: 'open_id', user_id: this.cfg.commentAs }, { content: JSON.stringify({ text, files: [] }) });
       this.store.setPageRequestCommented(instance);
     }
   }
 
-  /** The creator was asked to declare what an app needs. Pages that were complete stay as recorded; the others are
-   *  replaced once complete, and the new findings are posted. */
+  /** The creator was asked to declare what an app needs. Only those apps are read again: what the others declared stays as
+   *  recorded, whatever they have become. A page is updated once none of its apps is missing, and the new findings are posted. */
   private declaredSince(row: PageRequestRow): PageRequestRow {
     let changed = false;
     const pages = row.data.pages.map(p => {
       const now = p.undeclared.length ? this.store.getPage(p.id) : undefined;
       if (now?.status !== 'active') return p;
-      const problems: string[] = [], next = this.describe(now, problems);
-      if (problems.length || next.undeclared.length) return p;
+      const next: RequestedPage = { ...p, apps: [...p.apps], requires: { ...p.requires }, undeclared: [] };
+      for (const u of p.undeclared) {
+        let c: CommandRow;
+        try { c = this.deps.resolveApp(now, u.app); } catch { return p; }
+        const use = c.script.services?.[u.service];
+        if (use && !use.requires) return p;
+        if (use?.requires) next.requires[u.service] = [...new Set([...(next.requires[u.service] ?? []), ...use.requires])];
+        next.apps = next.apps.map(a => a.commandId === u.commandId ? { name: c.name, commandId: c.id, specHash: c.specHash } : a);
+      }
       changed = true;
       return next;
     });

@@ -154,7 +154,7 @@ export class FakeFeishu {
     if ((m = /^\/open-apis\/approval\/v4\/instances\/([^/]+)$/.exec(url))) {
       const a = this.approvals.get(m[1]);
       if (!a) this.fail(1390001, 'no instance');
-      return { data: { approval_code: a.approvalCode, status: a.status, task_list: a.tasks, comment_list: this.comments.filter(c => c.instance === m![1]).map(c => ({ comment: c.text })), start_time: '1000', form: a.form, open_id: a.openId, reverted: a.reverted } };
+      return { data: { approval_code: a.approvalCode, status: a.status, task_list: a.tasks, comment_list: this.comments.filter(c => c.instance === m![1]).map(c => ({ comment: c.text, open_id: c.as })), start_time: '1000', form: a.form, open_id: a.openId, reverted: a.reverted } };
     }
     if (method === 'GET' && url === '/open-apis/approval/v4/instances') {
       const all = [...this.approvals].filter(([, a]) => a.approvalCode === params.approval_code).map(([c]) => c), at = Number(params.page_token ?? 0);

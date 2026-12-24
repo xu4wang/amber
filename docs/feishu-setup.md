@@ -29,6 +29,7 @@ Amber 需要一个**自建应用**，通过它来收消息、发卡片、查用�
 | | `contact:user.employee:readonly` | 读取办公城市（参数可以默认取「执行人的办公城市」） |
 | 审批 | `approval:instance` | 发起审批、查询审批状态 |
 | | `approval:definition` | 读取审批定义 |
+| | `approval:instance.comment` | 可选：在「申请查看页面」的审批单里写检查结果（第 5 节的 `commentAs`） |
 | 知识库 | `wiki:node:create` | 在知识库里新建审核文档 |
 | | `wiki:space:retrieve` | 读取知识库空间 |
 | 文档 | `docx:document.block:convert` | 把 Markdown 转成文档内容 |
