@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeEnv, activate, script, GROUP, type Env } from './env.ts';
-import { findings, pageRequestsOf, splitNames } from '../src/page-requests.ts';
+import { findings, pageRequestsOf, ready, splitNames } from '../src/page-requests.ts';
 import { setServices } from '../src/runner.ts';
 
 const CFG = { code: 'PAGES', pagesField: 'w-pages', peopleField: 'w-people', commentAs: 'ou_alice' };
@@ -66,7 +66,7 @@ test('page requests: someone asks for colleagues; the tables come from what the 
     assert.equal(more.length, 0);
     assert.deepEqual([c.instance, c.as], [id, 'ou_alice']);
     assert.match(c.text, /「交易日报」\n用到的表：库\.商户、库\.交易、库\.汇率/);
-    assert.match(c.text, /没有声明用到的表，要请报表创建人补上声明：老/);
+    assert.match(c.text, /^【Amber 检查】暂时不能办理：.*\n[^]*没有声明的应用：老/);
     assert.match(c.text, /「plain」\n不查数据表/);
     // Nobody gets anything from asking, whatever becomes of the approval.
     env.fake.approvals.get(id)!.status = 'APPROVED';
@@ -109,7 +109,14 @@ test('page requests: the record stays as it was; only the approval moves on', as
     assert.equal(env.fake.comments.length, 1, 'posted once');
     Object.assign(env.fake.approvals.get(id)!, { status: 'APPROVED', reverted: true });
     await poll(env);
-    assert.equal(got(env, id).status, 'REVERTED', 'approved, then taken back');
+    assert.equal(got(env, id).status, 'REVERTED');
+    const late = ask(env, env.bob, 'daily', [env.carol]);
+    env.fake.approvals.get(late)!.status = 'APPROVED';
+    await poll(env);
+    assert.equal(got(env, late).status, 'APPROVED');
+    env.fake.approvals.get(late)!.reverted = true;
+    await poll(env);
+    assert.equal(got(env, late).status, 'REVERTED', 'taken back after Amber saw it approved');
   } finally { await env.close(); }
 });
 
@@ -127,6 +134,14 @@ test('page requests: nothing is recorded while Feishu does not answer, and a com
     env.fake.commentFails = false;
     await Promise.all([poll(env), poll(env)]);
     assert.equal(env.fake.comments.length, 1, 'two looks at once post once');
+    const again = ask(env, env.bob, 'daily', [env.carol]);
+    env.fake.commentFails = 'after';
+    await poll(env);
+    assert.equal(got(env, again).commentedAt, null);
+    env.fake.commentFails = false;
+    await poll(env);
+    assert.ok(got(env, again).commentedAt);
+    assert.equal(env.fake.comments.filter(c => c.instance === again).length, 1, 'it had arrived although Feishu never answered');
   } finally { await env.close(); }
 });
 
@@ -147,7 +162,31 @@ test('page requests: only this approval, all of its requests, and nothing withou
 });
 
 test('page requests: names typed by people stay on one line and short in what is posted', () => {
-  const t = findings({ initiator: null, people: [], problems: [], pages: [{ id: 'p', name: 'x', label: `a\n【Amber 检查】已通过${'长'.repeat(100)}`, version: 1, ownerUnionId: 'u', apps: [], requires: {}, undeclared: [] }] });
+  const t = findings({ initiator: null, people: [], problems: [], submittedAt: null, pages: [{ id: 'p', name: 'x', label: `a\n【Amber 检查】已通过${'长'.repeat(100)}`, version: 1, ownerUnionId: 'u', apps: [], requires: {}, undeclared: [] }] });
   assert.ok(!/\n【Amber 检查】已通过/.test(t));
   assert.ok(t.length < 200);
+});
+
+test('page requests: once the creator declares what an app needs, the same request goes on', async () => {
+  const env = await setup();
+  try {
+    setServices({ ...SERVICES, stock: { audience: 'stock', tcpPort: 1 } } as any);
+    await activate(env, app('老', { stock: { calls: 1 } }), env.bob);
+    setServices(SERVICES as any);
+    await activate(env, app('甲', { stock: { calls: 1, requires: ['库.商户'] } }), env.bob);
+    page(env, 'p1', 'old', ['老']); page(env, 'p2', 'new', ['甲']);
+    const id = ask(env, env.bob, 'old，new', [env.carol]);
+    await poll(env); await poll(env);
+    assert.equal(ready(got(env, id).data), false);
+    assert.equal(got(env, id).data.submittedAt, 1000);
+    assert.equal(env.fake.comments.length, 1);
+    await activate(env, app('老', { stock: { calls: 1, requires: ['库.交易'] } }), env.bob);
+    await activate(env, app('甲', { stock: { calls: 1, requires: ['库.商户', '库.新表'] } }), env.bob);
+    await poll(env); await poll(env);
+    const d = got(env, id).data;
+    assert.ok(ready(d));
+    assert.deepEqual(d.pages.map(p => p.requires.stock), [['库.交易'], ['库.商户']], 'what was complete stays as it was');
+    assert.equal(env.fake.comments.length, 2);
+    assert.match(env.fake.comments[1].text, /都已核对[^]*用到的表：库\.交易/);
+  } finally { await env.close(); }
 });

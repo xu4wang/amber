@@ -22,7 +22,7 @@ export class FakeFeishu {
   approvalFails = false;
   sendFails = false;
   contactFails = false;
-  commentFails = false;
+  commentFails: boolean | 'after' = false;   // 'after': it arrives, but the answer does not
   comments: { instance: string; as: string; text: string }[] = [];
 
   id(prefix: string): string { return `${prefix}_${(++this.n).toString().padStart(6, '0')}`; }
@@ -154,15 +154,16 @@ export class FakeFeishu {
     if ((m = /^\/open-apis\/approval\/v4\/instances\/([^/]+)$/.exec(url))) {
       const a = this.approvals.get(m[1]);
       if (!a) this.fail(1390001, 'no instance');
-      return { data: { approval_code: a.approvalCode, status: a.status, task_list: a.tasks, comment_list: [], form: a.form, open_id: a.openId, reverted: a.reverted } };
+      return { data: { approval_code: a.approvalCode, status: a.status, task_list: a.tasks, comment_list: this.comments.filter(c => c.instance === m![1]).map(c => ({ comment: c.text })), start_time: '1000', form: a.form, open_id: a.openId, reverted: a.reverted } };
     }
     if (method === 'GET' && url === '/open-apis/approval/v4/instances') {
       const all = [...this.approvals].filter(([, a]) => a.approvalCode === params.approval_code).map(([c]) => c), at = Number(params.page_token ?? 0);
       return { data: { instance_code_list: all.slice(at, at + 2), has_more: at + 2 < all.length, page_token: String(at + 2) } };   // two at a time, so paging is exercised
     }
     if (method === 'POST' && (m = /^\/open-apis\/approval\/v4\/instances\/([^/]+)\/comments$/.exec(url))) {
-      if (this.commentFails) this.fail(1390001, 'comment failed');
+      if (this.commentFails === true) this.fail(1390001, 'comment failed');
       this.comments.push({ instance: m[1], as: params.user_id, text: JSON.parse(data.content).text });
+      if (this.commentFails) this.fail(0, 'timeout');
       return { data: { comment_id: this.id('cmt') } };
     }
     throw new Error(`fake feishu: unhandled ${method} ${url}`);

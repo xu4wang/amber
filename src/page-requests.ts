@@ -1,7 +1,7 @@
 // Requests to open pages, made in a Feishu approval of their own (config `pageRequests`). Anyone may ask, for themselves or
 // for others: the approval goes to the asker's own approvers, so Amber does not check who asks. Amber reads each request from Feishu, finds the pages it names and what
 // their apps need from services (`requires`), and keeps that as it was when the request came in: later steps go by this
-// record, not by what the pages have become. Nothing here gives anyone access.
+// record, not by what the pages have become. Only apps that declared nothing are looked at again, until their creator has. Nothing here gives anyone access.
 import type * as lark from '@larksuiteoapi/node-sdk';
 import type { CommandRow, PageRow, Store } from './db.ts';
 
@@ -28,11 +28,15 @@ export interface PageRequestData {
   pages: RequestedPage[];
   /** Why the request cannot go on as filled in; it has to be submitted again. */
   problems: string[];
+  /** When it was handed in, by Feishu's clock. Amber reads it up to a minute later (longer after downtime). */
+  submittedAt: number | null;
 }
 export interface PageRequestRow { instance: string; status: string; data: PageRequestData; commentedAt: number | null; createdAt: number; updatedAt: number }
 
 export const PAGE_REQUEST_OPEN = 'PENDING';
 const MAX_PAGES = 20, MAX_PEOPLE = 50;
+/** Whether it can be acted on at all: read in full, and every app says what it needs. */
+export const ready = (d: PageRequestData): boolean => !d.problems.length && !d.pages.some(p => p.undeclared.length);
 /** How far back requests are looked for: long enough to catch up after Amber was down over a long weekend. */
 const LOOKBACK_MS = 7 * 24 * 3600_000;
 const COMMENT_MAX = 3000;
@@ -77,7 +81,7 @@ export class PageRequests {
 
   /** Feishu does not push approval changes over the long connection, so Amber looks: new requests, and open ones. */
   async poll(now = Date.now()): Promise<void> {
-    const codes = new Set(this.store.openPageRequests());
+    const codes = new Set(this.store.openPageRequests(now - LOOKBACK_MS));   // approved ones too: they can still be taken back
     let token: string | undefined;
     for (let i = 0; i < 50; i++) {
       const d = await this.req('GET', '/open-apis/approval/v4/instances', { approval_code: this.cfg.code, start_time: String(now - LOOKBACK_MS), end_time: String(now), page_size: 100, ...(token ? { page_token: token } : {}) });
@@ -113,10 +117,33 @@ export class PageRequests {
       this.store.audit(null, 'page.request_status', { instance, from: row.status, to: status });
       row = { ...row, status };
     }
+    if (row.status === PAGE_REQUEST_OPEN && !row.data.problems.length && !ready(row.data)) row = this.declaredSince(row);
     if (this.cfg.commentAs && !row.commentedAt && row.status === PAGE_REQUEST_OPEN) {
-      await this.req('POST', `/open-apis/approval/v4/instances/${encodeURIComponent(instance)}/comments`, { user_id_type: 'open_id', user_id: this.cfg.commentAs }, { content: JSON.stringify({ text: findings(row.data), files: [] }) });
+      const text = findings(row.data);
+      // A post that timed out may have arrived: what is on the approval counts, not what Amber remembers.
+      const there = (d.comment_list ?? []).some((c: any) => String(c?.comment ?? '').trim() === text);
+      if (!there) await this.req('POST', `/open-apis/approval/v4/instances/${encodeURIComponent(instance)}/comments`, { user_id_type: 'open_id', user_id: this.cfg.commentAs }, { content: JSON.stringify({ text, files: [] }) });
       this.store.setPageRequestCommented(instance);
     }
+  }
+
+  /** The creator was asked to declare what an app needs. Pages that were complete stay as recorded; the others are
+   *  replaced once complete, and the new findings are posted. */
+  private declaredSince(row: PageRequestRow): PageRequestRow {
+    let changed = false;
+    const pages = row.data.pages.map(p => {
+      const now = p.undeclared.length ? this.store.getPage(p.id) : undefined;
+      if (now?.status !== 'active') return p;
+      const problems: string[] = [], next = this.describe(now, problems);
+      if (problems.length || next.undeclared.length) return p;
+      changed = true;
+      return next;
+    });
+    if (!changed) return row;
+    const data = { ...row.data, pages };
+    this.store.setPageRequestData(row.instance, data);
+    this.store.audit(null, 'page.request_declared', { instance: row.instance, pages: pages.map(p => ({ id: p.id, name: p.name, version: p.version })) });
+    return { ...row, data, commentedAt: null };
   }
 
   private async unionOf(openId: string): Promise<string> {
@@ -156,7 +183,7 @@ export class PageRequests {
         else if (!pages.some(p => p.id === hits[0].id)) pages.push(this.describe(hits[0], problems));
       }
     }
-    return { initiator, people, pages, problems };
+    return { initiator, people, pages, problems, submittedAt: Number(d.start_time) || null };
   }
 
   private describe(p: PageRow, problems: string[]): RequestedPage {
@@ -183,12 +210,13 @@ const short = (s: string) => { const t = s.replace(/\s+/g, ' ').trim(); return t
 export function findings(d: PageRequestData): string {
   const lines: string[] = [];
   if (d.problems.length) lines.push('【Amber 检查】这张单不能按现在填的内容处理，请拒绝后重新提交：', ...d.problems.map(p => `- ${p}`));
+  else if (!ready(d)) lines.push('【Amber 检查】暂时不能办理：有应用没有声明用到的表，请报表创建人补上声明。补好后会自动更新检查结果，不用重新提交。');
   else lines.push('【Amber 检查】报表和人员都已核对。');
   for (const p of d.pages) {
     const names = [...new Set(Object.values(p.requires).flat())];
     lines.push('', `报表「${short(p.label)}」`);
     if (names.length) lines.push(`用到的表：${names.join('、')}`);
-    if (p.undeclared.length) lines.push(`这些应用没有声明用到的表，要请报表创建人补上声明：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
+    if (p.undeclared.length) lines.push(`没有声明的应用：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
     if (!names.length && !p.undeclared.length) lines.push('不查数据表');
   }
   const text = lines.join('\n');

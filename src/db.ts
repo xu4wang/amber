@@ -1192,13 +1192,15 @@ export class Store {
     const r = this.db.prepare('SELECT * FROM page_requests WHERE instance = ?').get(instance) as Record<string, unknown> | undefined;
     return r && { instance: String(r.instance), status: String(r.status), data: JSON.parse(String(r.data_json)), commentedAt: r.commented_at == null ? null : Number(r.commented_at), createdAt: Number(r.created_at), updatedAt: Number(r.updated_at) };
   }
-  /** Still being approved. */
-  openPageRequests(): string[] { return (this.db.prepare(`SELECT instance FROM page_requests WHERE status = 'PENDING'`).all() as { instance: string }[]).map(r => r.instance); }
+  /** Still being approved, or approved since `since`. */
+  openPageRequests(since: number): string[] { return (this.db.prepare(`SELECT instance FROM page_requests WHERE status = 'PENDING' OR (status = 'APPROVED' AND updated_at >= ?)`).all(since) as { instance: string }[]).map(r => r.instance); }
   insertPageRequest(instance: string, status: string, data: PageRequestData): void {
     const now = Date.now();
     this.db.prepare('INSERT INTO page_requests (instance, status, data_json, created_at, updated_at) VALUES (?,?,?,?,?)').run(instance, status, JSON.stringify(data), now, now);
   }
   setPageRequestStatus(instance: string, status: string): void { this.db.prepare('UPDATE page_requests SET status = ?, updated_at = ? WHERE instance = ?').run(status, Date.now(), instance); }
+  /** New findings, not posted yet. */
+  setPageRequestData(instance: string, data: PageRequestData): void { this.db.prepare('UPDATE page_requests SET data_json = ?, commented_at = NULL, updated_at = ? WHERE instance = ?').run(JSON.stringify(data), Date.now(), instance); }
   setPageRequestCommented(instance: string): void { const now = Date.now(); this.db.prepare('UPDATE page_requests SET commented_at = ?, updated_at = ? WHERE instance = ?').run(now, now, instance); }
 
   // ---------- events and triggers
