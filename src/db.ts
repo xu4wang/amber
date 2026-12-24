@@ -113,8 +113,9 @@ export interface PageRow {
   createdAt: number; updatedAt: number;
 }
 export interface PageDev { version: number; apps: string[]; requestedBy: string; machine: string; at: number }
-/** `apps` is what the owner confirmed for that version; `by` null = an agent's content-only update. */
-export interface PageVersion { version: number; apps: PageApp[]; at: number; by: string | null; how: 'publish' | 'update' | 'rollback' }
+/** `apps` is what the owner confirmed for that version; `by` null = an agent's content-only update; `requestedBy` = the
+ *  agent that uploaded it (not known for pages from before versions were kept). */
+export interface PageVersion { version: number; apps: PageApp[]; at: number; by: string | null; how: 'publish' | 'update' | 'rollback'; requestedBy?: string }
 
 /** Usage of one page app: calls through it (runs) and opens of it. */
 export interface PageUsage { calls: number; ok: number; failed: number; callers: number; lastCallAt: number | null; opens: number; openers: number; lastOpenAt: number | null }

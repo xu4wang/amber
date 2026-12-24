@@ -419,6 +419,8 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         }
         const pv = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/versions$/.exec(url.pathname) : null;
         if (pv) return json(res, 200, { ok: true, ...deps.pages!.versions(pv[1], who.unionId) });
+        const pc = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/compare$/.exec(url.pathname) : null;
+        if (pc) return json(res, 200, { ok: true, ...deps.pages!.compare(pc[1], who.unionId, Number(url.searchParams.get('from')), Number(url.searchParams.get('to'))) });
         const pu = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/usage$/.exec(url.pathname) : null;
         if (pu) {
           // How a page is used: its creator and admins only (the same people who see who may open it).

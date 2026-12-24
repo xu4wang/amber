@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { diffFile, diffLines } from '../src/textdiff.ts';
 import { makeEnv, activate, script, urlButton, button, GROUP } from './env.ts';
 
 const file = (path: string, s: string) => ({ path, data: Buffer.from(s).toString('base64') });
@@ -105,7 +106,14 @@ test('page versions: a shared page is updated through a 开发版', async () => 
 
     // Going back: content, title and the apps confirmed for that version; and forward again.
     const h = JSON.parse((await get(bobC, `${api}/versions`)).text).history;
-    assert.deepEqual(h.map((x: any) => [x.title, x.how, x.live]), [['新看板', 'publish', true], ['看板', 'update', false], ['看板', 'publish', false]]);
+    assert.deepEqual(h.map((x: any) => [x.requestedBy, x.how, x.live]), [['TestBot', 'publish', true], ['TestBot', 'update', false], ['TestBot', 'publish', false]]);
+    const cmp = async (c: string, a: number, b: number) => { const x = await get(c, `${api}/compare?from=${a}&to=${b}`); return { status: x.status, ...JSON.parse(x.text) }; };
+    const d = await cmp(bobC, h[1].version, h[0].version);
+    assert.deepEqual(d.files.map((f: any) => [f.path, f.status, f.added, f.removed]), [['amber.json', 'changed', 1, 1], ['index.html', 'changed', 1, 1]]);
+    assert.deepEqual(d.files[1].hunks, [[{ t: '-', a: 1, s: 'v2' }, { t: '+', b: 1, s: 'v4' }]]);
+    assert.deepEqual((await cmp(bobC, h[0].version, h[0].version)).files, []);
+    assert.equal((await cmp(carolC, h[1].version, h[0].version)).status, 403, 'the owner only');
+    assert.equal((await cmp(bobC, 99, h[0].version)).status, 404);
     assert.deepEqual((await post(bobC, `${api}/rollback`, { version: h[1].version })).body, { ok: true, version: h[1].version, missing: [] });
     const back = await open(carolC, url);
     assert.deepEqual([back.html, back.tab], ['v2', '看板']);
@@ -141,4 +149,21 @@ test('page versions: ten are kept; pages from before start with the one they hav
     assert.equal(readdirSync(join(env.cfg.dataDir, 'pages', id)).length, 10, 'the files of the others are gone');
     assert.equal((await post(bobC, `${api}/rollback`, { version: 4 })).status, 404);
   } finally { await env.close(); }
+});
+
+test('page versions: line differences', () => {
+  const t = (a: string, b: string) => diffLines([...a], [...b]).map(l => l.t + l.s).join(' ');
+  assert.equal(t('abcd', 'abxd'), ' a  b -c +x  d');
+  assert.equal(t('', 'ab'), '+a +b');
+  assert.equal(t('abcabc', 'bcab'), '-a  b  c  a  b -c');
+  const long = Array.from({ length: 100 }, (_, i) => `l${i}`), b = [...long]; b[10] = 'x'; b[80] = 'y';
+  const f = diffFile('a.js', Buffer.from(long.join('\n')), Buffer.from(b.join('\n')))!;
+  assert.deepEqual([f.added, f.removed, f.hunks.length, f.hunks[0].length], [2, 2, 2, 8], 'only what is near a change');
+  assert.deepEqual(f.hunks[1].find(l => l.t === '+'), { t: '+', b: 81, s: 'y' });
+  assert.equal(diffFile('a.js', Buffer.from('x'), Buffer.from('x')), undefined);
+  assert.match(diffFile('a.png', Buffer.from('x'), Buffer.from('y'))!.note!, /不是文本/);
+  assert.equal(diffFile('a.css', undefined, Buffer.from('x\n'))!.status, 'added');
+  // Far too much changed to line up: still answers, as replaced.
+  const big = (c: string) => Buffer.from(Array.from({ length: 3000 }, (_, i) => c + i).join('\n'));
+  assert.equal(diffFile('a.js', big('a'), big('b'))!.removed, 3000);
 });
