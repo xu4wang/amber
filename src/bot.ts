@@ -1269,6 +1269,10 @@ export class AmberBot {
         if (!r.ok || !r.row) return { toast: { type: 'error', content: r.message } };
         return raw(executorDecidedCard(r.row, (await this.nameOf(caller.unionId)) ?? '管理员'));
       }
+      if (value.a === 'preq_ok' && this.pageRequests) {
+        this.pageRequests.confirm(String(value.i), caller, String(value.l));
+        return raw(closedCard('已确认', 'green', '约 1 分钟内把人加进报表名单，Amber 会通知发起人和看报表的人。'));
+      }
       if (value.a === 'preq_stop' && this.pageRequests) {
         this.pageRequests.stop(String(value.i), caller, this.isAdmin(caller.unionId));
         return raw(closedCard('报表审批已停止', 'grey', '不会把人加进报表名单，Amber 会告诉发起人。审批单还在飞书里，可以在那里拒绝或办理，都不会再加人。'));

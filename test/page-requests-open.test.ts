@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { makeEnv, activate, script, GROUP, type Env } from './env.ts';
+import { makeEnv, activate, script, button, GROUP, type Env } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
 import { pageRequestsOf, workingHours } from '../src/page-requests.ts';
 
@@ -85,6 +85,36 @@ test('page requests: nobody is added when it was stopped, has problems or skippe
     Object.assign(env.fake.approvals.get(skipped)!, { status: 'APPROVED', tasks: [] }); await poll(env); await poll(env);
     assert.equal(heard(env, env.bob, /没有经过管理员办理/).length, 1);
     assert.deepEqual(members(env, 'aaaaaaa1'), ['owner', []]);
+  } finally { await env.close(); }
+});
+
+test('page requests: finished without the list, or only handed on, nobody is added until it is confirmed', async () => {
+  const env = await setup();
+  try {
+    await daily(env);
+    const moved = ask(env, 'daily', [env.carol]); turn(env, moved); await poll(env);
+    turn(env, moved, 'TRANSFERRED'); env.fake.approvals.get(moved)!.status = 'APPROVED'; await poll(env);
+    assert.equal(heard(env, env.bob, /没有经过管理员办理/).length, 1);
+    // Amber first sees it when it is over.
+    const id = ask(env, 'daily', [env.carol]); handled(env, id); await poll(env); await poll(env);
+    assert.deepEqual(members(env, 'aaaaaaa1'), ['owner', []]);
+    const cards = heard(env, env.alice, /等你核对清单/); assert.equal(cards.length, 1);
+    const ok = button(cards[0].card, 'preq_ok')!;
+    assert.match(JSON.stringify(await env.click(env.carol, cards[0].id, ok)), /只有办理这张单的管理员/);
+    assert.match(JSON.stringify(await env.click(env.alice, cards[0].id, { ...ok, l: 'other' })), /清单已经变了/);
+    assert.match(JSON.stringify(await env.click(env.alice, cards[0].id, ok)), /已确认/);
+    await poll(env);
+    assert.deepEqual(members(env, 'aaaaaaa1'), ['people', ['on_carol']]);
+  } finally { await env.close(); }
+});
+
+test('page requests: people chosen from the group lose the page with the group, whatever is saved', async () => {
+  const env = await setup();
+  try {
+    const { pages } = env.amber.bot; env.fake.chats.get(GROUP)!.members.add('on_carol');
+    page(env, 'aaaaaaa1', 'daily', [], { access: 'members', members: ['on_carol'] });
+    await pages.setAccess('aaaaaaa1', { unionId: 'on_bob' }, 'people', ['on_carol']);
+    assert.deepEqual(members(env, 'aaaaaaa1'), ['members', ['on_carol']]);
   } finally { await env.close(); }
 });
 

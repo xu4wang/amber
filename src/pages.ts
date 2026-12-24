@@ -830,7 +830,8 @@ export class PageService {
     const list = Array.isArray(members) ? [...new Set(members.map(String).filter(u => /^on_[A-Za-z0-9]+$/.test(u) && u !== p.ownerUnionId))].slice(0, MAX_MEMBERS) : [];
     if (chosen && !list.length) throw new AmberError('bad_request', '请至少选一个人');
     // People added to a page the whole group may open stay (or are taken off here).
-    const to = access as PageAccess, who = chosen ? list : access === 'group' && p.access === 'group' ? p.members.filter(u => list.includes(u)) : [];
+    // Turned into 'people', those who leave the group would keep the page: nobody approved that.
+    const to = this.requestUrl && p.access === 'members' && access === 'people' ? 'members' : access as PageAccess, who = chosen ? list : access === 'group' && p.access === 'group' ? p.members.filter(u => list.includes(u)) : [];
     if (this.requestUrl && chosen) {
       for (const u of who) if (!(await this.canView(p, u))) throw new AmberError('needs_request', '加人要先提交飞书审批，通过后 Amber 自动加上');
       const now = this.store.getPage(id)!;
@@ -875,7 +876,9 @@ export class PageService {
       for (const u of p.access === 'owner' ? [] : p.members) if (p.access !== 'members' || await this.canView(p, u)) kept.push(u);
       const members = [...new Set([...kept, ...add])];
       if (members.length > MAX_MEMBERS) return { why: `报表「${this.label(p)}」的名单最多 ${MAX_MEMBERS} 人`, wait: false };
-      if (add.length) plan.push({ p, access: p.access === 'group' ? 'group' : 'people', members });
+      // 'members' stays as it is while everyone added is in the group: those who leave it lose the page.
+      const inGroup = p.access === 'members' && (await Promise.all(add.map(u => this.canView({ ...p, members }, u)))).every(Boolean);
+      if (add.length) plan.push({ p, access: p.access === 'group' ? 'group' : inGroup ? 'members' : 'people', members });
     }
     this.store.atomically(() => {
       if (!by.still()) return;
