@@ -547,12 +547,11 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           deps.triggers.change(m[1], who.unionId, m[2] as 'pause' | 'resume' | 'delete');
           return json(res, 200, { ok: true });
         }
-        if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|delete|folder|center|publish|discard|rollback)$/.exec(url.pathname))) {
+        if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|delete|folder|center|publish|rollback)$/.exec(url.pathname))) {
           const id = m[1];
           if (m[2] === 'access') { const p = deps.pages.setAccess(id, who.unionId, body.access, body.members); return json(res, 200, { ok: true, access: p.access, members: p.members }); }
           if (m[2] === 'delete') { deps.pages.remove(id, who.unionId, deps.isAdmin(who.unionId)); return json(res, 200, { ok: true }); }
           if (m[2] === 'publish') { const p = await deps.pages.publishDev(id, { unionId: who.unionId, openId: who.openId ?? undefined }, Number(body.version)); return json(res, 200, { ok: true, version: p.version }); }
-          if (m[2] === 'discard') { deps.pages.discardDev(id, who.unionId, Number(body.version)); return json(res, 200, { ok: true }); }
           if (m[2] === 'rollback') return json(res, 200, { ok: true, ...deps.pages.rollback(id, who.unionId, Number(body.version)) });
           if (m[2] === 'folder') return json(res, 200, { ok: true, folder: deps.pages.setFolder(id, who.unionId, deps.isAdmin(who.unionId), body.folder) });
           if (m[2] === 'center') return json(res, 200, { ok: true, folder: deps.pages.setCenter(id, who.unionId, deps.isAdmin(who.unionId), body.folder) });

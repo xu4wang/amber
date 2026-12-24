@@ -2,7 +2,7 @@
 // last ten live versions are kept to go back to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { diffFile, diffLines } from '../src/textdiff.ts';
 import { makeEnv, activate, script, urlButton, button, GROUP } from './env.ts';
@@ -71,7 +71,7 @@ test('page versions: a shared page is updated through a 开发版', async () => 
     assert.equal((await post(carolC, `${api}/run`, { app: '查数', dev: true })).status, 403);
     assert.equal((await post(carolC, `${api}/run`, { app: '新应用', dev: true, allowNew: true })).status, 403);
     assert.equal((await get(carolC, `${api}/versions`)).status, 403);
-    for (const op of ['publish', 'discard', 'rollback']) assert.equal((await post(carolC, `${api}/${op}`, { version: op === 'rollback' ? 1 : r.version })).status, 403, op);
+    for (const op of ['publish', 'rollback']) assert.equal((await post(carolC, `${api}/${op}`, { version: op === 'rollback' ? 1 : r.version })).status, 403, op);
     const ov = async (c: string) => JSON.parse((await get(c, '/web/api/overview')).text).groups.find((g: any) => g.chatId === GROUP).pages[0];
     assert.equal((await ov(bobC)).hasDev, true);
     assert.equal((await ov(carolC)).hasDev, false);
@@ -100,9 +100,6 @@ test('page versions: a shared page is updated through a 开发版', async () => 
     r = await publish('v5', { apps: ['没有的应用'] });
     assert.match((await post(bobC, `${api}/publish`, { version: r.version })).body.message, /没有的应用/);
     assert.equal((await open(carolC, url)).html, 'v4');
-    assert.equal((await post(bobC, `${api}/discard`, { version: r.version })).body.ok, true);
-    assert.equal(p().dev, null);
-    assert.ok(!existsSync(join(env.cfg.dataDir, 'pages', id, `v${r.version}`)));
 
     // Going back: content, title and the apps confirmed for that version; and forward again.
     const h = JSON.parse((await get(bobC, `${api}/versions`)).text).history;
@@ -125,7 +122,7 @@ test('page versions: a shared page is updated through a 开发版', async () => 
     assert.equal((await open(bobC, dev)).html, 'v6', 'the 开发版 is kept');
     assert.equal((await post(bobC, `${api}/rollback`, { version: r.version })).status, 404, 'a 开发版 was never live');
     const actions = env.amber.store.listAudit({ prefixes: ['page.'], limit: 100 }).map(a => a.action);
-    for (const a of ['page.dev_save', 'page.publish', 'page.dev_discard', 'page.rollback']) assert.ok(actions.includes(a), a);
+    for (const a of ['page.dev_save', 'page.publish', 'page.rollback']) assert.ok(actions.includes(a), a);
   } finally { await env.close(); }
 });
 

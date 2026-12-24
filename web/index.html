@@ -998,7 +998,7 @@ const AUDIT_LABEL = {
   'config.delete': '删除配置项', 'config.drop_all': '删除全部配置项', 'secret.delete': '删除密钥', 'request.cancel': '取消确认请求',
   'review.feishu_check_failed': '飞书审批状态查询失败', 'schedule.missed': '定时任务错过（Amber 未运行）', 'web.logout_all': '退出所有网站登录',
   'trigger.request': '请求新建触发器', 'trigger.create': '新建触发器', 'trigger.cancel': '取消新建触发器', 'trigger.pause': '暂停触发器', 'trigger.resume': '恢复触发器', 'trigger.delete': '删除触发器', 'trigger.deliver_failed': '触发器通知发送失败',
-  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.dev_save': '保存页面开发版', 'page.dev_discard': '丢弃页面开发版', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
+  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.dev_save': '保存页面开发版', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
   'startup.seed': '首次启动写入默认设置', 'startup.interrupted_runs': '重启时标记中断的执行', 'startup.unrunnable': '发现不能执行的应用',
 };
 let AUDIT = { rows: [], cat: '', q: '', chat: '', trigger: '', done: false, categories: [], chats: [] };
@@ -1222,7 +1222,7 @@ function pageUsageLine(u) {
   if (!u || (!u.calls && !u.opens)) return '<p class="note">还没有人通过这个页面调用应用，也没有打开记录。</p>';
   return `<p>调用 <b>${u.calls}</b> 次（成功 ${u.ok}，失败 ${u.failed}），${u.callers} 人调用过${u.lastCallAt ? `，最近一次 ${fmtTime(u.lastCallAt)}` : ''}。<br>打开 <b>${u.opens}</b> 次，${u.openers} 人打开过${u.lastOpenAt ? `，最近一次 ${fmtTime(u.lastOpenAt)}` : ''}。</p>`;
 }
-// The owner's versions: the 开发版 (open, publish, discard) and those that were live. Ticking one allows going back to it.
+// The owner's versions: the 开发版 and those that were live. Ticking one allows going back to it.
 let VERS = null;
 async function loadPageVersions(pg) {
   const r = await fetch(`/web/api/pages/${pg.id}/versions`).then(x => x.json()).catch(() => ({ ok: false }));
@@ -1240,7 +1240,7 @@ function drawVersions() {
   const many = verList().length > 1;
   document.getElementById('pg-versions').innerHTML = `<h3>版本历史</h3><div style="overflow-x:auto"><table class="pg-vers"><thead><tr><th></th><th>版本</th><th>提交人</th><th>方式</th><th>时间</th><th>操作</th></tr></thead><tbody>
     ${verList().map(v => `<tr><td>${v.dev || v.live ? '' : `<input type="checkbox" data-pgv-pick="${v.version}" aria-label="选中 V${v.version}">`}</td><td><b>${verName(v)}</b></td><td>${esc(v.requestedBy || '--')}</td><td>${v.dev ? '未发布' : VER_HOW[v.how] || ''}</td><td>${fmtTime(v.at)}</td>
-      <td class="ops">${v.dev ? act('open', v.version, '打开') + act('publish', v.version, '发布') + act('discard', v.version, '丢弃') : v.live ? '' : act('rollback', v.version, '回滚', '先勾选这个版本')}${many ? act('compare', v.version, '对比') : ''}</td></tr>`).join('')}
+      <td class="ops">${act('rollback', v.version, '回滚', v.dev ? '还没有发布过，不能回滚' : v.live ? '现在用的就是这个版本' : '先勾选这个版本')}${many ? act('compare', v.version, '对比') : ''}</td></tr>`).join('')}
     </tbody></table></div><p class="note">勾选一个版本后可以回滚。最多保留最近 10 个生效过的版本，回滚只换页面，不改应用和已经写入的数据。</p>`;
 }
 // What changed between two versions, file by file. Opened from a row: that version against the live one.
@@ -1261,7 +1261,6 @@ async function drawCompare(pg, from, to) {
     : '<p class="note">这两个版本的文件完全一样。</p>';
 }
 async function pageVersionDo(pg, op, version) {
-  if (op === 'open') { PGSEC = 'dev'; return select(SEL); }
   if (op === 'list') return drawVersions();
   if (op === 'compare') {
     // Older to newer: against the live version; the live one against the one before it.
@@ -1269,13 +1268,11 @@ async function pageVersionDo(pg, op, version) {
     const other = version !== live ? live : (VERS.history.find(h => !h.live) || VERS.dev).version;
     return drawCompare(pg, Math.min(version, other), Math.max(version, other));
   }
-  const q = op === 'publish' ? ['发布这个开发版？能打开这个页面的人都会看到这一版。', ...(VERS?.dev?.changes || [])].join('\n')
-    : op === 'discard' ? '丢弃这个开发版？丢弃后不能恢复，生产版不受影响。' : `回滚到 V${version}？能打开这个页面的人都会看到那一版。`;
-  if (!confirm(q)) return;
-  const r = await post(`/web/api/pages/${pg.id}/${op}`, { version }).catch(e => ({ ok: false, message: e.message }));
+  if (!confirm(`回滚到 V${version}？能打开这个页面的人都会看到那一版。`)) return;
+  const r = await post(`/web/api/pages/${pg.id}/rollback`, { version }).catch(e => ({ ok: false, message: e.message }));
   if (!r.ok) alert(r.message || '操作失败');
   else if (r.missing?.length) alert(`已回滚。这一版用到的应用现在不能用了：${r.missing.join('、')}`);
-  else toast({ publish: '已发布', discard: '已丢弃', rollback: '已回滚' }[op]);
+  else toast('已回滚');
   await reload(SEL);
 }
 // Published from the bar of a 开发版 open on the right: that frame goes to the published page by itself.
@@ -1591,6 +1588,7 @@ document.addEventListener('click', async ev => {
   if (verPick) {   // one at a time: 回滚 is on for the ticked one only
     document.querySelectorAll('[data-pgv-pick]').forEach(c => { if (c !== verPick) c.checked = false; });
     document.querySelectorAll('[data-pgv=rollback]').forEach(b => {
+      if (!document.querySelector(`[data-pgv-pick="${b.dataset.v}"]`)) return;   // the live one and the 开发版
       b.disabled = !(verPick.checked && b.dataset.v === verPick.dataset.pgvPick);
       b.title = b.disabled ? '先勾选这个版本' : '';
     });

@@ -332,14 +332,6 @@ export class PageService {
     return this.store.getPage(id)!;
   }
 
-  discardDev(id: string, actor: string, version: number): void {
-    const p = this.owned(id, actor);
-    if (p.dev?.version !== version) throw new AmberError('closed', '开发版已经变了，请刷新再操作');
-    this.store.updatePage(id, { dev: null });
-    this.prune(id);
-    this.store.audit(actor, 'page.dev_discard', { id, name: p.name, version });
-  }
-
   /** The owner goes back to a version that was live, with the apps confirmed for it. Returns those that are gone since. */
   rollback(id: string, actor: string, version: number): { version: number; missing: string[] } {
     const p = this.owned(id, actor);
