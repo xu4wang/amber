@@ -424,7 +424,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         const pv = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/versions$/.exec(url.pathname) : null;
         if (pv) return json(res, 200, { ok: true, ...deps.pages!.versions(pv[1], who.unionId) });
         const pc = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/compare$/.exec(url.pathname) : null;
-        if (pc) return json(res, 200, { ok: true, ...deps.pages!.compare(pc[1], who.unionId, Number(url.searchParams.get('from')), Number(url.searchParams.get('to'))) });
+        if (pc) return json(res, 200, { ok: true, ...deps.pages!.compare(pc[1], who.unionId, String(url.searchParams.get('from')), String(url.searchParams.get('to'))) });
         const pu = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/usage$/.exec(url.pathname) : null;
         if (pu) {
           // How a page is used: its creator and admins only (the same people who see who may open it).
@@ -524,7 +524,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         if (req.method === 'GET' && (m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/(versions|compare)$/.exec(url.pathname))) {
           const { cmd } = await target(store, deps, who.unionId, String(url.searchParams.get('scope') ?? ''), m[1], false, true);
           if (cmd.ownerUnionId !== who.unionId) throw new AmberError('forbidden', '只有应用的创建人可以看版本历史');
-          return json(res, 200, { ok: true, ...(m[2] === 'versions' ? deps.flow.versions(cmd) : deps.flow.compare(cmd, Number(url.searchParams.get('from')), Number(url.searchParams.get('to')))) });
+          return json(res, 200, { ok: true, ...(m[2] === 'versions' ? deps.flow.versions(cmd) : deps.flow.compare(cmd, String(url.searchParams.get('from')), String(url.searchParams.get('to')))) });
         }
         if (req.method !== 'POST') return json(res, 404, { ok: false, error: 'not_found' });
         // Cross-site request protection: JSON only (forces a CORS preflight, which is never granted) and same origin.
@@ -563,6 +563,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           if (m[2] === 'delete') { deps.pages.remove(id, who.unionId, deps.isAdmin(who.unionId)); return json(res, 200, { ok: true }); }
           if (m[2] === 'publish') { const r = await deps.pages.publishDev(id, { unionId: who.unionId, openId: who.openId ?? undefined }, Number(body.version), { submit: body.submit === true, apps: body.apps }); return json(res, 200, { ok: true, version: r.page.version, submitted: r.submitted }); }
           if (m[2] === 'edit') { deps.pages.edit(id, who.unionId, deps.isAdmin(who.unionId), body.title, body.description); return json(res, 200, { ok: true }); }
+          if (m[2] === 'rollback' && body.dev !== undefined) return json(res, 200, { ok: true, ...deps.pages.rollbackDev(id, who.unionId, Number(body.dev)) });
           if (m[2] === 'rollback') return json(res, 200, { ok: true, ...deps.pages.rollback(id, who.unionId, Number(body.version)) });
           if (m[2] === 'folder') return json(res, 200, { ok: true, folder: deps.pages.setFolder(id, who.unionId, deps.isAdmin(who.unionId), body.folder) });
           if (m[2] === 'center') return json(res, 200, { ok: true, folder: deps.pages.setCenter(id, who.unionId, deps.isAdmin(who.unionId), body.folder) });
@@ -675,8 +676,10 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         }
         // The creator's 开发版 (submitted for review, published once approved, dropped) and going back to an earlier version.
         if ((m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/(submit|golive|drop|rollback)$/.exec(url.pathname))) {
-          const t = await target(store, deps, who.unionId, String(body.scope ?? ''), m[1], false, m[2] !== 'rollback'), c = t.cmd;
+          const t = await target(store, deps, who.unionId, String(body.scope ?? ''), m[1], false, m[2] !== 'rollback' || body.dev !== undefined), c = t.cmd;
           if (c.ownerUnionId !== who.unionId) throw new AmberError('forbidden', '只有应用的创建人可以操作');
+          // The item on the screen stays: the live app, or — opened as its 开发版 — the one that is now in use.
+          if (m[2] === 'rollback' && body.dev !== undefined) { const d = deps.flow.rollbackDev(c, who.unionId, Number(body.dev)); return json(res, 200, { ok: true, dev: d.devNo, commandId: c.status === 'active' ? c.id : d.id }); }
           if (m[2] === 'rollback') { const r = await deps.flow.rollback(c, person, Number(body.version), body.submit === true); return json(res, 200, { ok: true, commandId: r.cmd.id, submitted: r.submitted }); }
           if (c.status !== 'dev') throw new AmberError('closed', c.status === 'pending' ? '这个版本正在审核' : '这个应用没有开发版，可能已经发布过了');
           if (m[2] === 'golive') { await deps.flow.goLiveTogether([c], who.unionId); return json(res, 200, { ok: true }); }
