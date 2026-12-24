@@ -66,7 +66,7 @@ test('page requests: someone asks for colleagues; the tables come from what the 
     assert.equal(more.length, 0);
     assert.deepEqual([c.instance, c.as], [id, 'ou_alice']);
     assert.match(c.text, /「交易日报」\n用到的表：库\.商户、库\.交易、库\.汇率/);
-    assert.match(c.text, /没有声明用到的表，还不能确定：老/);
+    assert.match(c.text, /没有声明用到的表，要请报表创建人补上声明：老/);
     assert.match(c.text, /「plain」\n不查数据表/);
     // Nobody gets anything from asking, whatever becomes of the approval.
     env.fake.approvals.get(id)!.status = 'APPROVED';

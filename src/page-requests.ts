@@ -188,7 +188,7 @@ export function findings(d: PageRequestData): string {
     const names = [...new Set(Object.values(p.requires).flat())];
     lines.push('', `报表「${short(p.label)}」`);
     if (names.length) lines.push(`用到的表：${names.join('、')}`);
-    if (p.undeclared.length) lines.push(`这些应用没有声明用到的表，还不能确定：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
+    if (p.undeclared.length) lines.push(`这些应用没有声明用到的表，要请报表创建人补上声明：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
     if (!names.length && !p.undeclared.length) lines.push('不查数据表');
   }
   const text = lines.join('\n');
