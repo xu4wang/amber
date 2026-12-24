@@ -51,7 +51,7 @@ test('page: 开发版s are kept, compared and gone back to; others see nothing o
     assert.equal(env.amber.store.getPage(id)!.dev, null);
     // A month is kept, ten at least, files included.
     const p = env.amber.store.getPage(id)!;
-    env.amber.store.updatePage(id, { devs: p.devs.map(x => ({ ...x, at: x.at - 31 * 86400_000 })) });
+    env.amber.store.setPageDevs(id, p.devs.map(x => ({ ...x, at: x.at - 31 * 86400_000 })));
     for (let i = 0; i < 9; i++) await publish(`n${i}`);
     assert.deepEqual((await devs()).map((x: any) => x[0]), [13, 12, 11, 10, 9, 8, 7, 6, 5, 4]);
     assert.equal(readdirSync(join(env.cfg.dataDir, 'pages', id)).length, new Set([...env.amber.store.getPage(id)!.devs, ...env.amber.store.getPage(id)!.history].map(x => x.version)).size);

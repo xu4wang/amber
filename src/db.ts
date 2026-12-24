@@ -1267,12 +1267,14 @@ export class Store {
       GROUP BY actor_union_id ORDER BY last DESC LIMIT ?`).all(pageId, limit) as Record<string, unknown>[])
       .map(r => ({ unionId: String(r.u), opens: Number(r.n), lastAt: Number(r.last) }));
   }
+  /** The 开发版s kept for the page (`dev`, the one in use, is set with updatePage). */
+  setPageDevs(id: string, devs: PageDev[]): void { this.db.prepare('UPDATE pages SET devs_json = ? WHERE id = ?').run(JSON.stringify(devs), id); }
   insertPage(p: Pick<PageRow, 'id' | 'name' | 'chatId' | 'chatType' | 'ownerUnionId' | 'ownerOpenId' | 'pending'>): void {
     const now = Date.now();
     this.db.prepare(`INSERT INTO pages (id, name, chat_id, chat_type, owner_union_id, owner_open_id, status, pending_json, created_at, updated_at) VALUES (?,?,?,?,?,?,'pending',?,?,?)`)
       .run(p.id, p.name, p.chatId, p.chatType, p.ownerUnionId, p.ownerOpenId, p.pending ? JSON.stringify(p.pending) : null, now, now);
   }
-  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'devs' | 'history' | 'release' | 'title' | 'description' | 'ownerOpenId'>>): void {
+  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'release' | 'title' | 'description' | 'ownerOpenId'>>): void {
     const cols: string[] = [], args: (string | number | null)[] = [];
     const set = (c: string, v: string | number | null) => { cols.push(`${c} = ?`); args.push(v); };
     if (f.access !== undefined) set('access', f.access);
@@ -1282,14 +1284,13 @@ export class Store {
     if (f.status !== undefined) set('status', f.status);
     if (f.pending !== undefined) set('pending_json', f.pending ? JSON.stringify(f.pending) : null);
     if (f.dev !== undefined) set('dev_json', f.dev ? JSON.stringify(f.dev) : null);
-    if (f.devs !== undefined) set('devs_json', JSON.stringify(f.devs));
     if (f.release !== undefined) set('release_json', f.release ? JSON.stringify(f.release) : null);
     if (f.history !== undefined) set('history_json', JSON.stringify(f.history));
     if (f.title !== undefined) set('title', f.title);
     if (f.description !== undefined) set('description', f.description);
     if (f.ownerOpenId !== undefined) set('owner_open_id', f.ownerOpenId);
     // Saving a 开发版 changes nothing for the people using the page.
-    if (Object.keys(f).some(k => k !== 'dev' && k !== 'devs' && k !== 'pending' && k !== 'release')) set('updated_at', Date.now());
+    if (Object.keys(f).some(k => k !== 'dev' && k !== 'pending' && k !== 'release')) set('updated_at', Date.now());
     this.db.prepare(`UPDATE pages SET ${cols.join(', ')} WHERE id = ?`).run(...args, id);
   }
 

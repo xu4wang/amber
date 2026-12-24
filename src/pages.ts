@@ -587,7 +587,8 @@ export class PageService {
       const version = this.nextVersion(existing);
       this.writeVersion(existing.id, version, files);
       const dev: PageDev = { n: Math.max(0, ...existing.devs.map(d => d.n)) + 1, version, apps, requestedBy: ctx.requestedBy, machine: ctx.machine, at: Date.now(), hash: this.hashOf(existing.id, version) };
-      this.store.updatePage(existing.id, { dev, devs: keptVersions([dev, ...existing.devs], d => d.at), pending: null });
+      this.store.updatePage(existing.id, { dev, pending: null });
+      this.store.setPageDevs(existing.id, keptVersions([dev, ...existing.devs], d => d.at));
       if (folder !== undefined && !this.inCenter(existing.id)) this.fileInChat(existing.chatId, existing.id, folder);
       this.prune(existing.id);
       this.store.audit(null, 'page.dev_save', { id: existing.id, name, version, apps, files: files.length, bytes, requestedBy: ctx.requestedBy, machine: ctx.machine, claimedUser: ctx.user.email });

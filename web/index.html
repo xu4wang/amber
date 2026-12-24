@@ -1015,6 +1015,7 @@ function hostsPane() {
 // The audit log (admins): who did what, newest first. Filter by category or text; 50 at a time.
 const AUDIT_LABEL = {
   'run.start': '开始执行', 'run.ok': '执行成功', 'run.failed': '执行失败', 'agent.run': 'agent 直接执行', 'identity.grant': '准备调用票据', 'identity.issue': '签发身份凭证', 'secret.use': '使用密钥',
+  'command.dev_rollback': '回滚应用的开发版', 'page.dev_rollback': '回滚页面的开发版',
   'request.create': '发起确认请求', 'draft.submit': '提交草稿', 'draft.claim': '认领并提交审核', 'draft.drop': '丢弃草稿', 'review.feishu_started': '发起飞书审批',
   'review.feishu_closed': '飞书审批结束', 'review.approve': '审核通过', 'review.reject': '审核驳回', 'command.active': '应用生效', 'command.replace': '新版本替换旧版本',
   'command.retire': '下线应用', 'operator.retire': '下线应用', 'operator.add_active': '添加应用', 'scope.promote': '设为全局', 'scope.demote': '取消全局',
@@ -1030,7 +1031,7 @@ const AUDIT_LABEL = {
   'config.delete': '删除配置项', 'config.drop_all': '删除全部配置项', 'secret.delete': '删除密钥', 'request.cancel': '取消确认请求',
   'review.feishu_check_failed': '飞书审批状态查询失败', 'schedule.missed': '定时任务错过（Amber 未运行）', 'web.logout_all': '退出所有网站登录',
   'trigger.request': '请求新建触发器', 'trigger.create': '新建触发器', 'trigger.cancel': '取消新建触发器', 'trigger.pause': '暂停触发器', 'trigger.resume': '恢复触发器', 'trigger.delete': '删除触发器', 'trigger.deliver_failed': '触发器通知发送失败',
-  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.edit': '编辑页面名称和说明', 'page.dev_save': '保存页面开发版', 'page.review_apps': '提交页面用到的应用审核', 'page.release_failed': '页面没有发布', 'command.approved': '审核通过，等待发布', 'command.rollback': '回滚应用', 'page.rollback': '回滚页面', 'command.dev_rollback': '回滚应用的开发版', 'page.dev_rollback': '回滚页面的开发版', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
+  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.edit': '编辑页面名称和说明', 'page.dev_save': '保存页面开发版', 'page.review_apps': '提交页面用到的应用审核', 'page.release_failed': '页面没有发布', 'command.approved': '审核通过，等待发布', 'command.rollback': '回滚应用', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
   'startup.seed': '首次启动写入默认设置', 'startup.interrupted_runs': '重启时标记中断的执行', 'startup.unrunnable': '发现不能执行的应用',
 };
 let AUDIT = { rows: [], cat: '', q: '', chat: '', trigger: '', done: false, categories: [], chats: [] };
