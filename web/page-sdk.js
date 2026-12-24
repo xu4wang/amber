@@ -379,23 +379,31 @@
     return m;
   };
   // A table or chart the page drew itself, in no module: it becomes one at the first click on it or on the blank around it.
-  const PLAIN = 'table,canvas,[_echarts_instance_],.vega-embed';
+  const PLAIN = 'table,canvas,svg,[_echarts_instance_],.vega-embed';
+  /** An <svg> is a chart when it is drawn large; the small ones are icons. */
+  const isPlain = x => { if (!x.matches(PLAIN)) return false; if (x.tagName !== 'svg') return true; const r = x.getBoundingClientRect(); return r.width >= 160 && r.height >= 80; };
+  const plainAbove = x => { let top = null; for (let n = x; n; n = n.parentElement) if (isPlain(n)) top = n; return top; };
+  const plainIn = n => [...n.querySelectorAll(PLAIN)].filter(x => isPlain(x) && plainAbove(x) === x);
   const isPage = n => !n || n === document.body || n === document.documentElement || n.tagName === 'MAIN';
   /** The box around el when it holds nothing else but headings (what people see as the report), or el. */
   const boxOf = el => { const up = el.parentElement; return !isPage(up) && [...up.children].every(c => c === el || /^H[1-6]$/.test(c.tagName)) ? up : el; };
   const plainReport = target => {
-    for (let n = target; n && n.querySelectorAll && !isPage(n); n = n.parentElement) {
-      const found = [n, ...n.querySelectorAll(PLAIN)].filter(x => x.matches(PLAIN) && !(x !== n && x.parentElement.closest(PLAIN) && n.contains(x.parentElement.closest(PLAIN))));
-      if (!found.length) continue;
-      // More than one report, or the filters and the page's title too: that is not one report's blank.
-      if (found.length > 1 || n.querySelector('.amber-mod,h1,input,select,textarea')) return null;
-      let box = boxOf(n.parentElement && n.parentElement.closest(PLAIN) || n);
-      if (box.tagName === 'CANVAS') box = box.parentElement;   // nothing can be put inside a canvas
-      if (isPage(box) || box.querySelectorAll('canvas').length > 1 && !box.matches(PLAIN)) return null;
-      Amber.module(box, { auto: true });
-      return mods.find(x => x.box === box) || null;
+    let box = plainAbove(target);
+    if (box) box = boxOf(box);
+    else for (let n = target; n && n.querySelectorAll && !isPage(n) && !box; n = n.parentElement) {
+      const found = plainIn(n);
+      if (found.length > 1) return null;   // the blank between several reports
+      const known = found.length && mods.find(x => x.box.contains(found[0]));
+      if (known) return known.auto ? known : null;
+      // With the filters or the page's title in it too, n is more than the report.
+      if (found.length) box = n.querySelector('h1,input,select,textarea') ? boxOf(found[0]) : boxOf(n);
     }
-    return null;
+    if (!box || box.querySelector('.amber-mod')) return null;
+    for (const m of mods.filter(x => x.auto && !x.box.isConnected)) m.drop();   // redrawn by the page since
+    // What a page exports when embedded is this report, when it is the only one.
+    const own = () => exportFn && plainIn(document.body).length === 1;
+    Amber.module(box, { auto: true, export: () => own() ? exportFn() : { sheets: scrapeTables(box) }, canExport: () => own() || !!box.querySelector('table') || box.tagName === 'TABLE' });
+    return mods.find(x => x.box === box) || null;
   };
   if (!EMBEDDED) document.addEventListener('click', ev => {
     let m = null;
@@ -519,7 +527,7 @@
   let lastParams = null, lastFilter = '{}', got = false, follow = false;
   let exportFn = null;
   /** The tables on the page, for export when it registered nothing: header from <th>, numbers kept as numbers. */
-  const scrapeTables = (root) => [...(root || document).querySelectorAll('table')].map((t, i) => {
+  const scrapeTables = (root) => [...(root && root.tagName === 'TABLE' ? [root] : (root || document).querySelectorAll('table'))].map((t, i) => {
     const rows = [...t.rows].map(r => [...r.cells].map(c => { const v = c.innerText.trim(); return /^-?[\d,]+(\.\d+)?$/.test(v) ? Number(v.replace(/,/g, '')) : v; }));
     const head = t.tHead && t.tHead.rows.length ? rows.shift() : null;
     return { name: (t.caption && t.caption.innerText) || `表${i + 1}`, columns: head ? head.map((h, j) => ({ name: j, label: String(h) })) : undefined, rows };
@@ -562,7 +570,7 @@
       } });
     } else kit.add({ tip: '点击联动', icon: ICON.link, off: NO_LINK });
     kit.add({ tip: '单独查看', title: `单独查看：${title}`, icon: ICON.open, onClick: () => focusOn(el, title) });
-    kit.add({ tip: '导出 Excel', title: `导出 Excel：${title}`, icon: ICON.excel, off: NO_DATA, when: () => !!opts.export || !!el.querySelector('table'), onClick: async () => {
+    kit.add({ tip: '导出 Excel', title: `导出 Excel：${title}`, icon: ICON.excel, off: NO_DATA, when: () => opts.canExport ? opts.canExport() : !!opts.export || !!el.querySelector('table'), onClick: async () => {
       try {
         const data = opts.export ? await opts.export() : { sheets: scrapeTables(el) };
         if (!data || !sheetsOf(data).some(sh => sh.rows.length)) return alert('这个报表没有可导出的数据');

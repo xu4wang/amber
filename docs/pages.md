@@ -111,7 +111,7 @@ agent 会：
 | `Amber.setFilter({ 字段: 值 })` | 设置联动筛选（值为 `null` 去掉这个字段，`setFilter(null)` 全部清掉），传给打开了「点击联动」、并且声明接收这个字段的模块 |
 | `Amber.onFilter(fn)` | 联动筛选变化时调用 `fn(filter)`：嵌入方收到本页和各模块发出的；被嵌页面收到嵌入方传来的 |
 | `Amber.filterBar(元素, { 字段: '显示名' })` | 嵌入方：有联动筛选时在元素里显示「联动筛选：区域=泰国 ×」，点 × 取消 |
-| `Amber.module(元素, { title, link, onLink, export })` | 把页面自己的一个报表模块（图表、表格、一组指标卡，筛选栏除外）接上和嵌入模块一样的工具图标：点空白处出现「点击联动」（写了 `link: true` 才能用）、「单独查看」（模块铺满页面，左上角「返回」）、「导出 Excel」（用 `export()` 返回的数据，不写时导出模块里的表格）。三个图标都显示，用不了的置灰。页面自己画的表格和图表（`<table>`、ECharts、Vega、canvas）没接 `Amber.module` 时，点它也会出现这三个图标；自己画的图表要能导出，得用 `Amber.module` 写 `export`。返回的对象：`m.filter()` 取当前联动筛选（联动关掉时是 `{}`），`m.emit({ 字段: 值 })` 发出联动（关掉时不发），`onLink(on)` 在查看的人切换联动开关时调用，用来重画。只要默认功能时也可以直接给元素加 `data-amber-module="标题"` |
+| `Amber.module(元素, { title, link, onLink, export })` | 把页面自己的一个报表模块（图表、表格、一组指标卡，筛选栏除外）接上和嵌入模块一样的工具图标：点空白处出现「点击联动」（写了 `link: true` 才能用）、「单独查看」（模块铺满页面，左上角「返回」）、「导出 Excel」（用 `export()` 返回的数据，不写时导出模块里的表格）。三个图标都显示，用不了的置灰。页面自己画的表格和图表（`<table>`、ECharts、Vega、canvas、较大的 `<svg>`）没接 `Amber.module` 时，点它也会出现这三个图标；自己画的图表要能导出，得用 `Amber.module` 写 `export`；整页只有这一个报表时，用 `Amber.onExport` 登记的数据也行。返回的对象：`m.filter()` 取当前联动筛选（联动关掉时是 `{}`），`m.emit({ 字段: 值 })` 发出联动（关掉时不发），`onLink(on)` 在查看的人切换联动开关时调用，用来重画。只要默认功能时也可以直接给元素加 `data-amber-module="标题"` |
 | `Amber.embedded` | 被嵌页面：现在是不是嵌在别的页面里 |
 | `Amber.onParams(fn)` | 被嵌页面：`fn(params, { follow })`。跟随时 `params` 是嵌入方传来的参数；不跟随时是 `null`，页面显示自己的参数控件。加载过程中就可能收到，`fn` 用到的变量和函数要先定义好，最好在脚本最后注册 |
 | `Amber.emit({ 字段: 值 })` | 被嵌页面：发出联动（只传 `embeddable.emit` 里声明的字段）。不在嵌入状态时返回 `false` |
