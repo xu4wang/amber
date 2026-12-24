@@ -198,3 +198,29 @@ test('page requests: once the creator declares what an app needs, the same reque
     assert.deepEqual(env.fake.comments.filter(c => c.instance === other).map(c => c.as), ['ou_carol', 'ou_alice']);
   } finally { await env.close(); }
 });
+
+test('page requests: declaring what was missing must not change what the same app had declared', async () => {
+  const env = await setup();
+  const two = (stock: object, extra: object) => app('双', { stock: { calls: 1, ...stock }, ...extra });
+  const both = { ...SERVICES, other: { audience: 'other', tcpPort: 2, requires: '用到的表' } };
+  try {
+    env.cfg.services.other.requires = '用到的表';
+    for (const [name, extra, stops] of [['same', { other: { calls: 1, requires: ['库.旧'] } }, false], ['changed', { other: { calls: 1, requires: ['库.新'] } }, true], ['gone', {}, true]] as const) {
+      setServices({ ...both, stock: { audience: 'stock', tcpPort: 1 } } as any);
+      await activate(env, two({}, { other: { calls: 1, requires: ['库.旧'] } }), env.bob);
+      setServices(both as any);
+      page(env, name, name, ['双']);
+      const id = ask(env, env.bob, name, [env.carol]);
+      await poll(env);
+      const before = got(env, id).data;
+      assert.deepEqual([before.pages[0].requires, before.pages[0].undeclared.map(u => u.service)], [{ other: ['库.旧'] }, ['stock']]);
+      await activate(env, two({ requires: ['库.补'] }, extra), env.bob);
+      await poll(env); await poll(env);
+      const d = got(env, id).data;
+      assert.equal(ready(d), !stops, name);
+      if (stops) { assert.deepEqual(d.pages, before.pages); assert.match(env.fake.comments.at(-1)!.text, /请拒绝后重新提交[^]*原来声明的内容也变了/); }
+      else assert.deepEqual(d.pages[0].requires, { other: ['库.旧'], stock: ['库.补'] });
+      assert.equal(env.fake.comments.filter(c => c.instance === id).length, 2);
+    }
+  } finally { await env.close(); }
+});

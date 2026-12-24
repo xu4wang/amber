@@ -128,9 +128,13 @@ export class PageRequests {
   }
 
   /** The creator was asked to declare what an app needs. Only those apps are read again: what the others declared stays as
-   *  recorded, whatever they have become. A page is updated once none of its apps is missing, and the new findings are posted. */
+   *  recorded, whatever they have become. A page is updated once none of its apps is missing, and the new findings are posted. A new version that
+   *  also changes what the app had declared before is another request: this one stops. */
   private declaredSince(row: PageRequestRow): PageRequestRow {
     let changed = false;
+    const problems: string[] = [];
+    /** What a version says of the services asking for declarations, without those it was missing. */
+    const said = (c: CommandRow | undefined, missing: string[]) => JSON.stringify(this.deps.declaring().filter(s => !missing.includes(s)).map(s => { const u = c?.script.services?.[s]; return u ? [...(u.requires ?? ['?'])].sort() : null; }));
     const pages = row.data.pages.map(p => {
       const now = p.undeclared.length ? this.store.getPage(p.id) : undefined;
       if (now?.status !== 'active') return p;
@@ -138,6 +142,12 @@ export class PageRequests {
       for (const u of p.undeclared) {
         let c: CommandRow;
         try { c = this.deps.resolveApp(now, u.app); } catch { return p; }
+        const missing = p.undeclared.filter(x => x.commandId === u.commandId).map(x => x.service);
+        if (said(c, missing) !== said(this.store.getCommand(u.commandId), missing)) {
+          problems.push(`报表「${short(p.label)}」的应用「${short(u.app)}」补声明时，原来声明的内容也变了`);
+          changed = true;
+          return p;
+        }
         const use = c.script.services?.[u.service];
         if (use && !use.requires) return p;
         if (use?.requires) next.requires[u.service] = [...new Set([...(next.requires[u.service] ?? []), ...use.requires])];
@@ -147,9 +157,9 @@ export class PageRequests {
       return next;
     });
     if (!changed) return row;
-    const data = { ...row.data, pages };
+    const data = problems.length ? { ...row.data, problems: [...new Set(problems)] } : { ...row.data, pages };
     this.store.setPageRequestData(row.instance, data);
-    this.store.audit(null, 'page.request_declared', { instance: row.instance, pages: pages.map(p => ({ id: p.id, name: p.name, version: p.version })) });
+    this.store.audit(null, 'page.request_declared', { instance: row.instance, pages: data.pages.map(p => ({ id: p.id, name: p.name, version: p.version })), problems: data.problems });
     return { ...row, data, commentedAt: null };
   }
 
