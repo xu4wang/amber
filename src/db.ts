@@ -446,6 +446,8 @@ export class Store {
     this.db.exec(`CREATE TABLE IF NOT EXISTS folders (chat_id TEXT NOT NULL, key TEXT NOT NULL, folder TEXT NOT NULL, PRIMARY KEY (chat_id, key))`);
     // Folders an admin made on the website, so they show while nothing is filed in them yet.
     this.db.exec(`CREATE TABLE IF NOT EXISTS folder_dirs (chat_id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (chat_id, path))`);
+    // Who made it (union id): null for those made before this was kept, and for levels nobody made by hand.
+    if (!(this.db.prepare('PRAGMA table_info(folder_dirs)').all() as { name: string }[]).some(c => c.name === 'created_by')) this.db.exec('ALTER TABLE folder_dirs ADD COLUMN created_by TEXT');
     this.db.exec(`CREATE TABLE IF NOT EXISTS pages (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -1213,7 +1215,19 @@ export class Store {
   filedIn(chatId: string): Map<string, string> { return new Map((this.db.prepare('SELECT key, folder FROM folders WHERE chat_id = ?').all(chatId) as { key: string; folder: string }[]).map(r => [r.key, r.folder])); }
   /** The folders made on the website in a chat (filed ones come from what is in them). */
   dirsOf(chatId: string): string[] { return (this.db.prepare('SELECT path FROM folder_dirs WHERE chat_id = ? ORDER BY path').all(chatId) as { path: string }[]).map(r => r.path); }
-  addDir(chatId: string, path: string): void { this.db.prepare('INSERT OR IGNORE INTO folder_dirs (chat_id, path) VALUES (?, ?)').run(chatId, path); }
+  /** path → who made it, or null. */
+  dirMakers(chatId: string): Map<string, string | null> { return new Map((this.db.prepare('SELECT path, created_by AS by FROM folder_dirs WHERE chat_id = ?').all(chatId) as { path: string; by: string | null }[]).map(r => [r.path, r.by])); }
+  /** What is filed in a chat, with whose it is (deleted pages and retired apps left out). */
+  filedItems(chatId: string): { folder: string; owner: string }[] {
+    return (this.db.prepare(`SELECT f.folder AS folder, p.owner_union_id AS owner FROM folders f JOIN pages p ON f.key = 'page:' || p.id AND p.status != 'deleted' WHERE f.chat_id = ?
+      UNION ALL SELECT f.folder, c.owner_union_id FROM folders f JOIN commands c ON c.chat_id = f.chat_id AND f.key = 'line:' || COALESCE(NULLIF(c.line, ''), c.name) AND c.status IN ('active','dev','pending') WHERE f.chat_id = ?`)
+      .all(chatId, chatId) as { folder: string; owner: string }[]).map(r => ({ ...r }));
+  }
+  /** The private chats (one per bot) where this person has pages or apps. */
+  p2pChatsOf(unionId: string): string[] {
+    return (this.db.prepare(`SELECT DISTINCT chat_id FROM pages WHERE chat_type = 'p2p' AND owner_union_id = ? UNION SELECT DISTINCT chat_id FROM commands WHERE scope_type = 'p2p' AND owner_union_id = ?`).all(unionId, unionId) as { chat_id: string }[]).map(r => r.chat_id);
+  }
+  addDir(chatId: string, path: string, by: string | null = null): void { this.db.prepare('INSERT OR IGNORE INTO folder_dirs (chat_id, path, created_by) VALUES (?, ?, ?)').run(chatId, path, by); }
   removeDir(chatId: string, path: string): void { this.db.prepare('DELETE FROM folder_dirs WHERE chat_id = ? AND path = ?').run(chatId, path); }
   /** Rewrites every folder path in a chat with `move` (folder.ts movedPath), filed entries and made folders alike, in one go.
    *  Returns how many pages and apps moved. */
@@ -1227,11 +1241,11 @@ export class Store {
         n++;
         this.setFolder(chatId, r.key, to);
       }
-      for (const r of this.db.prepare('SELECT path FROM folder_dirs WHERE chat_id = ?').all(chatId) as { path: string }[]) {
+      for (const r of this.db.prepare('SELECT path, created_by AS by FROM folder_dirs WHERE chat_id = ?').all(chatId) as { path: string; by: string | null }[]) {
         const to = move(r.path);
         if (to === r.path) continue;
         this.db.prepare('DELETE FROM folder_dirs WHERE chat_id = ? AND path = ?').run(chatId, r.path);
-        if (to) this.addDir(chatId, to);
+        if (to) this.addDir(chatId, to, r.by);
       }
       this.db.exec('COMMIT');
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }

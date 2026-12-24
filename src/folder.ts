@@ -1,6 +1,7 @@
 // Folders: where a page or an app is filed on the website ("财务/上账"). Display only: who may open or run it
 // still follows its chat, so moving it changes nothing else.
 import { AmberError } from './engine.ts';
+import type { Store } from './db.ts';
 
 export const MAX_FOLDER_DEPTH = 3;
 const MAX_SEGMENT = 20;
@@ -34,3 +35,38 @@ export const CENTER = 'center';
 /** The folder key of a page or an app in its chat. An app's versions share its line, so they share the folder. */
 export const pageFolderKey = (id: string) => `page:${id}`;
 export const appFolderKey = (c: { line?: string | null; name: string }) => `line:${c.line || c.name}`;
+
+/** Where the folders someone makes in 我的私聊 are kept. The site shows a person's private chats with every bot as one tree,
+ *  while what is filed there is kept per chat: renaming or removing goes through all of them. */
+export const p2pDirs = (unionId: string) => `p2p:${unionId}`;
+/** The chats whose filed items make up the tree `chatId` ('p2p:<union id>' is a person's 我的私聊). */
+const chatsOf = (store: Store, chatId: string) => chatId.startsWith('p2p:') ? [...new Set([chatId, ...store.p2pChatsOf(chatId.slice(4))])] : [chatId];
+const under = (f: string, path: string) => f === path || f.startsWith(path + '/');
+const levels = (paths: Iterable<string>) => { const out = new Set<string>(); for (const p of paths) { const parts = p.split('/'); for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join('/')); } return out; };
+
+/** Every folder of a tree, made or filed into. */
+export const allDirs = (store: Store, chatId: string) => levels(chatsOf(store, chatId).flatMap(c => [...store.dirsOf(c), ...store.filedItems(c).map(i => i.folder)]));
+export const moveTree = (store: Store, chatId: string, move: (f: string) => string) => chatsOf(store, chatId).reduce((n, c) => n + store.moveFolders(c, move), 0);
+
+/** Whether this person may remove a folder: the one who made it. One nobody made by hand (an agent filed something
+ *  there) goes with what is in it: only when all of that is theirs. Admins are let through by the caller. */
+export function mayRemove(store: Store, chatId: string, path: string, unionId: string): boolean {
+  if (chatId === p2pDirs(unionId)) return true;
+  const makers = store.dirMakers(chatId);
+  if (makers.get(path)) return makers.get(path) === unionId;
+  if (makers.has(path)) return false;   // made before makers were kept: by an admin
+  const owners = [...store.filedItems(chatId).filter(i => under(i.folder, path)).map(i => i.owner), ...[...makers].filter(([p]) => under(p, path)).map(([, by]) => by)];
+  return owners.length > 0 && owners.every(o => o === unionId);
+}
+
+/** What an agent sees of a tree: the folders made by hand and those the person's own things are in. In a private chat only
+ *  when that person already has something in it: the agent's word alone does not show it somebody's folders. */
+export function foldersFor(store: Store, chatId: string, chatType: string, unionId: string | undefined): string[] {
+  const p2p = chatType === 'p2p';
+  if (p2p && !(unionId && store.p2pChatsOf(unionId).includes(chatId))) return [];
+  const tree = p2p ? p2pDirs(unionId!) : chatId;
+  return [...levels(chatsOf(store, tree).flatMap(c => [...store.dirsOf(c), ...store.filedItems(c).filter(i => i.owner === unionId).map(i => i.folder)]))].sort((a, b) => a.localeCompare(b, 'zh'));
+}
+/** For the reply to an agent that files something: this folder was not there before (perhaps a name mistyped). */
+export const isNewDir = (store: Store, chatId: string, chatType: string, unionId: string | undefined, folder: string | undefined) =>
+  !!folder && !allDirs(store, chatType === 'p2p' && unionId ? p2pDirs(unionId) : chatId).has(folder);

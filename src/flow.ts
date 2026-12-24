@@ -19,7 +19,7 @@ import { runCommand, AmberError, dropOrphanSettings, executorHub, selfUseBlocker
 import { sanitizeMarkdown, person, renderBlocks, buttonRow, cardFooter, withFooter } from './cards.ts';
 import { lineDiff } from './diff.ts';
 import { diffFile, type FileDiff } from './textdiff.ts';
-import { normFolder, appFolderKey } from './folder.ts';
+import { normFolder, appFolderKey, foldersFor, isNewDir } from './folder.ts';
 
 function log(...a: unknown[]): void { console.log(new Date().toISOString(), ...a); }
 
@@ -386,6 +386,7 @@ export class Flow {
     if (d.envProof !== undefined && (typeof d.envProof !== 'string' || !/^[0-9a-f]{64}$/.test(d.envProof))) throw new AmberError('bad_env_proof', 'envProof 格式不对');
     if (d.script.env && d.envProof) this.store.setMeta(row.id, { envProof: d.envProof });
     // A brand-new app has a line of its own: filing it moves nobody else's app.
+    const newFolder = !prev && isNewDir(this.store, d.chatId, d.chatType, claimerId, folder) ? folder : undefined;
     if (folder && !prev) this.store.setFolder(d.chatId, appFolderKey(row), folder);
     this.store.setMeta(row.id, { expectedClaimer: expectedClaimer ?? null, submittedFor: claimerId ?? null, originMessageId: d.originMessageId ?? null, submittedBy: d.submittedBy ?? null, replaces: prev?.id ?? null });
     this.store.audit(null, 'draft.submit', { id: row.id, name: row.name, chatId: row.chatId, chatType: d.chatType, submittedBy: d.submittedBy, machine: d.machine ?? null, specHash: row.specHash, replaces: prev?.id ?? null });
@@ -409,7 +410,7 @@ export class Flow {
       if (old) await this.patch(old, shell(`已被新版本替换：${row.name}`, 'grey', [{ tag: 'markdown', content: '这份草稿已被重新提交的版本替换，请在新的认领卡上操作。' }]));
     }
     log('draft submitted', row.id, row.name, d.chatType, d.chatId, superseded.length ? `supersedes ${superseded.join(',')}` : '');
-    return { id: row.id, claimMessageId, hash: row.specHash, base: now?.cur.hash ?? null };
+    return { id: row.id, claimMessageId, hash: row.specHash, base: now?.cur.hash ?? null, ...(newFolder ? { newFolder } : {}) };
   }
 
   /** Feishu approval status changed. Re-reads the instance from the API; never trusts the event body. */
@@ -700,6 +701,7 @@ export class Flow {
     };
   }
   /** For `amber current`: the app of this name here, as submitting a new version would find it. */
+  folders(chatId: string, chatType: string, person?: string): string[] { return foldersFor(this.store, chatId, chatType, person); }
   currentOf(chatId: string, name: string, person?: string): CurrentVersion {
     const same = this.store.activeByChatName(chatId, name).filter(c => !this.store.installOf(c.id) && (!person || c.ownerUnionId === person));
     const dev = person ? this.store.devVersions(person).filter(c => c.chatId === chatId && c.name === name && (!same[0] || same[0].line === c.line)).at(-1) : undefined;

@@ -108,6 +108,8 @@ export function apiHandler(flow: Flow, agent: AgentGate, jwks: () => object, inf
       const ctx = await agent.context(body as AgentContext, machine);
       if (path === '/v1/secrets/read') return reply(200, { ok: true, ...(await agent.secretRead(ctx, String(body.command ?? ''), String(body.secret ?? ''), body.publicKey)) });
       if (path === '/v1/reads') return reply(200, { ok: true, ...(await agent.agentRead(ctx, String(body.command ?? ''), body.args ?? {}, body.publicKey, body.session)) });
+      // The folders to file under: those made by hand, and those the person's own things are in.
+      if (path === '/v1/folders') return reply(200, { ok: true, folders: flow.folders(ctx.chatId, ctx.chatType, ctx.user?.unionId) });
       if (path === '/v1/commands/list') return reply(200, { ok: true, commands: agent.list(ctx) });
       // The number and hash of the version to go on from; the code itself is never handed out (base.ts).
       if (path === '/v1/commands/current') return reply(200, { ok: true, ...flow.currentOf(ctx.chatId, String(body.command ?? ''), ctx.user?.unionId) });
