@@ -5,6 +5,7 @@ import { loadConfig } from './config.ts';
 import { Store } from './db.ts';
 import type { ParamDef, Script, ScopeType } from './db.ts';
 import { setServices, validateScript } from './runner.ts';
+import { applyDeclarations, planDeclarations } from './late-declarations.ts';
 import { exportPublicKeys } from './identity.ts';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -35,6 +36,7 @@ function usage(): never {
   amber cli list
   amber cli add <command.json>     # { scopeType, chatId, ownerUnionId, name, description, params, script, options }
   amber cli retire <id>
+  amber cli declare <file.json> [--apply]   # what older apps need from a service, for requests to open pages; without --apply only checks
   amber cli submit <draft.json>    # submit a draft to the running service (prints the claim info)
   amber cli keys                   # print Amber's public key set (JWKS) read straight from the signing key file`);
   process.exit(2);
@@ -56,6 +58,13 @@ if (cmd === 'list') {
   store.setStatus(rest[0], 'retired');
   store.audit(null, 'operator.retire', { id: rest[0] });
   console.log('retired', rest[0]);
+} else if (cmd === 'declare') {
+  if (!rest[0] || (rest[1] && rest[1] !== '--apply')) usage();
+  const plan = planDeclarations(store, JSON.parse(readFileSync(rest[0], 'utf8')), Object.entries(cfg.services).filter(([, d]) => d.requires).map(([n]) => n));
+  for (const r of plan.rows) console.log(`${r.commandId}  ${r.name}\n  ${r.requires.join(', ') || '(nothing)'}${r.was ? `\n  was: ${r.was.join(', ') || '(nothing)'}` : ''}`);
+  for (const e of plan.errors) console.error(`✗ ${e}`);
+  if (plan.errors.length) { console.error('nothing imported'); process.exit(1); }
+  if (rest[1]) { applyDeclarations(store, plan); console.log(`imported ${plan.rows.length}`); } else console.log(`${plan.rows.length} ok, nothing imported (add --apply)`);
 } else if (cmd === 'submit') {
   const base = `http://127.0.0.1:${process.env.AMBER_API_PORT ?? 7341}`;
   const r = await fetch(`${base}/v1/drafts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: readFileSync(rest[0] ?? usage(), 'utf8') });

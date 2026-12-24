@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { PageRequestData, PageRequestRow } from './page-requests.ts';
+import type { LateDeclaration } from './late-declarations.ts';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -417,6 +418,17 @@ export class Store {
       commented_at INTEGER,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
+    )`);
+    // What apps from before a service asked for `requires` need, filled in by an operator (late-declarations.ts).
+    this.db.exec(`CREATE TABLE IF NOT EXISTS late_declarations (
+      command_id TEXT NOT NULL,
+      service TEXT NOT NULL,
+      spec_hash TEXT NOT NULL,
+      requires_json TEXT NOT NULL,
+      confirmed_by TEXT NOT NULL,
+      batch TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (command_id, service)
     )`);
     // Triggers: events are written first, then each matching trigger gets a delivery that is retried until done.
     this.db.exec(`CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL)`);
@@ -1202,6 +1214,24 @@ export class Store {
   /** New findings, not posted yet. */
   setPageRequestData(instance: string, data: PageRequestData): void { this.db.prepare('UPDATE page_requests SET data_json = ?, commented_at = NULL, updated_at = ? WHERE instance = ?').run(JSON.stringify(data), Date.now(), instance); }
   setPageRequestCommented(instance: string): void { const now = Date.now(); this.db.prepare('UPDATE page_requests SET commented_at = ?, updated_at = ? WHERE instance = ?').run(now, now, instance); }
+
+  getLateDeclaration(commandId: string, service: string): LateDeclaration | undefined {
+    const r = this.db.prepare('SELECT * FROM late_declarations WHERE command_id = ? AND service = ?').get(commandId, service) as Record<string, unknown> | undefined;
+    return r && { commandId, service, specHash: String(r.spec_hash), requires: JSON.parse(String(r.requires_json)), confirmedBy: String(r.confirmed_by), batch: String(r.batch) };
+  }
+  /** All of them or none, each on record with what it replaces. */
+  setLateDeclarations(rows: LateDeclaration[]): void {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const r of rows) {
+        const was = this.getLateDeclaration(r.commandId, r.service);
+        this.db.prepare('INSERT OR REPLACE INTO late_declarations (command_id, service, spec_hash, requires_json, confirmed_by, batch, created_at) VALUES (?,?,?,?,?,?,?)')
+          .run(r.commandId, r.service, r.specHash, JSON.stringify(r.requires), r.confirmedBy, r.batch, Date.now());
+        this.audit(null, 'operator.declare', { id: r.commandId, service: r.service, specHash: r.specHash, requires: r.requires, was: was?.requires ?? null, confirmedBy: r.confirmedBy, batch: r.batch });
+      }
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
 
   // ---------- events and triggers
 

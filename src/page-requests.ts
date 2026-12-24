@@ -4,6 +4,7 @@
 // record, not by what the pages have become. Only apps that declared nothing are looked at again, until their creator has. Nothing here gives anyone access.
 import type * as lark from '@larksuiteoapi/node-sdk';
 import type { CommandRow, PageRow, Store } from './db.ts';
+import { declaredFor } from './late-declarations.ts';
 
 export interface PageRequestConfig {
   /** approval_code of the approval definition. */
@@ -139,7 +140,7 @@ export class PageRequests {
     let changed = false;
     const problems: string[] = [];
     /** What a version says of the services asking for declarations, without those it was missing. */
-    const said = (c: CommandRow | undefined, missing: string[]) => JSON.stringify(this.deps.declaring().filter(s => !missing.includes(s)).map(s => { const u = c?.script.services?.[s]; return u ? [...(u.requires ?? ['?'])].sort() : null; }));
+    const said = (c: CommandRow | undefined, missing: string[]) => JSON.stringify(this.deps.declaring().filter(s => !missing.includes(s)).map(s => { return c?.script.services?.[s] ? [...(declaredFor(this.store, c, s) ?? ['?'])].sort() : null; }));
     const pages = row.data.pages.map(p => {
       const now = p.undeclared.length ? this.store.getPage(p.id) : undefined;
       if (now?.status !== 'active') return p;
@@ -159,8 +160,9 @@ export class PageRequests {
           return p;
         }
         const use = c.script.services?.[u.service];
-        if (use && !use.requires) return p;
-        if (use?.requires) next.requires[u.service] = [...new Set([...(next.requires[u.service] ?? []), ...use.requires])];
+        const needs = declaredFor(this.store, c, u.service);
+        if (use && !needs) return p;
+        if (use && needs) next.requires[u.service] = [...new Set([...(next.requires[u.service] ?? []), ...needs])];
         next.apps = next.apps.map(a => a.commandId === u.commandId ? { name: c.name, commandId: c.id, specHash: c.specHash } : a);
       }
       changed = true;
@@ -233,10 +235,10 @@ export class PageRequests {
       try { c = this.deps.resolveApp(p, a.name); } catch { problems.push(`报表「${short(out.label)}」用到的应用「${short(a.name)}」已经不可用，请联系创建人`); continue; }
       out.apps.push({ name: c.name, commandId: c.id, specHash: c.specHash });
       for (const s of this.deps.declaring()) {
-        const use = c.script.services?.[s];
-        if (!use) continue;
-        if (!use.requires) out.undeclared.push({ app: c.name, commandId: c.id, service: s });
-        else out.requires[s] = [...new Set([...(out.requires[s] ?? []), ...use.requires])];
+        if (!c.script.services?.[s]) continue;
+        const needs = declaredFor(this.store, c, s);
+        if (!needs) out.undeclared.push({ app: c.name, commandId: c.id, service: s });
+        else out.requires[s] = [...new Set([...(out.requires[s] ?? []), ...needs])];
       }
     }
     return out;
