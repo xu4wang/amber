@@ -315,7 +315,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'", 'x-frame-options': 'SAMEORIGIN' });
         if (!who) return note('请先登录 Amber', '回到飞书里这个页面的卡片，点「私聊我免登录链接」，在私聊里一点就能打开。也可以私聊 Amber 发送「登录」，登录后回到这个页面刷新。');
         const p = store.getPage(pm[1]);
-        if (!p || !(await deps.pages.canView(p, who.unionId))) return note('打不开这个页面', '页面不存在，或者你没有访问权限。需要的话请联系页面的创建人。');
+        if (!p || !(await deps.pages.canView(p, who.unionId))) return note('打不开这个页面', '页面不存在，或者你没有访问权限。' + (deps.pages.requestUrl ? '需要的话请在飞书提交查看报表的审批，或者联系页面的创建人。' : '需要的话请联系页面的创建人。'));
         // 开发版: for the owner only; everyone else is pointed to the published page.
         const dev = pm[2] ? deps.pages.devOf(p, who.unionId) : undefined;
         if (pm[2] && !dev) return p.ownerUnionId === who.unionId ? send(res, 302, 'text/plain', '', { location: `/p/${p.id}/` })
@@ -556,9 +556,10 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           deps.triggers.change(m[1], who.unionId, m[2] as 'pause' | 'resume' | 'delete');
           return json(res, 200, { ok: true });
         }
-        if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|delete|folder|center|publish|rollback|edit)$/.exec(url.pathname))) {
+        if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|review|delete|folder|center|publish|rollback|edit)$/.exec(url.pathname))) {
           const id = m[1];
           if (m[2] === 'access') { const { page: p, submitted } = await deps.pages.setAccess(id, { unionId: who.unionId, openId: who.openId ?? undefined }, body.access, body.members, body.submit === true); return json(res, 200, { ok: true, access: p.access, members: p.members, submitted }); }
+          if (m[2] === 'review') return json(res, 200, { ok: true, submitted: await deps.pages.review(id, { unionId: who.unionId, openId: who.openId ?? undefined }) });
           if (m[2] === 'delete') { deps.pages.remove(id, who.unionId, deps.isAdmin(who.unionId)); return json(res, 200, { ok: true }); }
           if (m[2] === 'publish') { const r = await deps.pages.publishDev(id, { unionId: who.unionId, openId: who.openId ?? undefined }, Number(body.version), { submit: body.submit === true, apps: body.apps }); return json(res, 200, { ok: true, version: r.page.version, submitted: r.submitted }); }
           if (m[2] === 'edit') { deps.pages.edit(id, who.unionId, deps.isAdmin(who.unionId), body.title, body.description); return json(res, 200, { ok: true }); }
@@ -970,7 +971,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
       if (m === undefined) membershipUnknown = true;
       if (m !== true) {
         // Not in the group (or not known): only the pages shared with this person by name, which they open without it.
-        const shared = allPages.filter(p => p.chatId === chatId && !inCenter.has(pageFolderKey(p.id)) && p.access === 'people' && p.members.includes(unionId))
+        const shared = allPages.filter(p => p.chatId === chatId && !inCenter.has(pageFolderKey(p.id)) && (p.access === 'people' || p.access === 'group') && p.members.includes(unionId))
           .map(p => pageView(store, deps, p, unionId));
         if (!shared.length) return null;
         return { chatId, name: (await deps.chatName(chatId)) ?? chatId, commands: [], schedules: [], pages: shared, dirs: [] };
@@ -1039,6 +1040,7 @@ function pageView(store: Store, deps: WebDeps, p: PageRow, viewer: string) {
     canDelete: deps.pages!.canManage(p, viewer, admin), canGrant: deps.pages!.canGrant(p, viewer, admin), inCenter: deps.pages!.inCenter(p.id),
     folder: store.folderOf(p.chatId, pageFolderKey(p.id)),
     center: store.folderOf(CENTER, pageFolderKey(p.id)), group: p.chatType === 'group',
+    ...(deps.pages!.requestUrl && (mine || admin) ? { requestUrl: deps.pages!.requestUrl, requestName: deps.pages!.requestName(p), unreviewed: deps.pages!.unreviewed(p) } : {}),
     ...(mine || admin ? { access: p.access, members: p.members, nextAccess: deps.pages!.releaseOf(p)?.access ?? null, chatId: p.chatType === 'group' ? p.chatId : null, usage: usageOf(store).get(p.id) ?? null } : {}),
     apps: p.apps.map(a => {
       try {

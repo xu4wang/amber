@@ -1015,7 +1015,7 @@ const AUDIT_LABEL = {
   'config.delete': '删除配置项', 'config.drop_all': '删除全部配置项', 'secret.delete': '删除密钥', 'request.cancel': '取消确认请求',
   'review.feishu_check_failed': '飞书审批状态查询失败', 'schedule.missed': '定时任务错过（Amber 未运行）', 'web.logout_all': '退出所有网站登录',
   'trigger.request': '请求新建触发器', 'trigger.create': '新建触发器', 'trigger.cancel': '取消新建触发器', 'trigger.pause': '暂停触发器', 'trigger.resume': '恢复触发器', 'trigger.delete': '删除触发器', 'trigger.deliver_failed': '触发器通知发送失败',
-  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.edit': '编辑页面名称和说明', 'page.dev_save': '保存页面开发版', 'page.review_apps': '提交页面用到的应用审核', 'page.release_failed': '页面没有发布', 'command.approved': '审核通过，等待发布', 'command.rollback': '回滚应用', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
+  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.edit': '编辑页面名称和说明', 'page.dev_save': '保存页面开发版', 'page.review_apps': '提交页面用到的应用审核', 'page.release_failed': '页面没有发布', 'command.approved': '审核通过，等待发布', 'command.rollback': '回滚应用', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.request': '申请查看页面', 'page.request_status': '查看申请的审批状态变化', 'page.request_declared': '查看申请的检查结果更新', 'page.request_opened': '查看申请通过，已加人', 'page.request_stopped': '停止查看申请', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
   'startup.seed': '首次启动写入默认设置', 'startup.interrupted_runs': '重启时标记中断的执行', 'startup.unrunnable': '发现不能执行的应用',
 };
 let AUDIT = { rows: [], cat: '', q: '', chat: '', trigger: '', done: false, categories: [], chats: [] };
@@ -1083,10 +1083,10 @@ function pagePane({ pg, scope }, part = 'info') {
       ${pg.canGrant ? `<div class="pg-opts">
         ${(group ? ['owner', 'group', 'people'] : ['owner', 'people']).map(k => `<label class="pg-opt"><input type="radio" name="pg-access" value="${k}"${pg.access === k || (k === 'people' && chosen) ? ' checked' : ''}><div><b>${ACC[k]}</b><span>${ACC_DESC[k]}</span></div></label>`).join('')}
       </div>
-      <div id="pg-members" class="pg-people" style="${chosen ? '' : 'display:none'}">
+      <div id="pg-members" class="pg-people" style="${chosen || (pg.access === 'group' && pg.members.length) ? '' : 'display:none'}">
         <div id="pg-chosen" class="pg-members"><p class="note">加载中……</p></div>
-        <div class="field pg-add"><input id="pg-email" placeholder="输入公司邮箱添加，比如 zhangsan@ksher.com" style="max-width:320px"> <button type="button" class="btn small" data-pg-add="1">添加</button></div>
-        ${group ? '<div id="pg-group" class="pg-quick"></div>' : ''}
+        ${pg.requestUrl ? requestBox(pg) : `<div class="field pg-add"><input id="pg-email" placeholder="输入公司邮箱添加，比如 zhangsan@ksher.com" style="max-width:320px"> <button type="button" class="btn small" data-pg-add="1">添加</button></div>`}
+        ${group && !pg.requestUrl ? '<div id="pg-group" class="pg-quick"></div>' : ''}
       </div>
       ${envApps.length ? `<p class="pg-warn">访问的人会在执行端环境里运行 ${envApps.map(a => `「${esc(a.name)}」（${esc(a.env)}）`).join('、')}，能读到那个环境里的数据。</p>` : ''}
       <div class="pg-foot"><p class="note" style="margin:0">每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。</p>
@@ -1105,21 +1105,28 @@ function pagePane({ pg, scope }, part = 'info') {
       const r = pg.members.length ? await post('/web/api/users', { ids: pg.members }).catch(() => ({ ok: false })) : { ok: true, users: [] };
       for (const u of r.users || pg.members.map(u => ({ unionId: u, name: u }))) PEOPLE.set(u.unionId, u.name);
       drawPeople();
-      if (group && pg.chatId) {
+      if (group && pg.chatId && !pg.requestUrl) {
         const g = await fetch(`/web/api/groups/${encodeURIComponent(pg.chatId)}/members`).then(x => x.json()).catch(() => ({ ok: false }));
         const box = document.getElementById('pg-group');
         if (box && g.ok) { GROUPMATES = g.members.filter(u => u.unionId !== DATA.me); drawPeople(); }
       }
     };
     document.querySelectorAll('input[name=pg-access]').forEach(r => r.addEventListener('change', () => {
-      const on = document.querySelector('input[name=pg-access]:checked').value === 'people';
+      const to = document.querySelector('input[name=pg-access]:checked').value, on = to === 'people' || (to === 'group' && pg.access === 'group' && pg.members.length > 0);
       document.getElementById('pg-members').style.display = on ? '' : 'none';
       if (on) show();
     }));
     GROUPMATES = [];
-    if (chosen) show();
+    if (chosen || (pg.access === 'group' && pg.members.length)) show();
     document.getElementById('pg-email')?.addEventListener('keydown', e => { if (e.key === 'Enter') document.querySelector('[data-pg-add]').click(); });
   }
+}
+
+// Adding people takes an approval in Feishu (config pageRequests.required): the page's name to fill in there, and the form.
+function requestBox(pg) {
+  return `<div class="pg-request"><p>加人要走飞书审批，通过后 Amber 自动加上。去掉人直接在上面取消勾选，再点保存。</p>
+    ${pg.unreviewed.length ? `<p class="pg-warn">应用${pg.unreviewed.map(n => `「${esc(n)}」`).join('、')}还没有审核，审核通过后才能加人。${pg.mine ? ' <button type="button" class="btn small" data-pg-review="1">提交审核</button>' : ''}</p>` : ''}
+    <p>报表名称：<code>${esc(pg.requestName)}</code> <button type="button" class="btn small" data-pg-copy="${esc(pg.requestName)}">复制</button>　<a class="btn small primary" href="${esc(pg.requestUrl)}" target="_blank" rel="noopener noreferrer">去飞书提审批</a></p></div>`;
 }
 
 // 指定的人: who is chosen (union_id → name), and the page's group members as quick picks.
@@ -1127,7 +1134,7 @@ let PEOPLE = new Map(), GROUPMATES = [];
 function drawPeople() {
   const box = document.getElementById('pg-chosen');
   if (!box) return;
-  box.innerHTML = [...PEOPLE].map(([u, n]) => `<label><input type="checkbox" name="pg-member" value="${esc(u)}" checked data-pg-drop="1">${esc(n)}</label>`).join('') || '<p class="note">还没有选人。输入邮箱添加，或者从下面的群成员里点选。</p>';
+  box.innerHTML = [...PEOPLE].map(([u, n]) => `<label><input type="checkbox" name="pg-member" value="${esc(u)}" checked data-pg-drop="1">${esc(n)}</label>`).join('') || '<p class="note">' + (document.querySelector('.pg-request') ? '还没有加人。' : '还没有选人。输入邮箱添加，或者从下面的群成员里点选。') + '</p>';
   const quick = document.getElementById('pg-group');
   if (quick) {
     const rest = GROUPMATES.filter(u => !PEOPLE.has(u.unionId));
@@ -1657,12 +1664,26 @@ document.addEventListener('click', async ev => {
     if (!ITEMS.has(back)) welcome();
     return;
   }
+  const copyBtn = ev.target.closest('[data-pg-copy]');
+  if (copyBtn) {
+    try { await navigator.clipboard.writeText(copyBtn.dataset.pgCopy); toast('已复制'); } catch { prompt('复制报表名称', copyBtn.dataset.pgCopy); }
+    return;
+  }
+  if (ev.target.closest('[data-pg-review]')) {
+    const it = ITEMS.get(SEL);
+    if (!it || it.kind !== 'page') return;
+    const r = await post(`/web/api/pages/${it.pg.id}/review`, {}).catch(e => ({ ok: false, message: e.message }));
+    if (!r.ok) return alert(r.message || '提交失败');
+    toast('已提交审核');
+    await reload(SEL);
+    return;
+  }
   const pgBtn = ev.target.closest('[data-pg]');
   if (pgBtn) {
     const it = ITEMS.get(SEL);
     if (!it || it.kind !== 'page') return;
     const access = document.querySelector('input[name=pg-access]:checked')?.value;
-    const members = access === 'people' ? [...PEOPLE.keys()] : [];
+    const members = access === 'people' || (access === 'group' && it.pg.access === 'group' && it.pg.members.length) ? [...PEOPLE.keys()] : [];
     const save = submit => post(`/web/api/pages/${it.pg.id}/access`, { access, members, submit }).catch(e => ({ ok: false, message: e.message }));
     let r = await save(false);
     // Apps nobody reviewed: sent to review first, shared once they have passed.

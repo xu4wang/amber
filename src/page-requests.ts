@@ -1,10 +1,14 @@
 // Requests to open pages, made in a Feishu approval of their own (config `pageRequests`). Anyone may ask, for themselves or
 // for others: the approval goes to the asker's own approvers, so Amber does not check who asks. Amber reads each request from Feishu, finds the pages it names and what
 // their apps need from services (`requires`), and keeps that as it was when the request came in: later steps go by this
-// record, not by what the pages have become. Only apps that declared nothing are looked at again, until their creator has. Nothing here gives anyone access.
+// record, not by what the pages have become. Only apps that declared nothing are looked at again, until their creator has.
+// With `required`, people are added to pages no other way: once the approval has passed its last node, whose people gave them
+// access to the data, Amber adds them. It does not check that access; without it the page opens and its queries are refused.
 import type * as lark from '@larksuiteoapi/node-sdk';
 import type { CommandRow, PageRow, Store } from './db.ts';
 import { declaredFor } from './late-declarations.ts';
+import { closedCard, pageRequestCard, sanitizeMarkdown } from './cards.ts';
+import { AmberError } from './engine.ts';
 
 export interface PageRequestConfig {
   /** approval_code of the approval definition. */
@@ -13,6 +17,24 @@ export interface PageRequestConfig {
   pagesField: string; peopleField: string;
   /** open_id of the person findings are posted as (Feishu has no comments by apps). Unset = nothing is posted. */
   commentAs?: string;
+  /** People are added to pages only this way: once the approval has passed Amber adds them, and tells those concerned. */
+  required?: boolean;
+  /** With `required`: name (or node_id) of the approval's last node, whose people give the access to data. */
+  handleNode?: string;
+  /** What they are told to do, below what was asked for. */
+  handleNote?: string;
+  /** open_ids told instead of the people of that node (to try it out). */
+  notifyTo?: string[];
+}
+/** What Amber did about a request. */
+export interface PageRequestProgress {
+  /** Whose turn it was at `handleNode`: open_ids, and when they were last reminded. */
+  handlers?: string[]; remindedAt?: number;
+  /** Stopped by one of them (union_id): nobody is added, whatever becomes of the approval. */
+  stopped?: { by: string; at: number };
+  openedAt?: number;
+  /** Notices sent (or given up on), as kind:recipient; failed attempts by the same key. */
+  told?: string[]; tries?: Record<string, number>;
 }
 
 export interface RequestedPage {
@@ -35,7 +57,7 @@ export interface PageRequestData {
   /** When it was handed in, by Feishu's clock. Amber reads it up to a minute later (longer after downtime). */
   submittedAt: number | null;
 }
-export interface PageRequestRow { instance: string; status: string; data: PageRequestData; commentedAt: number | null; createdAt: number; updatedAt: number }
+export interface PageRequestRow { instance: string; status: string; data: PageRequestData; commentedAt: number | null; progress: PageRequestProgress; /** Nothing left to do for it. */ done: boolean; createdAt: number; updatedAt: number }
 
 export const PAGE_REQUEST_OPEN = 'PENDING';
 const MAX_PAGES = 20, MAX_PEOPLE = 50;
@@ -51,6 +73,10 @@ export function pageRequestsOf(v: unknown): PageRequestConfig {
   const bad = need.filter(k => typeof o[k] !== 'string' || !(o[k] as string).trim());
   if (bad.length) throw new Error(`config.json: pageRequests needs ${bad.join(', ')}`);
   if (o.commentAs !== undefined && (typeof o.commentAs !== 'string' || !/^ou_[A-Za-z0-9]+$/.test(o.commentAs))) throw new Error('config.json: pageRequests.commentAs must be an open_id');
+  if (o.required !== undefined && typeof o.required !== 'boolean') throw new Error('config.json: pageRequests.required must be true or false');
+  if (o.required && (typeof o.handleNode !== 'string' || !o.handleNode.trim())) throw new Error('config.json: pageRequests.required needs handleNode');
+  if (o.handleNote !== undefined && typeof o.handleNote !== 'string') throw new Error('config.json: pageRequests.handleNote must be text');
+  if (o.notifyTo !== undefined && !(Array.isArray(o.notifyTo) && o.notifyTo.length && o.notifyTo.every(x => /^ou_[A-Za-z0-9]+$/.test(String(x))))) throw new Error('config.json: pageRequests.notifyTo must be open_ids');
   return o as unknown as PageRequestConfig;
 }
 
@@ -65,6 +91,21 @@ export interface PageRequestDeps {
   embedded(p: PageRow): { ref: string; page?: PageRow }[];
   /** Services that ask apps to declare what they need. */
   declaring(): string[];
+  /** Adds people to the pages, all or none; says why not. `still` is asked right before. */
+  open(pages: string[], people: string[], by: { instance: string; still: () => boolean }): Promise<{ why: string; wait: boolean; page?: PageRow } | undefined>;
+  url(p: { id: string }): string;
+  nameOf(unionId: string): Promise<string | undefined>;
+  send(to: { unionId?: string; openId?: string }, card: object): Promise<unknown>;
+}
+
+/** The form in Feishu, opened from a link. */
+export const requestFormUrl = (code: string): string => `https://applink.feishu.cn/client/mini_program/open?mode=appCenter&appId=cli_9cb844403dbb9108&path=${encodeURIComponent(`pc/pages/create-form/index?id=${code}`)}`;
+const requestUrl = (instance: string): string => `https://applink.feishu.cn/client/mini_program/open?mode=appCenter&appId=cli_9cb844403dbb9108&path=${encodeURIComponent(`pc/pages/in-process/index?enableTrusteeship=true&instanceId=${instance}`)}`;
+const REMIND_MS = 3600_000, MAX_TRIES = 5;
+/** Monday to Friday, 9:30 to 18:30 in China: when people are reminded. */
+export function workingHours(at: number): boolean {
+  const d = new Date(at + 8 * 3600_000), min = d.getUTCHours() * 60 + d.getUTCMinutes();
+  return d.getUTCDay() >= 1 && d.getUTCDay() <= 5 && min >= 570 && min < 1110;
 }
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), '[page-requests]', ...a);
@@ -123,6 +164,7 @@ export class PageRequests {
       this.store.insertPageRequest(instance, status, data);
       this.store.audit(data.initiator, 'page.request', { instance, status, people: data.people, pages: data.pages.map(p => ({ id: p.id, name: p.name, version: p.version })), problems: data.problems });
       row = this.store.getPageRequest(instance)!;
+      if (this.cfg.required && (status === PAGE_REQUEST_OPEN || status === 'APPROVED')) this.store.setPageRequestDone(instance, false);
     } else if (row.status !== status) {
       this.store.setPageRequestStatus(instance, status);
       this.store.audit(null, 'page.request_status', { instance, from: row.status, to: status });
@@ -137,6 +179,126 @@ export class PageRequests {
       if (!there) await this.req('POST', `/open-apis/approval/v4/instances/${encodeURIComponent(instance)}/comments`, { user_id_type: 'open_id', user_id: this.cfg.commentAs }, { content: JSON.stringify({ text, files: [] }) });
       this.store.setPageRequestCommented(instance);
     }
+    const last = this.store.getPageRequest(instance)!;
+    if (this.cfg.required && !last.done && await this.follow(last, d) && row.status !== PAGE_REQUEST_OPEN && row.status !== 'APPROVED') this.store.setPageRequestDone(instance, true);
+  }
+
+  // ---------- from the last node on: telling people, and adding them
+
+  /** Read again right before it is changed: someone may have stopped the request meanwhile. */
+  private mark(instance: string, f: (p: PageRequestProgress) => void): void {
+    const p = this.store.getPageRequest(instance)!.progress;
+    f(p);
+    this.store.setPageRequestProgress(instance, p);
+  }
+
+  /** Each recipient hears each thing once. A notice that keeps failing is given up on. Returns whether all are settled. */
+  private async tell(instance: string, kind: string, to: (string | null)[], card: () => Promise<object>): Promise<boolean> {
+    let settled = true;
+    for (const who of new Set(to)) {
+      const key = `${kind}:${who}`;
+      if (!who || this.store.getPageRequest(instance)!.progress.told?.includes(key)) continue;
+      let ok = false;
+      try { await this.deps.send(who.startsWith('ou_') ? { openId: who } : { unionId: who }, await card()); ok = true; }
+      catch (e) { log('notice failed', instance, kind, (e as Error).message); }
+      this.mark(instance, p => {
+        const tries = ok ? 0 : (p.tries?.[key] ?? 0) + 1;
+        if (tries) (p.tries ??= {})[key] = tries; else if (p.tries) delete p.tries[key];
+        if (ok || tries >= MAX_TRIES) (p.told ??= []).push(key); else settled = false;
+      });
+    }
+    return settled;
+  }
+
+  /** Returns whether nothing is left to do for the state it is in. */
+  private async follow(row: PageRequestRow, d: any): Promise<boolean> {
+    const { instance, data, progress } = row, serial = String(d.serial_number ?? '');
+    const tasks: any[] = (d.task_list ?? []).filter((t: any) => t?.node_name === this.cfg.handleNode || t?.node_id === this.cfg.handleNode);
+    if (progress.stopped) return this.tell(instance, 'stopped', [data.initiator], async () => this.card(row, serial, '管理员停止了这张单', 'red', '不会把人加进报表名单。需要的话，请核对后重新提交。'));
+
+    if (row.status === PAGE_REQUEST_OPEN) {
+      const turn = tasks.filter(t => t.status === 'PENDING').map(t => String(t.open_id));
+      if (!turn.length) return true;
+      const to = this.cfg.notifyTo ?? turn;
+      if (to.some(o => !progress.handlers?.includes(o))) this.mark(instance, p => { p.handlers = [...new Set([...(p.handlers ?? []), ...to])]; p.remindedAt ??= Date.now(); });
+      await this.tell(instance, 'turn', to, () => this.handleCard(row, serial, false));
+      const last = this.store.getPageRequest(instance)!.progress.remindedAt ?? 0;
+      if (Date.now() - last >= REMIND_MS && workingHours(Date.now())) {
+        this.mark(instance, p => { p.remindedAt = Date.now(); });
+        const card = await this.handleCard(row, serial, true);
+        for (const o of to) await this.deps.send({ openId: o }, card).catch(e => log('reminder failed', instance, (e as Error).message));
+      }
+      return true;
+    }
+
+    const handlers = progress.handlers ?? [];
+    if (row.status === 'APPROVED' && !progress.openedAt) {
+      const off = data.problems.length ? '单子有问题，见审批单的评论' : !ready(data) ? '有应用还没有声明用到的表' : !tasks.length ? '审批没有经过管理员办理' : undefined;
+      if (off) return this.tell(instance, 'refused', [...handlers, data.initiator], async () => this.card(row, serial, '没有加进报表名单', 'red', `审批已通过，但${off}。请处理后重新提交一张单。`));
+      const r = await this.deps.open(data.pages.map(p => p.id), data.people, { instance, still: () => {
+        const now = this.store.getPageRequest(instance)!;
+        if (now.status !== 'APPROVED' || now.progress.stopped || now.progress.openedAt) return false;
+        this.mark(instance, p => { p.openedAt = Date.now(); });
+        this.store.audit(null, 'page.request_opened', { instance, people: data.people, pages: data.pages.map(p => p.id) });
+        return true;
+      } });
+      if (r) return this.tell(instance, `waiting ${r.why}`, [...handlers, data.initiator, ...(r.page ? [r.page.ownerUnionId] : [])], async () => this.card(row, serial, '还没有加进报表名单', 'orange', `审批已通过，但${clean(r.why)}。${r.wait ? '处理好以后 Amber 会自动加上，不用重新提交。' : '请处理后重新提交一张单。'}`));
+    }
+    const opened = this.store.getPageRequest(instance)!.progress.openedAt;
+    if (opened && row.status === 'APPROVED') {
+      return this.tell(instance, 'opened', [data.initiator, ...data.people], async () => this.card(row, serial, '报表已经可以看了', 'green', '审批已通过，人员已加进报表名单。如果查数时提示没有权限，请联系办理的管理员。', true));
+    }
+
+    if (row.status === 'REJECTED') {
+      const why = [...(d.timeline ?? [])].reverse().find((t: any) => t?.type === 'REJECT')?.comment;
+      const a = await this.tell(instance, 'rejected', [data.initiator], async () => this.card(row, serial, '审批没有通过', 'red', `${why ? `原因：${clean(String(why))}\n` : ''}可以修改后重新提交。`));
+      return await this.withdrawn(row, serial, '被拒绝') && a;
+    }
+    if (row.status === 'EXPIRED') return opened ? true : this.tell(instance, 'expired', [...handlers, data.initiator], async () => this.card(row, serial, '没有加进报表名单', 'red', '审批通过已经超过 7 天，仍没有加上。请重新提交一张单。'));
+    return this.withdrawn(row, serial, '被撤回');
+  }
+
+  /** The people handling it may have given access to data already: what to do about that is theirs to decide. */
+  private withdrawn(row: PageRequestRow, serial: string, what: string): Promise<boolean> {
+    const opened = row.progress.openedAt;
+    return this.tell(row.instance, 'withdrawn', row.progress.handlers ?? [], async () => this.card(row, serial, `审批单${what}`, 'orange', `${opened ? '人员已经加进报表名单，不会自动去掉。' : '不会把人加进报表名单。'}如果已经开通了数据权限，请决定要不要收回。`));
+  }
+
+  /** By someone whose turn it was, or an admin of Amber. The approval itself goes on in Feishu. */
+  stop(instance: string, who: { unionId: string; openId?: string }, isAdmin: boolean): void {
+    const row = this.store.getPageRequest(instance);
+    if (!row || (!isAdmin && !(who.openId && row.progress.handlers?.includes(who.openId)))) throw new AmberError('forbidden', '只有办理这张单的管理员可以停止');
+    if (row.progress.openedAt) throw new AmberError('too_late', '人员已经加进报表名单，请到网站上去掉');
+    if (row.progress.stopped) return;
+    this.mark(instance, p => { p.stopped = { by: who.unionId, at: Date.now() }; });
+    this.store.setPageRequestDone(instance, false);
+    this.store.audit(who.unionId, 'page.request_stopped', { instance });
+  }
+
+  private async names(ids: string[]): Promise<string[]> { return Promise.all(ids.map(async u => clean((await this.deps.nameOf(u).catch(() => undefined)) ?? '（没有取到姓名）'))); }
+  private async lines(row: PageRequestRow, serial: string, links = false): Promise<string[]> {
+    const { data } = row;
+    return [
+      `**单号**：${clean(serial) || '（没有取到）'}`,
+      `**看报表的人**：${(await this.names(data.people)).join('、') || '（没有读到）'}`,
+      `**报表**：${data.pages.map(p => links ? `[${clean(p.label)}](${this.deps.url(p)})` : clean(p.label)).join('、') || '（没有找到）'}`,
+    ];
+  }
+  private async card(row: PageRequestRow, serial: string, title: string, color: string, text: string, links = false): Promise<object> {
+    return closedCard(title, color, [...await this.lines(row, serial, links), '', text, `[打开审批单](${requestUrl(row.instance)})`].join('\n'));
+  }
+  /** For the people of the last node: everything they need, with a list to pass on. */
+  private async handleCard(row: PageRequestRow, serial: string, again: boolean): Promise<object> {
+    const { data } = row, ok = !data.problems.length && ready(data);
+    const items = [...new Set(data.pages.flatMap(p => Object.values(p.requires).flat()))];
+    const names = await this.names(data.people);
+    const list = ['看报表的人：', ...data.people.map((u, i) => `${names[i]} ${u}`), '用到的表：', ...items];
+    const md = [...await this.lines(row, serial), `**发起人**：${data.initiator ? (await this.names([data.initiator]))[0] : '（没有读到）'}`];
+    if (!ok) md.push('', '**先不要办理**：', ...(data.problems.length ? data.problems.map(p => `- ${clean(p)}`) : ['- 有应用没有声明用到的表，要等创建人补上']));
+    else if (!items.length) md.push('', '这些报表打开时不查数据库，不用开通数据权限。核对后在审批单里点「已办理」，Amber 就把人加进报表名单。');
+    else md.push('', ...(this.cfg.handleNote ? [this.cfg.handleNote] : []), '```', ...list, '```', '**确认每个人的权限都开通后，再点「已办理」**：Amber 不会再核对，会直接把人加进报表名单。');
+    md.push(`[打开审批单](${requestUrl(row.instance)})`);
+    return pageRequestCard(again ? '报表审批还没有办理' : ok ? '有一张报表审批等你办理' : '有一张报表审批暂时不能办理', ok ? 'blue' : 'red', md.join('\n'), row.instance);
   }
 
   /** A version never changes what it declares, but an operator may correct what was filled in for it: a request going by the
@@ -231,7 +393,7 @@ export class PageRequests {
     else {
       const live = this.store.listPages().filter(p => p.status === 'active');
       for (const n of names) {
-        const hits = live.filter(p => p.name === n || this.deps.label(p) === n);
+        const byId = live.filter(p => p.id === n), hits = byId.length ? byId : live.filter(p => p.name === n || this.deps.label(p) === n);
         if (!hits.length) problems.push(`没有找到报表「${short(n)}」，请核对名称`);
         else if (hits.length > 1) problems.push(`有 ${hits.length} 张报表都叫「${short(n)}」，分不出是哪一张`);
         else this.include(hits[0], null, pages, problems);
@@ -273,6 +435,8 @@ export class PageRequests {
 
 /** Typed by people and echoed into an approval others read: one line, not too long. */
 const short = (s: string) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > 60 ? `${t.slice(0, 60)}…` : t; };
+
+const clean = (s: string) => sanitizeMarkdown(s.replace(/\s+/g, ' ').trim(), 200);
 
 /** The comment on the approval: what was found, for the people deciding. */
 export function findings(d: PageRequestData): string {

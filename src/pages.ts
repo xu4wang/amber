@@ -65,6 +65,9 @@ const PUBLISH_PER_CHAT_10MIN = 20;
 export interface PageFile { path: string; data: string /* base64 */ }
 export interface PublishCtx { chatId: string; chatType: ScopeType; user: { unionId: string; openId?: string; email: string }; replyTo?: string; inThread: boolean; requestedBy: string; machine: string }
 
+/** People on one page's list. */
+const MAX_MEMBERS = 500;
+
 export interface PageDeps {
   send(to: { chatId?: string; unionId?: string; replyTo?: string; inThread?: boolean }, card: object): Promise<string | undefined>;
   patch?(messageId: string, card: object): Promise<unknown>;
@@ -195,6 +198,8 @@ export class PageService {
   private asked = new Map<string, number[]>();
   /** Reviews apps and makes them live (bot.ts). */
   flow!: Pick<Flow, 'submit' | 'reviewCopy' | 'goLiveTogether' | 'refreshClaimCard'>;
+  /** Set when people are added to pages only through a request (page-requests.ts): where its form is. */
+  requestUrl?: string;
   /** Takes a screenshot of a content path (/c/<link>/) on the page origin; set when a browser is configured. */
   shoot?: (path: string) => Promise<Buffer | undefined>;
 
@@ -778,6 +783,7 @@ export class PageService {
     if (viewer === p.ownerUnionId) return true;
     if (p.access === 'people') return p.members.includes(viewer);
     if (p.chatType !== 'group' || p.access === 'owner') return false;
+    if (p.access === 'group' && p.members.includes(viewer)) return true;   // added through a request, besides the group
     if (p.access === 'members' && !p.members.includes(viewer)) return false;
     return (await this.deps.isMember(p.chatId, viewer)) === true;
   }
@@ -822,9 +828,15 @@ export class PageService {
     if (access !== 'owner' && access !== 'group' && access !== 'members' && access !== 'people') throw new AmberError('bad_request', '访问范围只能是 owner / group / members / people');
     if (p.chatType === 'p2p' && access !== 'owner' && access !== 'people') throw new AmberError('bad_request', '私聊里的页面只能给指定的人访问');
     const chosen = access === 'members' || access === 'people';
-    const list = Array.isArray(members) ? [...new Set(members.map(String).filter(u => /^on_[A-Za-z0-9]+$/.test(u) && u !== p.ownerUnionId))].slice(0, 500) : [];
+    const list = Array.isArray(members) ? [...new Set(members.map(String).filter(u => /^on_[A-Za-z0-9]+$/.test(u) && u !== p.ownerUnionId))].slice(0, MAX_MEMBERS) : [];
     if (chosen && !list.length) throw new AmberError('bad_request', '请至少选一个人');
-    const to = access as PageAccess, who = chosen ? list : [];
+    // People added to a page the whole group may open stay (or are taken off here).
+    const to = access as PageAccess, who = chosen ? list : access === 'group' && p.access === 'group' ? p.members.filter(u => list.includes(u)) : [];
+    if (this.requestUrl && chosen) {
+      for (const u of who) if (!(await this.canView(p, u))) throw new AmberError('needs_request', '加人要先提交飞书审批，通过后 Amber 自动加上');
+      const now = this.store.getPage(id)!;
+      if (now.access !== p.access || JSON.stringify(now.members) !== JSON.stringify(p.members)) throw new AmberError('conflict', '名单刚刚有变化，请刷新后再改');
+    }
     if (to !== 'owner' && p.access === 'owner' && p.status === 'active') {
       const cmds = this.waiting(p, p.apps, false, true), names = cmds.filter(c => !c.approved).map(c => c.name);
       if (names.length && actor.unionId !== p.ownerUnionId) throw new AmberError('needs_review', `应用${names.map(n => `「${n}」`).join('、')}还没有审核，请页面的创建人先提交审核`);
@@ -839,11 +851,49 @@ export class PageService {
     this.grant(p, actor.unionId, to, who);
     return { page: this.store.getPage(id)!, submitted: [] };
   }
+
+  /** Sends the page's apps that nobody reviewed to review, so that people can be added once a request has passed. */
+  async review(id: string, actor: { unionId: string; openId?: string }): Promise<string[]> {
+    const p = this.owned(id, actor.unionId), cmds = this.waiting(p, p.apps, false, true);
+    return cmds.length ? await this.submitApps(p, cmds, actor, {}) : [];
+  }
+  /** What to call it in a request: its name, or its id where another page goes by that name as well. */
+  requestName(p: PageRow): string { return this.store.listPages().filter(x => x.status === 'active' && (x.name === p.name || this.label(x) === p.name)).length > 1 ? p.id : p.name; }
+  /** Apps of the page that others could not use yet. */
+  unreviewed(p: PageRow): string[] { return this.waiting(p, p.apps, false, true).map(c => c.name); }
+
+  /** Adds people to several pages, to all of them or none. Returns why it cannot be done now (`wait`: it may be later). */
+  async open(ids: string[], people: string[], by: { instance: string; still: () => boolean }): Promise<{ why: string; wait: boolean; page?: PageRow } | undefined> {
+    const plan: { p: PageRow; access: PageAccess; members: string[] }[] = [];
+    for (const id of ids) {
+      const p = this.store.getPage(id);
+      if (p?.status !== 'active') return { why: `报表「${p ? this.label(p) : id}」已经删除`, wait: false };
+      const names = this.unreviewed(p);
+      if (names.length) return { why: `报表「${this.label(p)}」的应用${names.map(n => `「${n}」`).join('、')}还没有审核，请创建人先提交审核`, wait: true, page: p };
+      const add = people.filter(u => u !== p.ownerUnionId);
+      const kept: string[] = [];
+      // The older 'members' asks for the group as well: only those still in it move along to the list by name.
+      for (const u of p.access === 'owner' ? [] : p.members) if (p.access !== 'members' || await this.canView(p, u)) kept.push(u);
+      const members = [...new Set([...kept, ...add])];
+      if (members.length > MAX_MEMBERS) return { why: `报表「${this.label(p)}」的名单最多 ${MAX_MEMBERS} 人`, wait: false };
+      if (add.length) plan.push({ p, access: p.access === 'group' ? 'group' : 'people', members });
+    }
+    this.store.atomically(() => {
+      if (!by.still()) return;
+      for (const { p, access, members } of plan) {
+        const now = this.store.getPage(p.id)!;
+        if (now.status !== 'active' || now.access !== p.access || JSON.stringify(now.members) !== JSON.stringify(p.members)) throw new Error(`page ${p.id} changed meanwhile`);
+        this.grant(now, null, access, members, { request: by.instance });
+      }
+    });
+    return undefined;
+  }
+
   /** Sets it, in place of a sharing still waiting for review. */
-  private grant(p: PageRow, by: string, access: PageAccess, members: string[]): void {
+  private grant(p: PageRow, by: string | null, access: PageAccess, members: string[], more: object = {}): void {
     const r = this.releaseOf(this.store.getPage(p.id)!);
     this.store.updatePage(p.id, { access, members, release: r?.version !== undefined ? { ...r, access: undefined, members: undefined } : null });
-    this.store.audit(by, 'page.access', { id: p.id, name: p.name, access, members });
+    this.store.audit(by, 'page.access', { id: p.id, name: p.name, access, members, ...more });
   }
 
   /** The display name ('' = back to amber.json's) and description people see on the website. At once, also for a page

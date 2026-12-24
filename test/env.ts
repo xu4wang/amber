@@ -110,6 +110,7 @@ export async function makeEnv(over: Partial<AmberConfig> = {}, extra: { larkOAut
     if (!s) return undefined;
     if (s.to.chatId) return s.to.chatId;
     if (s.to.unionId) return `oc_dm_${s.to.unionId}`;
+    if (s.to.openId) return `oc_dm_${fake.userByOpen(s.to.openId)?.unionId}`;
     if (s.to.replyTo) return chatOfMessage(s.to.replyTo);
     return undefined;
   };
