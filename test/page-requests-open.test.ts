@@ -41,7 +41,7 @@ const daily = async (env: Env) => { await activate(env, { chatId: GROUP, chatTyp
 
 test('page requests: the config of the last node is checked', () => {
   assert.equal(pageRequestsOf(CFG).handleNode, 'n2');
-  for (const bad of [{ required: 'yes' }, { handleNode: undefined }, { handleNode: '办理' }, { notifyTo: [] }, { notifyTo: ['x'] }, { handleChat: 'ou_x' }, { handleChatNote: 1 }, { handleNote: 1 }]) assert.throws(() => pageRequestsOf({ ...CFG, ...bad }), /pageRequests/);
+  for (const bad of [{ required: 'yes' }, { handleNode: undefined }, { handleNode: '办理' }, { notifyTo: [] }, { notifyTo: ['x'] }, { handleChat: 'ou_x' }, { handleChat: ['oc_x'] }, { handleChatNote: 1 }, { handleNote: 1 }]) assert.throws(() => pageRequestsOf({ ...CFG, ...bad }), /pageRequests/);
   assert.throws(() => pageRequestsOf({ ...CFG, formId: 'ABC-1' }), /formId/);
   assert.match(decodeURIComponent(requestFormUrl('678236754')), /create-form\/index\?id=678236754$/);
   assert.match(decodeURIComponent(requestFormUrl()), /pages\/create\/index$/);
@@ -198,7 +198,7 @@ test('page requests: a list with data also goes to the group, once, and proves n
     const inChat = () => env.fake.sent.filter(s => s.to.chatId === 'oc_data');
     const id = ask(env, 'daily', [env.carol]), none = ask(env, 'plain', [env.carol]);
     await poll(env); assert.equal(inChat().length, 0, 'not before the last node');
-    turn(env, id); turn(env, none); await poll(env); await poll(env);
+    turn(env, id); turn(env, none); await poll(env); await settle(); await poll(env); await settle();
     assert.equal(inChat().length, 1);
     const t = FakeFeishu.text(inChat()[0].card);
     assert.match(t, /NO-1.*在群里核对.*on_carol.*库\.商户.*库\.交易/s); assert.doesNotMatch(t, /停止这张单/);
@@ -208,10 +208,54 @@ test('page requests: a list with data also goes to the group, once, and proves n
     assert.deepEqual(members(env, 'aaaaaaa1'), ['people', ['on_carol']]); assert.equal(inChat().length, 1);
     // Out of the group, the rest goes on.
     env.fake.chats.delete('oc_data'); page(env, 'aaaaaaa3', 'other', ['甲']);
-    const out = ask(env, 'other', [env.carol]); turn(env, out); await poll(env); handled(env, out); await poll(env);
+    const out = ask(env, 'other', [env.carol]); turn(env, out); await poll(env); await settle(); handled(env, out); await poll(env);
     assert.deepEqual(members(env, 'aaaaaaa3'), ['people', ['on_carol']]); assert.equal(inChat().length, 1);
   } finally { await env.close(); }
 });
+
+/** The group is told on the side: let it finish. */
+const settle = () => new Promise(r => setTimeout(r, 30));
+const withChat = async (f: (env: Env, inChat: () => any[], create: (g: (send: () => Promise<any>, data: any) => Promise<any>) => void) => Promise<void>) => {
+  const env = await setup({ handleChat: 'oc_data' });
+  try {
+    env.fake.chats.set('oc_data', { ...env.fake.chats.get(GROUP)! }); await daily(env);
+    const m = env.fake.im.v1.message, real = m.create;
+    await f(env, () => env.fake.sent.filter(s => s.to.chatId === 'oc_data'), g => { m.create = async (a: any) => a.data.receive_id === 'oc_data' ? g(() => real(a), a.data) : real(a); });
+  } finally { await env.close(); }
+};
+
+test('page requests: stopped meanwhile, the group is not told', () => withChat(async (env, inChat) => {
+  const id = ask(env, 'daily', [env.carol]); turn(env, id);
+  const m = env.fake.im.v1.message, real = m.create;
+  // Alice stops it the moment she gets her card.
+  m.create = async (a: any) => { const r = await real(a); if (a.data.receive_id === 'ou_alice') (env.amber.bot as any).pageRequests.stop(id, { unionId: 'on_alice', openId: 'ou_alice' }, false); return r; };
+  await poll(env); await settle(); await poll(env); await settle();
+  assert.equal(heard(env, env.alice, /等你办理/).length, 1); assert.equal(inChat().length, 0);
+}));
+
+test('page requests: a group message that hangs holds up nothing', () => withChat(async (env, inChat, create) => {
+  let calls = 0, go = () => {}; const gate = new Promise<void>(r => { go = r; });
+  create(async send => { calls++; await gate; return send(); });
+  const id = ask(env, 'daily', [env.carol]); turn(env, id); await poll(env); await settle(); await poll(env); await settle();
+  assert.equal(calls, 1, 'one at a time');
+  handled(env, id); const next = ask(env, 'daily', [env.alice]); await poll(env);
+  assert.deepEqual(members(env, 'aaaaaaa1'), ['people', ['on_carol']]); assert.ok(env.amber.store.getPageRequest(next));
+  go(); await settle(); assert.equal(inChat().length, 1);
+}));
+
+test('page requests: a lost receipt does not post the list twice, nor is it tried past the hour', () => withChat(async (env, inChat, create) => {
+  const uuids: string[] = []; let lose = true;
+  create(async (send, data) => { uuids.push(data.uuid); const r = await send(); if (lose) throw new Error('socket hang up'); return r; });
+  const id = ask(env, 'daily', [env.carol]); turn(env, id); await poll(env); await settle(); await poll(env); await settle();
+  lose = false; await poll(env); await settle(); await poll(env); await settle();
+  assert.equal(uuids.length, 3); assert.equal(new Set(uuids).size, 1); assert.ok(uuids[0].length <= 50); assert.equal(inChat().length, 1);
+  // Another request has its own; first tried an hour ago, it is given up on.
+  lose = true; const old = ask(env, 'daily', [env.carol]); turn(env, old); await poll(env); await settle();
+  assert.notEqual(uuids[3], uuids[0]);
+  const p = env.amber.store.getPageRequest(old)!.progress; for (const k of Object.keys(p.chat!)) p.chat![k] -= 3600_000; env.amber.store.setPageRequestProgress(old, p);
+  await poll(env); await settle(); await poll(env); await settle();
+  assert.equal(uuids.length, 4);
+}));
 
 test('page requests: people chosen from the group lose the page with the group, whatever is saved', async () => {
   const env = await setup();

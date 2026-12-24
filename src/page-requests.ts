@@ -45,6 +45,8 @@ export interface PageRequestProgress {
   finishers?: string[]; confirmed?: string;
   /** Notices sent (or given up on), as kind:recipient; failed attempts by the same key. */
   told?: string[]; tries?: Record<string, number>;
+  /** When the group was first to get a list, by list: tried again only while Feishu still knows a repeat (CHAT_RETRY_MS). */
+  chat?: Record<string, number>;
 }
 
 export interface RequestedPage {
@@ -89,7 +91,7 @@ export function pageRequestsOf(v: unknown): PageRequestConfig {
   if (o.required && (typeof o.handleNode !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(o.handleNode))) throw new Error('config.json: pageRequests.required needs handleNode: the node_id of the last node, not its name');
   if (o.handleNote !== undefined && typeof o.handleNote !== 'string') throw new Error('config.json: pageRequests.handleNote must be text');
   if (o.formId !== undefined && !(typeof o.formId === 'string' && /^\d{6,30}$/.test(o.formId))) throw new Error('config.json: pageRequests.formId must be the number in the address of the edit page (id=…), as text');
-  if (o.handleChat !== undefined && !/^oc_[A-Za-z0-9]+$/.test(String(o.handleChat))) throw new Error('config.json: pageRequests.handleChat must be a chat_id');
+  if (o.handleChat !== undefined && !(typeof o.handleChat === 'string' && /^oc_[A-Za-z0-9]+$/.test(o.handleChat))) throw new Error('config.json: pageRequests.handleChat must be a chat_id');
   if (o.handleChatNote !== undefined && typeof o.handleChatNote !== 'string') throw new Error('config.json: pageRequests.handleChatNote must be text');
   if (o.notifyTo !== undefined && !(Array.isArray(o.notifyTo) && o.notifyTo.length && o.notifyTo.every(x => /^ou_[A-Za-z0-9]+$/.test(String(x))))) throw new Error('config.json: pageRequests.notifyTo must be open_ids');
   return o as unknown as PageRequestConfig;
@@ -110,7 +112,8 @@ export interface PageRequestDeps {
   open(pages: string[], people: string[], by: { instance: string; still: () => boolean }): Promise<{ why: string; wait: boolean; page?: PageRow } | undefined>;
   url(p: { id: string }): string;
   nameOf(unionId: string): Promise<string | undefined>;
-  send(to: { unionId?: string; openId?: string }, card: object): Promise<unknown>;
+  /** With `uuid`, Feishu posts the same one only once within an hour. */
+  send(to: { unionId?: string; openId?: string; chatId?: string }, card: object, uuid?: string): Promise<unknown>;
 }
 
 /** Feishu's approval app: the form (it knows them by number only, not by code), and one request, whoever looks at it. */
@@ -118,6 +121,8 @@ const APPROVAL_APP = 'https://applink.feishu.cn/client/mini_program/open?appId=c
 export const requestFormUrl = (formId?: string): string => `${APPROVAL_APP}&mode=appCenter&width=1136&height=750&path=${encodeURIComponent(formId ? `pc/pages/create-form/index?id=${formId}` : 'pc/pages/create/index')}`;
 const requestUrl = (instance: string): string => `${APPROVAL_APP}&mode=sidebar-semi&path=${encodeURIComponent(`pages/detail/index?instanceId=${instance}`)}`;
 const REMIND_MS = 3600_000, MAX_TRIES = 5;
+/** Feishu drops a repeat (same uuid) for an hour: a send still under way when this is over must land within that. */
+const CHAT_RETRY_MS = 50 * 60_000, CHAT_TIMEOUT_MS = 20_000;
 /** Monday to Friday, 9:30 to 18:30 in China: when people are reminded. */
 export function workingHours(at: number): boolean {
   const d = new Date(at + 8 * 3600_000), min = d.getUTCHours() * 60 + d.getUTCMinutes();
@@ -208,6 +213,32 @@ export class PageRequests {
     this.store.setPageRequestProgress(instance, p);
   }
 
+  private readonly chatting = new Set<string>();
+  /** The list for the group, on its own: following the requests never waits for it, and nothing depends on it. */
+  private async tellChat(row: PageRequestRow, serial: string, list: string): Promise<void> {
+    const { instance } = row, chat = this.cfg.handleChat!, key = `chat ${list}:${chat}`, busy = `${instance} ${key}`;
+    if (row.progress.told?.includes(key) || this.chatting.has(busy)) return;
+    this.chatting.add(busy);
+    try {
+      const card = await this.chatCard(row, serial);
+      // As it is now: it may have been stopped, handled or changed since.
+      const now = this.store.getPageRequest(instance);
+      if (!now || now.status !== PAGE_REQUEST_OPEN || now.progress.stopped || now.progress.told?.includes(key) || listOf(now.data) !== list) return;
+      const first = now.progress.chat?.[key] ?? Date.now();
+      if (Date.now() - first >= CHAT_RETRY_MS) {
+        log('group not told, given up', instance);
+        return this.mark(instance, p => { (p.told ??= []).push(key); });
+      }
+      this.mark(instance, p => { (p.chat ??= {})[key] = first; });
+      const uuid = createHash('sha1').update(busy).digest('hex');
+      let timer: NodeJS.Timeout | undefined;
+      const id = await Promise.race([this.deps.send({ chatId: chat }, card, uuid), new Promise((_, no) => { timer = setTimeout(() => no(new Error('timed out')), CHAT_TIMEOUT_MS); timer.unref(); })]).finally(() => clearTimeout(timer));
+      if (!id) throw new Error('no message id');
+      this.mark(instance, p => { (p.told ??= []).push(key); });
+    } catch (e) { log('group not told', instance, (e as Error).message); }
+    finally { this.chatting.delete(busy); }
+  }
+
   /** Each recipient hears each thing once. A notice that keeps failing is given up on. Returns whether all are settled. */
   private async tell(instance: string, kind: string, to: (string | null)[], card: () => Promise<object>, sent?: (p: PageRequestProgress, who: string) => void): Promise<boolean> {
     let settled = true;
@@ -216,7 +247,7 @@ export class PageRequests {
       if (!who || this.store.getPageRequest(instance)!.progress.told?.includes(key)) continue;
       let ok = false;
       try {
-        ok = !!(await this.deps.send(who.startsWith('oc_') ? { chatId: who } : who.startsWith('ou_') ? { openId: who } : { unionId: who }, await card()));
+        ok = !!(await this.deps.send(who.startsWith('ou_') ? { openId: who } : { unionId: who }, await card()));
         if (!ok) throw new Error('no message id');
       }
       catch (e) { log('notice failed', instance, kind, (e as Error).message); }
@@ -246,7 +277,7 @@ export class PageRequests {
       // Sent again when it says something else, e.g. an app has declared what it uses since.
       await this.tell(instance, `turn ${list}`, to, () => this.handleCard(row, serial, 'turn'), (p, who) => { p.listed = { ...(typeof p.listed === 'object' ? p.listed : {}), [who]: { list, at: Date.now() } }; });
       // Only for those who give access there: being in the group is no proof that whoever finishes has seen it.
-      if (this.cfg.handleChat && ready(data) && listItems(data).length) await this.tell(instance, `turn ${list}`, [this.cfg.handleChat], () => this.chatCard(row, serial));
+      if (this.cfg.handleChat && ready(data) && listItems(data).length) void this.tellChat(row, serial, list);
       const last = this.store.getPageRequest(instance)!.progress.remindedAt ?? 0;
       if (Date.now() - last >= REMIND_MS && workingHours(Date.now())) {
         this.mark(instance, p => { p.remindedAt = Date.now(); });

@@ -130,7 +130,7 @@ export class AmberBot {
     if (cfg.pageRequests) this.pageRequests = new PageRequests(this.client, store, cfg.pageRequests, {
       label: p => this.pages.label(p), resolveApp: (p, n) => this.pages.resolveApp(p, n), embedded: p => this.pages.embedded(p),
       declaring: () => Object.entries(cfg.services).filter(([, d]) => d.requires).map(([n]) => n),
-      open: (ids, people, by) => this.pages.open(ids, people, by), url: p => this.pages.url(p as any), nameOf: u => this.nameOf(u), send: (to, card) => this.flow.send(to, card),
+      open: (ids, people, by) => this.pages.open(ids, people, by), url: p => this.pages.url(p as any), nameOf: u => this.nameOf(u), send: (to, card, uuid) => this.flow.send(to, card, uuid),
     });
     if (cfg.pageRequests?.required) this.pages.requestUrl = requestFormUrl(cfg.pageRequests.formId);
     this.scheduler = new Scheduler(store, deps);

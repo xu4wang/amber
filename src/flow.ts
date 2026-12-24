@@ -298,7 +298,7 @@ export class Flow {
     log('reviewers resolved', ids.length, 'open_ids', this.reviewerOpenIds.length);
   }
 
-  async send(receive: { chatId?: string; unionId?: string; openId?: string; replyTo?: string; inThread?: boolean }, card: object): Promise<string | undefined> {
+  async send(receive: { chatId?: string; unionId?: string; openId?: string; replyTo?: string; inThread?: boolean }, card: object, uuid?: string): Promise<string | undefined> {
     const content = JSON.stringify(withFooter(card, cardFooter(this.store)));
     if (receive.replyTo) {
       const r = await this.client.im.v1.message.reply({ path: { message_id: receive.replyTo }, data: { msg_type: 'interactive', content, reply_in_thread: !!receive.inThread } }) as any;
@@ -306,7 +306,7 @@ export class Flow {
     }
     const r = await this.client.im.v1.message.create({
       params: { receive_id_type: receive.unionId ? 'union_id' : receive.openId ? 'open_id' : 'chat_id' },
-      data: { receive_id: receive.unionId ?? receive.openId ?? receive.chatId!, msg_type: 'interactive', content },
+      data: { receive_id: receive.unionId ?? receive.openId ?? receive.chatId!, msg_type: 'interactive', content, ...(uuid ? { uuid } : {}) },
     }) as any;
     return r?.data?.message_id;
   }

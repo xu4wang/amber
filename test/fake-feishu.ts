@@ -52,6 +52,10 @@ export class FakeFeishu {
     const e: any = new Error(msg); e.response = { data: { code, msg } }; throw e;
   }
 
+  /** Feishu answers a repeat (same uuid, within the hour) with the first message. */
+  private uuids = new Map<string, { data: { message_id: string } }>();
+  private once<T extends { data: { message_id: string } }>(uuid: string | undefined, r: T): T { if (uuid) this.uuids.set(uuid, r); return r; }
+
   private record(to: Sent['to'], content: string, inThread?: boolean): { data: { message_id: string } } {
     if (this.sendFails) this.fail(230099, 'send failed');
     const target = to.chatId ? this.chats.get(to.chatId) : undefined;
@@ -72,7 +76,7 @@ export class FakeFeishu {
           if (!m) this.fail(230001, 'message not found');
           return { data: { items: [{ message_id: m!.id, msg_type: 'interactive', create_time: String(m!.at) }] } };
         },
-        create: async ({ params, data }: any) => this.record(params.receive_id_type === 'union_id' ? { unionId: data.receive_id } : params.receive_id_type === 'open_id' ? { openId: data.receive_id } : { chatId: data.receive_id }, data.content),
+        create: async ({ params, data }: any) => (data.uuid && this.uuids.get(data.uuid)) || this.once(data.uuid, this.record(params.receive_id_type === 'union_id' ? { unionId: data.receive_id } : params.receive_id_type === 'open_id' ? { openId: data.receive_id } : { chatId: data.receive_id }, data.content)),
         patch: async ({ path, data }: any) => {
           const card = JSON.parse(data.content);
           if (FakeFeishu.badTableCell(card)) this.fail(230099, 'Failed to create card content, ext=ErrMsg: table rows is invalid');
