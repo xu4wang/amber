@@ -10,7 +10,7 @@ export class FakeFeishu {
   sent: Sent[] = [];
   patches: { id: string; card: any }[] = [];
   images = new Map<string, Buffer>();
-  approvals = new Map<string, { approvalCode: string; status: string; tasks: { open_id: string; status: string; node_name?: string; id?: string }[]; timeline?: object[]; title?: string; form?: string; openId?: string; reverted?: boolean; endTime?: number }>();
+  approvals = new Map<string, { approvalCode: string; status: string; tasks: { open_id: string; status: string; node_name?: string; node_id?: string; id?: string }[]; timeline?: object[]; title?: string; form?: string; openId?: string; reverted?: boolean; endTime?: number }>();
   docs = new Map<string, string[]>();          // doc id -> markdown chunks
   membersApiAllowed = true;
   memberListEndless = false;                   // members API keeps saying has_more (a huge group)

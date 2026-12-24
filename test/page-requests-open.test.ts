@@ -170,6 +170,26 @@ test('page requests: a task done by a rule, or a list Feishu gave no message for
   } finally { await env.close(); }
 });
 
+test('page requests: with two nodes of one name nobody is added; by id the right one counts', async () => {
+  for (const handleNode of ['办理', 'n2']) {
+    const env = await setup({ handleNode });
+    try {
+      await daily(env); const id = ask(env, 'daily', [env.carol]), a = env.fake.approvals.get(id)!;
+      const early = { open_id: 'ou_alice', node_name: '办理', node_id: 'n1', id: 't1' };
+      a.tasks = [{ ...early, status: 'PENDING' }]; await poll(env);
+      a.tasks = [{ ...early, status: 'APPROVED' }, { open_id: '', status: 'APPROVED', node_name: '办理', node_id: 'n2', id: 't2' }];
+      a.timeline = [{ type: 'PASS', open_id: 'ou_alice', task_id: 't1', create_time: String(Date.now()) }, { type: 'AUTO_PASS', open_id: '', task_id: 't2', create_time: String(Date.now()) }];
+      a.status = 'APPROVED'; await poll(env);
+      assert.deepEqual(members(env, 'aaaaaaa1'), ['owner', []], handleNode);
+      const ok = ask(env, 'daily', [env.carol]), b = env.fake.approvals.get(ok)!;
+      b.tasks = [{ ...early, status: 'APPROVED' }, { open_id: 'ou_alice', status: 'PENDING', node_name: '办理', node_id: 'n2', id: 't2' }]; await poll(env);
+      b.tasks[1].status = 'APPROVED'; b.timeline = [{ type: 'PASS', open_id: 'ou_alice', task_id: 't2', create_time: String(Date.now()) }];
+      b.status = 'APPROVED'; await poll(env);
+      assert.deepEqual(members(env, 'aaaaaaa1'), handleNode === 'n2' ? ['people', ['on_carol']] : ['owner', []]);
+    } finally { await env.close(); }
+  }
+});
+
 test('page requests: people chosen from the group lose the page with the group, whatever is saved', async () => {
   const env = await setup();
   try {
