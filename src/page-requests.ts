@@ -112,8 +112,8 @@ export interface PageRequestDeps {
   open(pages: string[], people: string[], by: { instance: string; still: () => boolean }): Promise<{ why: string; wait: boolean; page?: PageRow } | undefined>;
   url(p: { id: string }): string;
   nameOf(unionId: string): Promise<string | undefined>;
-  /** With `uuid`, Feishu posts the same one only once within an hour. */
-  send(to: { unionId?: string; openId?: string; chatId?: string }, card: object, uuid?: string): Promise<unknown>;
+  /** With `once`, Feishu posts the same uuid only once within an hour, and the request is broken off at the timeout. */
+  send(to: { unionId?: string; openId?: string; chatId?: string }, card: object, once?: { uuid: string; timeoutMs: number }): Promise<unknown>;
 }
 
 /** Feishu's approval app: the form (it knows them by number only, not by code), and one request, whoever looks at it. */
@@ -145,8 +145,8 @@ export class PageRequests {
     this.client = client; this.store = store; this.cfg = cfg; this.deps = deps;
   }
 
-  private async req(method: string, url: string, params?: Record<string, unknown>, data?: unknown): Promise<any> {
-    try { return (await (this.client as any).request({ method, url, params, data }))?.data ?? {}; }
+  private async req(method: string, url: string, params?: Record<string, unknown>, data?: unknown, timeout?: number): Promise<any> {
+    try { return (await (this.client as any).request({ method, url, params, data, ...(timeout ? { timeout } : {}) }))?.data ?? {}; }
     catch (e: any) { const d = e?.response?.data; throw new Error(`${url} → ${d?.code ?? ''} ${d?.msg ?? e?.message}`); }
   }
 
@@ -221,7 +221,9 @@ export class PageRequests {
     this.chatting.add(busy);
     try {
       const card = await this.chatCard(row, serial);
-      // As it is now: it may have been stopped, handled or changed since.
+      // As it is now, first in Feishu (it may have gone back to an earlier node, or on), then here (stopped, or changed).
+      const d = await this.req('GET', `/open-apis/approval/v4/instances/${encodeURIComponent(instance)}`, { user_id_type: 'open_id' }, undefined, CHAT_TIMEOUT_MS);
+      if (d.status !== PAGE_REQUEST_OPEN || d.reverted || !(d.task_list ?? []).some((t: any) => t?.node_id === this.cfg.handleNode && t.status === 'PENDING')) return;
       const now = this.store.getPageRequest(instance);
       if (!now || now.status !== PAGE_REQUEST_OPEN || now.progress.stopped || now.progress.told?.includes(key) || listOf(now.data) !== list) return;
       const first = now.progress.chat?.[key] ?? Date.now();
@@ -231,8 +233,7 @@ export class PageRequests {
       }
       this.mark(instance, p => { (p.chat ??= {})[key] = first; });
       const uuid = createHash('sha1').update(busy).digest('hex');
-      let timer: NodeJS.Timeout | undefined;
-      const id = await Promise.race([this.deps.send({ chatId: chat }, card, uuid), new Promise((_, no) => { timer = setTimeout(() => no(new Error('timed out')), CHAT_TIMEOUT_MS); timer.unref(); })]).finally(() => clearTimeout(timer));
+      const id = await this.deps.send({ chatId: chat }, card, { uuid, timeoutMs: CHAT_TIMEOUT_MS });
       if (!id) throw new Error('no message id');
       this.mark(instance, p => { (p.told ??= []).push(key); });
     } catch (e) { log('group not told', instance, (e as Error).message); }

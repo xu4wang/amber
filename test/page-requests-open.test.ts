@@ -215,12 +215,12 @@ test('page requests: a list with data also goes to the group, once, and proves n
 
 /** The group is told on the side: let it finish. */
 const settle = () => new Promise(r => setTimeout(r, 30));
-const withChat = async (f: (env: Env, inChat: () => any[], create: (g: (send: () => Promise<any>, data: any) => Promise<any>) => void) => Promise<void>) => {
+const withChat = async (f: (env: Env, inChat: () => any[], create: (g: (send: () => Promise<any>, data: any, timeout?: number) => Promise<any>) => void) => Promise<void>) => {
   const env = await setup({ handleChat: 'oc_data' });
   try {
     env.fake.chats.set('oc_data', { ...env.fake.chats.get(GROUP)! }); await daily(env);
     const m = env.fake.im.v1.message, real = m.create;
-    await f(env, () => env.fake.sent.filter(s => s.to.chatId === 'oc_data'), g => { m.create = async (a: any) => a.data.receive_id === 'oc_data' ? g(() => real(a), a.data) : real(a); });
+    await f(env, () => env.fake.sent.filter(s => s.to.chatId === 'oc_data'), g => { m.create = async (a: any) => a.data.receive_id === 'oc_data' ? g(() => real(a), a.data, a.timeout) : real(a); });
   } finally { await env.close(); }
 };
 
@@ -233,9 +233,18 @@ test('page requests: stopped meanwhile, the group is not told', () => withChat(a
   assert.equal(heard(env, env.alice, /等你办理/).length, 1); assert.equal(inChat().length, 0);
 }));
 
+test('page requests: gone back to an earlier node meanwhile, the group is not told', () => withChat(async (env, inChat) => {
+  const id = ask(env, 'daily', [env.carol]); turn(env, id);
+  const m = env.fake.im.v1.message, real = m.create, a = env.fake.approvals.get(id)!;
+  m.create = async (x: any) => { const r = await real(x); if (x.data.receive_id === 'ou_alice') a.tasks = [{ open_id: 'ou_carol', status: 'PENDING', node_name: '审批', node_id: 'n1', id: 't0' }, { open_id: 'ou_alice', status: 'REJECTED', node_name: '办理', node_id: 'n2', id: 't-ou_alice' }]; return r; };
+  await poll(env); await settle(); await poll(env); await settle();
+  assert.equal(heard(env, env.alice, /等你办理/).length, 1); assert.equal(inChat().length, 0);
+  m.create = real; turn(env, id); await poll(env); await settle(); assert.equal(inChat().length, 1, 'told once it is there again');
+}));
+
 test('page requests: a group message that hangs holds up nothing', () => withChat(async (env, inChat, create) => {
   let calls = 0, go = () => {}; const gate = new Promise<void>(r => { go = r; });
-  create(async send => { calls++; await gate; return send(); });
+  create(async (send, _data, timeout) => { calls++; assert.equal(timeout, 20_000, 'the request itself ends'); await gate; return send(); });
   const id = ask(env, 'daily', [env.carol]); turn(env, id); await poll(env); await settle(); await poll(env); await settle();
   assert.equal(calls, 1, 'one at a time');
   handled(env, id); const next = ask(env, 'daily', [env.alice]); await poll(env);

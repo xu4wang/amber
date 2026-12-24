@@ -298,15 +298,21 @@ export class Flow {
     log('reviewers resolved', ids.length, 'open_ids', this.reviewerOpenIds.length);
   }
 
-  async send(receive: { chatId?: string; unionId?: string; openId?: string; replyTo?: string; inThread?: boolean }, card: object, uuid?: string): Promise<string | undefined> {
+  async send(receive: { chatId?: string; unionId?: string; openId?: string; replyTo?: string; inThread?: boolean }, card: object, once?: { uuid: string; timeoutMs: number }): Promise<string | undefined> {
     const content = JSON.stringify(withFooter(card, cardFooter(this.store)));
     if (receive.replyTo) {
       const r = await this.client.im.v1.message.reply({ path: { message_id: receive.replyTo }, data: { msg_type: 'interactive', content, reply_in_thread: !!receive.inThread } }) as any;
       return r?.data?.message_id;
     }
+    // The generated method takes no timeout; this one ends the request itself.
+    if (once) {
+      const r = await this.client.request({ method: 'POST', url: '/open-apis/im/v1/messages', params: { receive_id_type: receive.unionId ? 'union_id' : receive.openId ? 'open_id' : 'chat_id' },
+        data: { receive_id: receive.unionId ?? receive.openId ?? receive.chatId!, msg_type: 'interactive', content, uuid: once.uuid }, timeout: once.timeoutMs }) as any;
+      return r?.data?.message_id;
+    }
     const r = await this.client.im.v1.message.create({
       params: { receive_id_type: receive.unionId ? 'union_id' : receive.openId ? 'open_id' : 'chat_id' },
-      data: { receive_id: receive.unionId ?? receive.openId ?? receive.chatId!, msg_type: 'interactive', content, ...(uuid ? { uuid } : {}) },
+      data: { receive_id: receive.unionId ?? receive.openId ?? receive.chatId!, msg_type: 'interactive', content },
     }) as any;
     return r?.data?.message_id;
   }

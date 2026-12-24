@@ -116,7 +116,8 @@ export class FakeFeishu {
     },
   };
 
-  async request({ method, url, data, params }: any): Promise<any> {
+  async request({ method, url, data, params, timeout }: any): Promise<any> {
+    if (method === 'POST' && url === '/open-apis/im/v1/messages') return (this.im.v1.message.create as any)({ params, data, timeout });
     if (url === '/open-apis/bot/v3/info') return { bot: { open_id: this.botOpenId, app_name: 'amber-test' } };
     let m: RegExpExecArray | null;
     if (url === '/open-apis/im/v1/chats') {
