@@ -260,7 +260,7 @@ export class PageService {
 
   /** Whether others use this app through a page. */
   usesApp(c: Pick<CommandRow, 'chatId' | 'line'>): boolean {
-    return this.store.listPages().some(p => p.apps.some(a => !a.global && a.chatId === c.chatId && a.line === c.line) && this.inUse(p));
+    return this.store.listPages().some(p => p.apps.some(a => !a.global && a.chatId === c.chatId && a.line === c.line && (!!a.owner || this.inUse(p))));
   }
 
   /** The apps a page names, bound as this person: their own apps in the page's chat (their 开发版 when nothing is live), or global ones. */
@@ -271,7 +271,11 @@ export class PageService {
       try {
         const c = findUsable(this.store, caller, name);
         bound.push({ name, commandId: c.id, chatId: c.chatId, line: c.line ?? c.name, global: c.global });
-      } catch { missing.push(name); }
+      } catch {
+        // A page handed over goes on calling the apps it came with, still its former owner's.
+        const kept = p.apps.find(a => a.name === name && a.owner), c = kept && this.liveApp(kept);
+        if (kept && c?.ownerUnionId === kept.owner) bound.push(kept); else missing.push(name);
+      }
     }
     return { bound, missing };
   }
@@ -525,7 +529,11 @@ export class PageService {
     const apps = appsOf(files);
     const embeds = embedsOf(files);
     embeddableOf(files);   // checked now, read when another page embeds this one
-    const existing = this.store.pageByName(ctx.chatId, name);
+    let existing = this.store.pageByName(ctx.chatId, name);
+    if (!existing && ctx.chatType === 'p2p') {
+      const got = this.store.listPages().find(p => p.adopt && p.status === 'active' && p.name === name && p.ownerUnionId === ctx.user.unionId);
+      if (got) { this.store.updatePage(got.id, { chatId: ctx.chatId, adopt: false }); existing = this.store.getPage(got.id); }
+    }
     if (existing && existing.ownerUnionId !== ctx.user.unionId) throw new AmberError('conflict', `这里已经有别人的页面叫「${name}」，换个名字`);
     const label = existing?.title ?? pageTitleOf(files) ?? name;
     // The agent may believe it renamed the page: the name set on the website stays.
@@ -797,8 +805,8 @@ export class PageService {
     const mine = viewer === p.ownerUnionId && (dev || !c) ? this.devApp(p, b) : undefined;
     if (mine) return mine;
     if (!c) throw new AmberError('not_found', `应用「${name}」已下线`);
-    // The owner's own app, still theirs (reassigned apps stop working here), or a global one.
-    if (!c.global && c.ownerUnionId !== p.ownerUnionId) throw new AmberError('not_found', `应用「${name}」已经不属于页面的创建人`);
+    // The owner's own app, still theirs (reassigned apps stop working here), a global one, or one the page was handed over with.
+    if (!c.global && c.ownerUnionId !== p.ownerUnionId && c.ownerUnionId !== b.owner) throw new AmberError('not_found', `应用「${name}」已经不属于页面的创建人`);
     return c;
   }
 
@@ -811,7 +819,7 @@ export class PageService {
     // An app the owner has not confirmed for this page yet (publishing does): the 开发版 asks before its first run.
     if (dev && !dev.allowNew && p.apps.some(a => a.name === app) && !live.apps.some(a => a.name === app)) throw new AmberError('needs_new_app', `开发版新增了「${app}」，运行前需要你同意`);
     const cmd = this.resolveApp(p, app, viewer.unionId, !!dev), devApp = cmd.status !== 'active';
-    if (cmd.script.secrets?.length && viewer.unionId !== p.ownerUnionId) throw new AmberError('forbidden', `「${cmd.name}」用到了创建人的密钥，只有页面创建人自己能通过页面调用`);
+    if (cmd.script.secrets?.length && (viewer.unionId !== p.ownerUnionId || p.apps.some(a => a.name === app && a.owner === cmd.ownerUnionId && a.owner !== viewer.unionId))) throw new AmberError('forbidden', `「${cmd.name}」用到了创建人的密钥，只有页面创建人自己能通过页面调用`);
     if (cmd.options.confirm && !confirmed) throw new AmberError('needs_confirm', `「${cmd.name}」需要确认后执行`);
     const caller: Caller = { unionId: viewer.unionId, openId: viewer.openId, chatId: p.chatId, chatType: p.chatType, channel: 'page', pageId: p.id };
     this.store.audit(viewer.unionId, 'page.call', { id, page: p.name, app: cmd.name, commandId: cmd.id, ...(dev ? { dev: p.version } : {}), ...(devApp ? { devApp: true } : {}) });
@@ -894,6 +902,29 @@ export class PageService {
     const r = this.releaseOf(this.store.getPage(p.id)!);
     this.store.updatePage(p.id, { access, members, release: r?.version !== undefined ? { ...r, access: undefined, members: undefined } : null });
     this.store.audit(by, 'page.access', { id: p.id, name: p.name, access, members, ...more });
+  }
+
+  /** Hands the page to someone else, at once. Its apps stay their creators', and nobody gets access to data by it. */
+  async transfer(id: string, actor: string, isAdmin: boolean, to: string, openId: string | undefined): Promise<PageRow> {
+    const p = this.store.getPage(id);
+    if (!p || p.status !== 'active') throw new AmberError('not_found', '页面不存在');
+    if (!this.canManage(p, actor, isAdmin)) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以转交' : '只有页面的创建人或管理员可以转交');
+    if (!/^on_[A-Za-z0-9_]+$/.test(to)) throw new AmberError('bad_request', '请选要转交给谁');
+    if (to === p.ownerUnionId) throw new AmberError('bad_request', '他已经是这个页面的创建人');
+    const names = this.unreviewed(p);
+    if (names.length) throw new AmberError('needs_review', `应用${names.map(n => `「${n}」`).join('、')}还没有审核，别人不能用。请创建人先提交审核，通过后再转交`);
+    const keep = (apps: PageApp[]) => apps.map(a => a.global || a.owner ? a : { ...a, owner: p.ownerUnionId });
+    this.store.atomically(() => {
+      this.store.updatePage(id, { ownerUnionId: to, ownerOpenId: openId ?? null, members: p.members.filter(u => u !== to), apps: keep(p.apps), history: p.history.map(h => ({ ...h, apps: keep(h.apps) })),
+        pending: null, dev: null, release: null, ...(p.chatType === 'p2p' ? { adopt: true } : {}) });
+      this.store.audit(actor, 'page.transfer', { id, name: p.name, from: p.ownerUnionId, to });
+    });
+    this.prune(id);
+    const now = this.store.getPage(id)!;
+    const say = (unionId: string, text: string) => this.deps.send({ unionId }, closedCard(`页面「${this.label(now)}」已转交`, 'blue', text)).catch((e: any) => console.log(new Date().toISOString(), 'page notice failed', id, e?.response?.data?.code ?? e?.message));
+    await say(to, `你现在是它的创建人，可以更新页面、去掉名单里的人。它调用的应用仍归原来的创建人，你能查到哪些数据取决于你自己的数据权限。\n[打开页面](${this.url(now)})`);
+    if (actor !== p.ownerUnionId) await say(p.ownerUnionId, '管理员把它转交给了别人。你的应用和数据权限没有变化。');
+    return now;
   }
 
   /** The display name ('' = back to amber.json's) and description people see on the website. At once, also for a page

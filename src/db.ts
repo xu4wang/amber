@@ -110,11 +110,14 @@ export interface ExecutorEnv {
   follow?: string;
 }
 /** An app a page may call, fixed when the owner confirms: a global app by name, or the owner's own by chat + line. */
-export interface PageApp { name: string; commandId: string; chatId: string; line: string; global: boolean }
+/** `owner`: whose app it is, where the page has been handed to someone else since. */
+export interface PageApp { name: string; commandId: string; chatId: string; line: string; global: boolean; owner?: string }
 /** members = chosen people in the page's group (must still be in it); people = chosen people anywhere in the company. */
 export type PageAccess = 'owner' | 'group' | 'members' | 'people';
 export interface PageRow {
   id: string; name: string; chatId: string; chatType: ScopeType; ownerUnionId: string; ownerOpenId: string | null;
+  /** Handed over from someone's private chat: it moves to the new owner's when their agent first updates it. */
+  adopt?: boolean;
   access: PageAccess; members: string[]; apps: PageApp[]; version: number; status: 'pending' | 'active' | 'deleted';
   /** An upload waiting for the owner's confirmation (new page, or the apps it calls changed). */
   pending: PagePending | null;
@@ -446,6 +449,7 @@ export class Store {
     const pageCols = (this.db.prepare('PRAGMA table_info(pages)').all() as { name: string }[]).map(c => c.name);
     if (!pageCols.includes('dev_json')) this.db.exec('ALTER TABLE pages ADD COLUMN dev_json TEXT');
     if (!pageCols.includes('history_json')) this.db.exec('ALTER TABLE pages ADD COLUMN history_json TEXT');
+    if (!pageCols.includes('adopt')) this.db.exec('ALTER TABLE pages ADD COLUMN adopt INTEGER NOT NULL DEFAULT 0');
     if (!pageCols.includes('release_json')) this.db.exec('ALTER TABLE pages ADD COLUMN release_json TEXT');
     if (!pageCols.includes('title')) this.db.exec('ALTER TABLE pages ADD COLUMN title TEXT');
     if (!pageCols.includes('description')) this.db.exec(`ALTER TABLE pages ADD COLUMN description TEXT NOT NULL DEFAULT ''`);
@@ -1194,7 +1198,7 @@ export class Store {
   private pageRow(r: Record<string, unknown> | undefined): PageRow | undefined {
     if (!r) return undefined;
     return {
-      id: String(r.id), name: String(r.name), chatId: String(r.chat_id), chatType: r.chat_type as ScopeType, ownerUnionId: String(r.owner_union_id), ownerOpenId: (r.owner_open_id as string) ?? null,
+      id: String(r.id), name: String(r.name), chatId: String(r.chat_id), chatType: r.chat_type as ScopeType, adopt: !!r.adopt, ownerUnionId: String(r.owner_union_id), ownerOpenId: (r.owner_open_id as string) ?? null,
       access: r.access as PageAccess, members: JSON.parse(String(r.members_json)), apps: JSON.parse(String(r.apps_json)), version: Number(r.version), status: r.status as PageRow['status'],
       pending: r.pending_json ? JSON.parse(String(r.pending_json)) : null,
       dev: r.dev_json ? JSON.parse(String(r.dev_json)) : null, history: r.history_json ? JSON.parse(String(r.history_json)) : [],
@@ -1272,7 +1276,7 @@ export class Store {
     this.db.prepare(`INSERT INTO pages (id, name, chat_id, chat_type, owner_union_id, owner_open_id, status, pending_json, created_at, updated_at) VALUES (?,?,?,?,?,?,'pending',?,?,?)`)
       .run(p.id, p.name, p.chatId, p.chatType, p.ownerUnionId, p.ownerOpenId, p.pending ? JSON.stringify(p.pending) : null, now, now);
   }
-  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'release' | 'title' | 'description' | 'ownerOpenId'>>): void {
+  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'release' | 'title' | 'description' | 'ownerOpenId' | 'ownerUnionId' | 'chatId' | 'adopt'>>): void {
     const cols: string[] = [], args: (string | number | null)[] = [];
     const set = (c: string, v: string | number | null) => { cols.push(`${c} = ?`); args.push(v); };
     if (f.access !== undefined) set('access', f.access);
@@ -1287,6 +1291,9 @@ export class Store {
     if (f.title !== undefined) set('title', f.title);
     if (f.description !== undefined) set('description', f.description);
     if (f.ownerOpenId !== undefined) set('owner_open_id', f.ownerOpenId);
+    if (f.ownerUnionId !== undefined) set('owner_union_id', f.ownerUnionId);
+    if (f.chatId !== undefined) set('chat_id', f.chatId);
+    if (f.adopt !== undefined) set('adopt', f.adopt ? 1 : 0);
     // Saving a 开发版 changes nothing for the people using the page.
     if (Object.keys(f).some(k => k !== 'dev' && k !== 'pending' && k !== 'release')) set('updated_at', Date.now());
     this.db.prepare(`UPDATE pages SET ${cols.join(', ')} WHERE id = ?`).run(...args, id);

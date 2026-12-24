@@ -1015,7 +1015,7 @@ const AUDIT_LABEL = {
   'config.delete': '删除配置项', 'config.drop_all': '删除全部配置项', 'secret.delete': '删除密钥', 'request.cancel': '取消确认请求',
   'review.feishu_check_failed': '飞书审批状态查询失败', 'schedule.missed': '定时任务错过（Amber 未运行）', 'web.logout_all': '退出所有网站登录',
   'trigger.request': '请求新建触发器', 'trigger.create': '新建触发器', 'trigger.cancel': '取消新建触发器', 'trigger.pause': '暂停触发器', 'trigger.resume': '恢复触发器', 'trigger.delete': '删除触发器', 'trigger.deliver_failed': '触发器通知发送失败',
-  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.edit': '编辑页面名称和说明', 'page.dev_save': '保存页面开发版', 'page.review_apps': '提交页面用到的应用审核', 'page.release_failed': '页面没有发布', 'command.approved': '审核通过，等待发布', 'command.rollback': '回滚应用', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.request': '申请查看页面', 'page.request_status': '查看申请的审批状态变化', 'page.request_declared': '查看申请的检查结果更新', 'page.request_opened': '查看申请通过，已加人', 'page.request_stopped': '停止查看申请', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
+  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.edit': '编辑页面名称和说明', 'page.dev_save': '保存页面开发版', 'page.review_apps': '提交页面用到的应用审核', 'page.release_failed': '页面没有发布', 'command.approved': '审核通过，等待发布', 'command.rollback': '回滚应用', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.transfer': '转交页面', 'page.request': '申请查看页面', 'page.request_status': '查看申请的审批状态变化', 'page.request_declared': '查看申请的检查结果更新', 'page.request_opened': '查看申请通过，已加人', 'page.request_stopped': '停止查看申请', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
   'startup.seed': '首次启动写入默认设置', 'startup.interrupted_runs': '重启时标记中断的执行', 'startup.unrunnable': '发现不能执行的应用',
 };
 let AUDIT = { rows: [], cat: '', q: '', chat: '', trigger: '', done: false, categories: [], chats: [] };
@@ -1093,6 +1093,10 @@ function pagePane({ pg, scope }, part = 'info') {
         <button class="btn primary" data-pg="access">保存</button></div>`
       : `<p>${ACC[pg.access]}${chosen ? `（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
     ${part === 'versions' ? '<div class="box" id="pg-versions"><p class="note">加载中……</p></div>' : ''}
+    ${part === 'transfer' && pg.canDelete ? `<div class="box"><h3>转交给别人</h3>
+      <p>对方马上成为这个页面的创建人，${pg.mine ? '你' : '原来的创建人'}不再能管理它；不在访问名单里的话，也打不开了。</p>
+      <p>只转页面：页面调用的应用仍归原来的创建人，数据权限也不会转。还没发布的开发版会丢弃。</p>
+      <div class="field pg-add"><input id="pg-to" placeholder="输入对方的公司邮箱" style="max-width:320px"> <button type="button" class="btn primary" data-pg-transfer="1">转交</button></div></div>` : ''}
     ${part === 'folder' ? (pg.canDelete ? moveBox(pg) : folderBox('page', pg.folder, false, scope)) : ''}`;
   if (part === 'info' && pg.usage !== undefined) loadPageUsage(pg);
   if (part === 'versions') loadVersions(pageVers(pg));
@@ -1664,6 +1668,18 @@ document.addEventListener('click', async ev => {
     if (!ITEMS.has(back)) welcome();
     return;
   }
+  if (ev.target.closest('[data-pg-transfer]')) {
+    const it = ITEMS.get(SEL), email = document.getElementById('pg-to').value.trim();
+    if (!it || it.kind !== 'page' || !email) return;
+    if (!confirm(`把「${it.pg.title}」转交给 ${email}？马上生效，要对方或管理员才能转回来。`)) return;
+    const r = await post(`/web/api/pages/${it.pg.id}/transfer`, { email }).catch(e => ({ ok: false, message: e.message }));
+    if (!r.ok) return alert(r.message || '转交失败');
+    toast('已转交');
+    const back = SEL;
+    await reload(back);
+    if (!ITEMS.has(back)) welcome();
+    return;
+  }
   const copyBtn = ev.target.closest('[data-pg-copy]');
   if (copyBtn) {
     try { await navigator.clipboard.writeText(copyBtn.dataset.pgCopy); toast('已复制'); } catch { prompt('复制报表名称', copyBtn.dataset.pgCopy); }
@@ -2040,7 +2056,7 @@ function pageMenu(btn) {
   // In 报表中心 only admins grant, move and delete: others see those greyed out.
   const OFF = '报表中心的页面只有管理员可以操作';
   const may = (on, op, label, cls = '') => on ? item(op, label, cls) : pg.inCenter ? item(op, label, cls + ' off').replace('<button ', `<button disabled title="${OFF}" `) : '';
-  m.innerHTML = item('info', '页面信息') + (pg.hasDev ? item('dev', '打开开发版') : '') + (pg.mine ? item('versions', '版本历史') : '') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
+  m.innerHTML = item('info', '页面信息') + (pg.hasDev ? item('dev', '打开开发版') : '') + (pg.mine ? item('versions', '版本历史') : '') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动') + (pg.canDelete ? item('transfer', '转交') : '')
     + item('link', '复制链接') + (pg.canDelete || pg.inCenter ? '<hr>' + may(pg.canDelete, 'delete', '删除', 'danger') : '');
   document.body.appendChild(m);
   btn.classList.add('on');
