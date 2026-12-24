@@ -342,6 +342,13 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .pg-people { margin-bottom: 14px; }
 .pg-people .pg-members { margin-bottom: 10px; }
 .pg-add { margin: 0 0 8px; }
+.pg-req { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; padding: 14px 16px; background: var(--bg); border: 1px solid var(--line); }
+.pg-req .k { display: block; font-size: 12px; line-height: 18px; color: var(--muted); }
+.pg-req .v { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 15px; line-height: 24px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.pg-req .v button { flex: none; border: 0; background: none; padding: 2px 8px; font-size: 13px; line-height: 20px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--accent-ink); }
+.pg-req .v button:hover { text-decoration: underline; }
+.pg-req .btn { display: inline-flex; align-items: center; }
+.pg-request .note { margin: 8px 0 0; }
 .pg-quick { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 .pg-quick .note { margin: 0; }
 .pg-warn { border-left: 3px solid var(--warn); background: var(--bg); padding: 8px 12px; font-size: 13px; color: var(--body-ink); margin: 0 0 12px; }
@@ -1137,9 +1144,11 @@ async function copyText(text) {
 
 // Adding people takes an approval in Feishu (config pageRequests.required): the page's name to fill in there, and the form.
 function requestBox(pg) {
-  return `<div class="pg-request"><p>加人要走飞书审批，通过后 Amber 自动加上。去掉人直接在上面取消勾选，再点保存。</p>
+  return `<div class="pg-request">
     ${pg.unreviewed.length ? `<p class="pg-warn">应用${pg.unreviewed.map(n => `「${esc(n)}」`).join('、')}还没有审核，审核通过后才能加人。${pg.mine ? ' <button type="button" class="btn small" data-pg-review="1">提交审核</button>' : ''}</p>` : ''}
-    <p style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">报表名称：<code>${esc(pg.requestName)}</code> <button type="button" class="btn small" data-pg-copy="${esc(pg.requestName)}">复制</button><a class="btn small primary" style="display:inline-flex;align-items:center" href="${esc(pg.requestUrl)}" target="_blank" rel="noopener noreferrer">去飞书提审批</a></p></div>`;
+    <div class="pg-req"><div><span class="k">报表名称</span><span class="v">${esc(pg.requestName)}<button type="button" data-pg-copy="${esc(pg.requestName)}">复制</button></span></div>
+      <a class="btn small primary" href="${esc(pg.requestUrl)}" target="_blank" rel="noopener noreferrer">去飞书提审批</a></div>
+    <p class="note">加人走飞书审批，通过后自动加上。去掉人：取消上面的勾选，再点保存。</p></div>`;
 }
 
 // 指定的人: who is chosen (union_id → name), and the page's group members as quick picks.
