@@ -157,9 +157,8 @@
 .amber-mod.tools-on{outline:1px dashed #f0b45e;outline-offset:2px;border-radius:6px}
 .amber-embed{border-radius:6px;min-width:0}
 .amber-embed iframe{border:0;width:100%;display:block;min-height:120px;background:transparent}
-.amber-tools{position:absolute;right:100%;margin-right:6px;top:50%;transform:translateY(-50%);z-index:3;display:none;flex-direction:column;gap:2px;padding:3px;background:#fff;border:1px solid #e5e6eb;border-radius:8px;box-shadow:0 4px 16px rgba(31,35,41,.12)}
-.amber-tools.inside{right:auto;left:4px;margin-right:0}
-.amber-mod.tools-on>.amber-tools{display:flex}
+.amber-tools{position:absolute;left:0;top:0;z-index:99;display:none;flex-direction:column;gap:2px;padding:3px;background:#fff;border:1px solid #e5e6eb;border-radius:8px;box-shadow:0 4px 16px rgba(31,35,41,.12)}
+.amber-tools.show{display:flex}.amber-tools.row{flex-direction:row}
 .amber-tools button{all:unset;box-sizing:border-box;position:relative;width:30px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:8px;cursor:pointer;color:#4e5969;transition:background .12s,color .12s}
 .amber-tools button:hover{background:#f2f3f5;color:#1f2329}
 .amber-tools button.on{background:#e8efff;color:#3370ff}
@@ -167,7 +166,8 @@
 .amber-tools button.off{color:#c9cdd4;cursor:not-allowed}.amber-tools button.off:hover{background:none;color:#c9cdd4}
 .amber-tools button svg{width:18px;height:18px;display:block}
 .amber-tools button[data-tip]:hover::after{content:attr(data-tip);position:absolute;right:38px;top:50%;transform:translateY(-50%);white-space:nowrap;background:#1f2329;color:#fff;font:12px/1.5 -apple-system,"PingFang SC",system-ui,sans-serif;padding:4px 8px;border-radius:4px;pointer-events:none;z-index:4}
-.amber-tools.inside button[data-tip]:hover::after{right:auto;left:38px}
+.amber-tools.tip-r button[data-tip]:hover::after{right:auto;left:38px}
+.amber-tools.row button[data-tip]:hover::after{right:0;left:auto;top:auto;bottom:38px;transform:none}
 .amber-focus{position:fixed;inset:0;z-index:1000;background:#f5f6f8;overflow:auto}
 .amber-focus-back{height:36px;display:flex;align-items:center;padding:0 16px;font:13px -apple-system,"PingFang SC",system-ui,sans-serif}
 .amber-focus-back a{color:#646a73;text-decoration:none;cursor:pointer;display:flex;align-items:center;gap:4px;white-space:nowrap}.amber-focus-back svg{width:14px;height:14px;flex:none;display:block}.amber-focus-back a:hover{color:#1f2329}
@@ -293,7 +293,23 @@
   const hideTools = except => mods.forEach(m => m !== except && m.show(false));
   const INTERACTIVE = 'a,button,input,select,textarea,label,summary,[role=button],[data-amber-action],.bar,tr.click';
   const isControl = (t, stop) => { for (let n = t; n && n !== stop && n !== document; n = n.parentNode) if (n.onclick || (n.matches && n.matches(INTERACTIVE))) return true; return false; };
-  /** Tools for one module: add({ tip, title, icon, on, off, when, onClick(button) }), greyed out with the reason `off` (while when() is false, if given); the column is put back if the page redraws the box. */
+  /** How much text, chart or control a w×h box at (x, y) would hide: 0 when only blank. */
+  const covered = (x, y, w, h, self) => {
+    const seen = new Set();
+    let n = 0;
+    for (let px = x + 2; px <= x + w; px += (w - 4) / 4) for (let py = y + 2; py <= y + h; py += (h - 4) / 8) {
+      const e = document.elementsFromPoint(px, py).find(q => !self.contains(q));
+      if (!e || seen.has(e)) continue;
+      seen.add(e);
+      if (e.closest('svg,canvas,img,iframe,button,input,select,textarea')) { n++; continue; }
+      for (const t of e.childNodes) if (t.nodeType === 3 && t.data.trim()) {
+        const g = document.createRange(); g.selectNodeContents(t);
+        if ([...g.getClientRects()].some(q => q.left < x + w && q.right > x && q.top < y + h && q.bottom > y)) { n++; break; }
+      }
+    }
+    return n;
+  };
+  /** Tools for one module: add({ tip, title, icon, on, off, when, onClick(button) }), greyed out with the reason `off` (while when() is false, if given); the column stands beside the box. */
   const toolKit = box => {
     css();
     box.classList.add('amber-mod');
@@ -302,7 +318,7 @@
     const items = [];
     const m = {
       box,
-      drop() { mods.splice(mods.indexOf(m), 1); box.classList.remove('tools-on'); if (seen) seen.disconnect(); col.remove(); },
+      drop() { mods.splice(mods.indexOf(m), 1); box.classList.remove('tools-on'); window.removeEventListener('resize', again); document.removeEventListener('scroll', again, true); if (seen) seen.disconnect(); col.remove(); },
       add(t) {
         const b = document.createElement('button');
         b.type = 'button';
@@ -326,18 +342,39 @@
             b.setAttribute('data-tip', off ? `${t.tip}（${t.off}）` : t.tip);
           }
           box.classList.add('amber-mod');
-          if (col.parentNode !== box) box.appendChild(col);
-          // No room for the column outside, at the window's edge or in a box that cuts off what leaves it: put it just inside.
-          let edge = 0;
-          for (let n = box; n && n !== document.body; n = n.parentElement) if (getComputedStyle(n).overflowX !== 'visible') edge = Math.max(edge, n.getBoundingClientRect().left);
-          col.classList.toggle('inside', box.getBoundingClientRect().left - edge < 46);
         }
-        box.classList.toggle('tools-on', want && items.length > 0);
+        const on2 = want && items.length > 0;
+        box.classList.toggle('tools-on', on2);
+        col.classList.toggle('show', on2);
+        if (on2) { (box.closest('.amber-focus') || document.body).appendChild(col); place(); } else col.remove();
       },
     };
-    // A page that redraws the box with innerHTML takes the column with it: put it back while it is showing.
-    const seen = window.MutationObserver && new MutationObserver(() => { if (col.parentNode !== box && box.classList.contains('tools-on')) box.appendChild(col); });
-    if (seen) seen.observe(box, { childList: true });
+    // Beside the module, not in it: nothing the page does to the box cuts the column off or takes it away.
+    const place = () => {
+      const b = box.getBoundingClientRect(), W = document.documentElement.clientWidth, H = window.innerHeight;
+      if (!box.isConnected || !b.width) return m.show(false);
+      const mid = (Math.max(b.top, 0) + Math.min(b.bottom, H)) / 2, gap = 6;
+      const at = side => {
+        col.classList.toggle('row', side !== 'left' && side !== 'right');
+        const w = col.offsetWidth, h = col.offsetHeight, y = Math.max(b.top, Math.min(b.bottom - h, mid - h / 2));
+        const [x, t] = side === 'left' ? [b.left - gap - w, y] : side === 'right' ? [b.right + gap, y] : [Math.min(b.right, W) - 4 - w, side === 'top' ? b.top - gap - h : side === 'in' ? b.top + 4 : b.bottom + gap];
+        const fits = x >= 2 && x + w <= W - 2 && t >= 0 && t + h <= H;
+        return { side, x, t, w, bad: (fits ? 0 : 1000) + covered(x, t, w, h, col) };
+      };
+      // The first place where it hides nothing (in: the module's own top right corner); else the one where it hides least.
+      let best = null;
+      for (const side of ['left', 'right', 'top', 'in', 'bottom']) { const c = at(side); if (!best || c.bad < best.bad) best = c; if (!best.bad) break; }
+      at(best.side);
+      col.classList.toggle('tip-r', best.side === 'right' ? best.x + best.w + 200 < W : best.x < 200);
+      col.style.left = col.style.top = '0px';
+      const o = col.getBoundingClientRect();
+      col.style.left = best.x - o.left + 'px'; col.style.top = best.t - o.top + 'px';
+    };
+    const again = ev => { if (box.classList.contains('tools-on') && !(ev && ev.target === document)) place(); };
+    window.addEventListener('resize', again);
+    document.addEventListener('scroll', again, true);   // a scrolling box inside the page; the page's own scroll moves both
+    const seen = window.ResizeObserver && new ResizeObserver(() => again());
+    if (seen) seen.observe(box);
     mods.push(m);
     return m;
   };
@@ -375,6 +412,7 @@
   const unfocus = () => {
     if (!focused) return;
     const f = focused; focused = null;
+    hideTools();
     if (f.ph.parentNode) f.ph.parentNode.replaceChild(f.el, f.ph);
     f.ov.remove();
     document.documentElement.style.overflow = f.overflow;
