@@ -27,6 +27,8 @@ export interface PageRequestConfig {
   /** Feishu's own number of the approval (`id` or `pid` in the address of its edit page): the website links to the form with it, or
    *  else to the list of all forms. */
   formId?: string;
+  /** chat_id: the list also goes to this group when it asks for data, with a note of its own on what to do there. */
+  handleChat?: string; handleChatNote?: string;
   /** open_ids told instead of the people of that node (to try it out). */
   notifyTo?: string[];
 }
@@ -69,6 +71,8 @@ export interface PageRequestRow { instance: string; status: string; data: PageRe
 
 export const PAGE_REQUEST_OPEN = 'PENDING';
 const MAX_PAGES = 20, MAX_PEOPLE = 50;
+/** What the pages of a request read, together. */
+const listItems = (d: PageRequestData): string[] => [...new Set(d.pages.flatMap(p => Object.values(p.requires).flat()))];
 /** Whether it can be acted on at all: read in full, and every app says what it needs. */
 export const ready = (d: PageRequestData): boolean => !d.problems.length && !d.pages.some(p => p.undeclared.length);
 /** How far back requests are looked for: long enough to catch up after Amber was down over a long weekend. */
@@ -85,6 +89,8 @@ export function pageRequestsOf(v: unknown): PageRequestConfig {
   if (o.required && (typeof o.handleNode !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(o.handleNode))) throw new Error('config.json: pageRequests.required needs handleNode: the node_id of the last node, not its name');
   if (o.handleNote !== undefined && typeof o.handleNote !== 'string') throw new Error('config.json: pageRequests.handleNote must be text');
   if (o.formId !== undefined && !(typeof o.formId === 'string' && /^\d{6,30}$/.test(o.formId))) throw new Error('config.json: pageRequests.formId must be the number in the address of the edit page (id=…), as text');
+  if (o.handleChat !== undefined && !/^oc_[A-Za-z0-9]+$/.test(String(o.handleChat))) throw new Error('config.json: pageRequests.handleChat must be a chat_id');
+  if (o.handleChatNote !== undefined && typeof o.handleChatNote !== 'string') throw new Error('config.json: pageRequests.handleChatNote must be text');
   if (o.notifyTo !== undefined && !(Array.isArray(o.notifyTo) && o.notifyTo.length && o.notifyTo.every(x => /^ou_[A-Za-z0-9]+$/.test(String(x))))) throw new Error('config.json: pageRequests.notifyTo must be open_ids');
   return o as unknown as PageRequestConfig;
 }
@@ -210,7 +216,7 @@ export class PageRequests {
       if (!who || this.store.getPageRequest(instance)!.progress.told?.includes(key)) continue;
       let ok = false;
       try {
-        ok = !!(await this.deps.send(who.startsWith('ou_') ? { openId: who } : { unionId: who }, await card()));
+        ok = !!(await this.deps.send(who.startsWith('oc_') ? { chatId: who } : who.startsWith('ou_') ? { openId: who } : { unionId: who }, await card()));
         if (!ok) throw new Error('no message id');
       }
       catch (e) { log('notice failed', instance, kind, (e as Error).message); }
@@ -239,6 +245,8 @@ export class PageRequests {
       if (to.some(o => !progress.handlers?.includes(o))) this.mark(instance, p => { p.handlers = [...new Set([...(p.handlers ?? []), ...to])]; p.remindedAt ??= Date.now(); });
       // Sent again when it says something else, e.g. an app has declared what it uses since.
       await this.tell(instance, `turn ${list}`, to, () => this.handleCard(row, serial, 'turn'), (p, who) => { p.listed = { ...(typeof p.listed === 'object' ? p.listed : {}), [who]: { list, at: Date.now() } }; });
+      // Only for those who give access there: being in the group is no proof that whoever finishes has seen it.
+      if (this.cfg.handleChat && ready(data) && listItems(data).length) await this.tell(instance, `turn ${list}`, [this.cfg.handleChat], () => this.chatCard(row, serial));
       const last = this.store.getPageRequest(instance)!.progress.remindedAt ?? 0;
       if (Date.now() - last >= REMIND_MS && workingHours(Date.now())) {
         this.mark(instance, p => { p.remindedAt = Date.now(); });
@@ -328,12 +336,19 @@ export class PageRequests {
   private async card(row: PageRequestRow, serial: string, title: string, color: string, text: string, links = false): Promise<object> {
     return closedCard(title, color, [...await this.lines(row, serial, links), '', text, `[打开审批单](${requestUrl(row.instance)})`].join('\n'));
   }
+  private async listText(data: PageRequestData): Promise<string[]> {
+    const names = await this.names(data.people);
+    return ['看报表的人：', ...data.people.map((u, i) => `${names[i]} ${u}`), '用到的表：', ...listItems(data)];
+  }
+  /** The list for the group. Nothing to click: the request is handled in Feishu, by the people of the last node. */
+  private async chatCard(row: PageRequestRow, serial: string): Promise<object> {
+    const text = [...(this.cfg.handleChatNote ? [this.cfg.handleChatNote] : []), '```', ...await this.listText(row.data), '```'].join('\n');
+    return this.card(row, serial, '有一张报表审批要核对数据权限', 'blue', text);
+  }
   /** For the people of the last node: everything they need, with a list to pass on. */
   private async handleCard(row: PageRequestRow, serial: string, why: 'turn' | 'again' | 'confirm'): Promise<object> {
     const { data } = row, ok = !data.problems.length && ready(data);
-    const items = [...new Set(data.pages.flatMap(p => Object.values(p.requires).flat()))];
-    const names = await this.names(data.people);
-    const list = ['看报表的人：', ...data.people.map((u, i) => `${names[i]} ${u}`), '用到的表：', ...items];
+    const items = listItems(data), list = await this.listText(data);
     const md = [...await this.lines(row, serial), `**发起人**：${data.initiator ? (await this.names([data.initiator]))[0] : '（没有读到）'}`];
     if (!ok) md.push('', '**先不要办理**：', ...(data.problems.length ? data.problems.map(p => `- ${clean(p)}`) : ['- 有应用没有声明用到的表，要等创建人补上']));
     else if (!items.length) md.push('', `这些报表打开时不查数据库，不用开通数据权限。核对后${why === 'confirm' ? '点下面的按钮' : '在审批单里点「已办理」'}，Amber 就把人加进报表名单。`);

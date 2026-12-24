@@ -41,7 +41,7 @@ const daily = async (env: Env) => { await activate(env, { chatId: GROUP, chatTyp
 
 test('page requests: the config of the last node is checked', () => {
   assert.equal(pageRequestsOf(CFG).handleNode, 'n2');
-  for (const bad of [{ required: 'yes' }, { handleNode: undefined }, { handleNode: '办理' }, { notifyTo: [] }, { notifyTo: ['x'] }, { handleNote: 1 }]) assert.throws(() => pageRequestsOf({ ...CFG, ...bad }), /pageRequests/);
+  for (const bad of [{ required: 'yes' }, { handleNode: undefined }, { handleNode: '办理' }, { notifyTo: [] }, { notifyTo: ['x'] }, { handleChat: 'ou_x' }, { handleChatNote: 1 }, { handleNote: 1 }]) assert.throws(() => pageRequestsOf({ ...CFG, ...bad }), /pageRequests/);
   assert.throws(() => pageRequestsOf({ ...CFG, formId: 'ABC-1' }), /formId/);
   assert.match(decodeURIComponent(requestFormUrl('678236754')), /create-form\/index\?id=678236754$/);
   assert.match(decodeURIComponent(requestFormUrl()), /pages\/create\/index$/);
@@ -188,6 +188,29 @@ test('page requests: an earlier node of the same name does not count, whether or
       assert.deepEqual(members(env, 'aaaaaaa1'), ['people', ['on_carol']]);
     } finally { await env.close(); }
   }
+});
+
+test('page requests: a list with data also goes to the group, once, and proves nothing', async () => {
+  const env = await setup({ handleChat: 'oc_data', handleChatNote: '在群里核对' });
+  try {
+    env.fake.chats.set('oc_data', { ...env.fake.chats.get(GROUP)! });
+    await daily(env); page(env, 'aaaaaaa2', 'plain');
+    const inChat = () => env.fake.sent.filter(s => s.to.chatId === 'oc_data');
+    const id = ask(env, 'daily', [env.carol]), none = ask(env, 'plain', [env.carol]);
+    await poll(env); assert.equal(inChat().length, 0, 'not before the last node');
+    turn(env, id); turn(env, none); await poll(env); await poll(env);
+    assert.equal(inChat().length, 1);
+    const t = FakeFeishu.text(inChat()[0].card);
+    assert.match(t, /NO-1.*在群里核对.*on_carol.*库\.商户.*库\.交易/s); assert.doesNotMatch(t, /停止这张单/);
+    assert.equal(heard(env, env.alice, /等你办理/).length, 2, 'they are told as before');
+    assert.deepEqual(Object.keys(env.amber.store.getPageRequest(id)!.progress.listed as object), ['ou_alice']);
+    handled(env, id); await poll(env);
+    assert.deepEqual(members(env, 'aaaaaaa1'), ['people', ['on_carol']]); assert.equal(inChat().length, 1);
+    // Out of the group, the rest goes on.
+    env.fake.chats.delete('oc_data'); page(env, 'aaaaaaa3', 'other', ['甲']);
+    const out = ask(env, 'other', [env.carol]); turn(env, out); await poll(env); handled(env, out); await poll(env);
+    assert.deepEqual(members(env, 'aaaaaaa3'), ['people', ['on_carol']]); assert.equal(inChat().length, 1);
+  } finally { await env.close(); }
 });
 
 test('page requests: people chosen from the group lose the page with the group, whatever is saved', async () => {
