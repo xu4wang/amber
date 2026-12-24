@@ -299,6 +299,7 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .themebtn .i-sun, :root[data-theme="dark"] .themebtn .i-moon { display: none; }
 :root[data-theme="dark"] .themebtn .i-sun { display: inline; }
 /* Page settings: apps it calls, who may open it (option cards), chosen members. */
+.pg-vers th { text-align: left; }
 .pg-apps { list-style: none; margin: 0; padding: 0; }
 .pg-apps li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 0; border-top: 1px solid var(--line-2); }
 .pg-apps li:first-child { border-top: none; padding-top: 0; }
@@ -528,7 +529,7 @@ const node = (id, summary, inner) => `<details class="node" data-node="${esc(id)
 function pageLeaf(pg, scope) {
   const key = 'pg:' + (scope === 'center' ? 'c:' : '') + pg.id;   // a page can be in its group and in 报表中心 too
   ITEMS.set(key, { kind: 'page', pg, scope });
-  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="chip">页面</span>${pg.mine || DATA.isAdmin ? '' : '<span class="sub">别人分享</span>'}${moreBtn(key)}</div>`;
+  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="chip">页面</span>${pg.hasDev ? '<span class="chip warn">有开发版</span>' : ''}${pg.mine || DATA.isAdmin ? '' : '<span class="sub">别人分享</span>'}${moreBtn(key)}</div>`;
 }
 
 // The folders people filed apps and pages under ("财务/上账"), inside a chat's node: sub-folders first, then the rest.
@@ -982,7 +983,7 @@ const AUDIT_LABEL = {
   'config.delete': '删除配置项', 'config.drop_all': '删除全部配置项', 'secret.delete': '删除密钥', 'request.cancel': '取消确认请求',
   'review.feishu_check_failed': '飞书审批状态查询失败', 'schedule.missed': '定时任务错过（Amber 未运行）', 'web.logout_all': '退出所有网站登录',
   'trigger.request': '请求新建触发器', 'trigger.create': '新建触发器', 'trigger.cancel': '取消新建触发器', 'trigger.pause': '暂停触发器', 'trigger.resume': '恢复触发器', 'trigger.delete': '删除触发器', 'trigger.deliver_failed': '触发器通知发送失败',
-  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
+  'page.publish_request': '请求发布页面', 'page.open': '打开页面', 'page.publish': '发布页面', 'page.publish_cancel': '取消发布页面', 'page.update': '更新页面内容', 'page.dev_save': '保存页面开发版', 'page.dev_discard': '丢弃页面开发版', 'page.rollback': '回滚页面', 'page.access': '修改页面访问范围', 'page.delete': '删除页面', 'page.folder': '移动页面目录', 'page.center': '移到报表中心', 'command.folder': '移动应用目录', 'folder.add': '新建目录', 'folder.rename': '重命名目录', 'folder.delete': '删除目录', 'folder.move': '移动目录', 'page.call': '页面调用应用',
   'startup.seed': '首次启动写入默认设置', 'startup.interrupted_runs': '重启时标记中断的执行', 'startup.unrunnable': '发现不能执行的应用',
 };
 let AUDIT = { rows: [], cat: '', q: '', chat: '', trigger: '', done: false, categories: [], chats: [] };
@@ -1025,10 +1026,11 @@ async function auditPane(more = false) {
 let PGSEC = 'view';
 function pagePane({ pg, scope }, part = 'info') {
   const pane = document.getElementById('pane');
-  pane.classList.toggle('viewing', part === 'view');
+  pane.classList.toggle('viewing', part === 'view' || part === 'dev');
   // Clicking a page opens it here, on the right (the page's own shell, framed by the website).
-  if (part === 'view') {
-    pane.innerHTML = `<div class="pg-view-head">${backBtn}<b>${esc(pg.title)}</b><a href="${esc(pg.url)}" target="_blank" rel="noopener" title="在新标签页打开" aria-label="在新标签页打开">↗</a></div><iframe class="pg-view" src="${esc(pg.url)}" title="${esc(pg.title)}"></iframe>`;
+  if (part === 'view' || part === 'dev') {
+    const url = pg.url + (part === 'dev' ? 'dev/' : '');
+    pane.innerHTML = `<div class="pg-view-head">${backBtn}<b>${esc(pg.title)}</b><a href="${esc(url)}" target="_blank" rel="noopener" title="在新标签页打开" aria-label="在新标签页打开">↗</a></div><iframe class="pg-view" src="${esc(url)}" title="${esc(pg.title)}"></iframe>`;
     return;
   }
   const ACC = { owner: '仅我', group: '群里所有人', members: '指定的群成员', people: '指定的人' };
@@ -1056,8 +1058,10 @@ function pagePane({ pg, scope }, part = 'info') {
       <div class="pg-foot"><p class="note" style="margin:0">每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。</p>
         <button class="btn primary" data-pg="access">保存</button></div>`
       : `<p>${ACC[pg.access]}${chosen ? `（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
+    ${part === 'versions' ? '<div class="box" id="pg-versions"><p class="note">加载中……</p></div>' : ''}
     ${part === 'folder' ? (pg.canDelete ? moveBox(pg) : folderBox('page', pg.folder, false, scope)) : ''}`;
   if (part === 'info' && pg.usage !== undefined) loadPageUsage(pg);
+  if (part === 'versions') loadPageVersions(pg);
   if (part === 'access' && pg.canGrant) {
     let loaded = false;
     const show = async () => {
@@ -1203,6 +1207,40 @@ function pageUsageLine(u) {
   if (!u || (!u.calls && !u.opens)) return '<p class="note">还没有人通过这个页面调用应用，也没有打开记录。</p>';
   return `<p>调用 <b>${u.calls}</b> 次（成功 ${u.ok}，失败 ${u.failed}），${u.callers} 人调用过${u.lastCallAt ? `，最近一次 ${fmtTime(u.lastCallAt)}` : ''}。<br>打开 <b>${u.opens}</b> 次，${u.openers} 人打开过${u.lastOpenAt ? `，最近一次 ${fmtTime(u.lastOpenAt)}` : ''}。</p>`;
 }
+// The owner's versions: the 开发版 (open, publish, discard) and those to go back to.
+let VERS = null;
+async function loadPageVersions(pg) {
+  const r = await fetch(`/web/api/pages/${pg.id}/versions`).then(x => x.json()).catch(() => ({ ok: false }));
+  const box = document.getElementById('pg-versions');
+  if (!box) return;
+  if (!r.ok) { box.innerHTML = `<p class="note">${esc(r.message || '读不到版本记录')}</p>`; return; }
+  VERS = r;
+  const HOW = { publish: '发布', update: '直接更新', rollback: '回滚' };
+  const row = (v, what, at, title, btns) => `<tr><td>第 ${v} 版</td><td>${what}</td><td>${esc(title)}</td><td>${fmtTime(at)}</td><td style="text-align:right;white-space:nowrap">${btns}</td></tr>`;
+  const btn = (op, v, label, cls = '') => `<button type="button" class="btn small ${cls}" data-pgv="${op}" data-v="${v}">${label}</button>`;
+  box.innerHTML = `<h3>版本历史</h3><table class="pg-vers" style="width:100%"><thead><tr><th>版本</th><th>状态</th><th>名称</th><th>时间</th><th></th></tr></thead><tbody>
+    ${r.dev ? row(r.dev.version, '<span class="chip warn">开发版</span>', r.dev.at, r.dev.title, btn('open', r.dev.version, '打开') + ' ' + btn('publish', r.dev.version, '发布') + ' ' + btn('discard', r.dev.version, '丢弃')) : ''}
+    ${r.history.map(h => row(h.version, h.live ? '<span class="chip">生产版</span>' : HOW[h.how] || '', h.at, h.title, h.live ? '' : btn('rollback', h.version, '回滚到这一版'))).join('')}
+    </tbody></table><p class="note">保留最近 10 个版本。回滚只换页面，不改应用和已经写入的数据。</p>`;
+}
+async function pageVersionDo(pg, op, version) {
+  if (op === 'open') { PGSEC = 'dev'; return select(SEL); }
+  const q = op === 'publish' ? ['发布这个开发版？能打开这个页面的人都会看到这一版。', ...(VERS?.dev?.changes || [])].join('\n')
+    : op === 'discard' ? '丢弃这个开发版？丢弃后不能恢复，生产版不受影响。' : `回滚到第 ${version} 版？能打开这个页面的人都会看到那一版。`;
+  if (!confirm(q)) return;
+  const r = await post(`/web/api/pages/${pg.id}/${op}`, { version }).catch(e => ({ ok: false, message: e.message }));
+  if (!r.ok) alert(r.message || '操作失败');
+  else if (r.missing?.length) alert(`已回滚。这一版用到的应用现在不能用了：${r.missing.join('、')}`);
+  else toast({ publish: '已发布', discard: '已丢弃', rollback: '已回滚' }[op]);
+  await reload(SEL);
+}
+// Published from the bar of a 开发版 open on the right: that frame goes to the published page by itself.
+addEventListener('message', async ev => {
+  if (ev.origin !== location.origin || !ev.data || typeof ev.data.amberPagePublished !== 'string') return;
+  PGSEC = 'view';
+  await reload(SEL);
+});
+
 async function loadPageUsage(pg) {
   const r = await fetch(`/web/api/pages/${pg.id}/usage`).then(x => x.json()).catch(() => ({ ok: false }));
   const box = document.getElementById('pg-usage');
@@ -1503,6 +1541,12 @@ document.addEventListener('click', async ev => {
     toast('已移动');
     // The page's row now sits elsewhere in the tree (报表中心 rows have their own key).
     await reload('pg:' + (toCenter ? 'c:' : '') + it.pg.id);
+    return;
+  }
+  const verBtn = ev.target.closest('[data-pgv]');
+  if (verBtn) {
+    const it = ITEMS.get(SEL);
+    if (it && it.kind === 'page') await pageVersionDo(it.pg, verBtn.dataset.pgv, Number(verBtn.dataset.v));
     return;
   }
   const pgBtn = ev.target.closest('[data-pg]');
@@ -1842,6 +1886,8 @@ const ICON = {
   info: '<circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4M8 4.9v.1"/>',
   access: '<circle cx="6" cy="5.5" r="2.4"/><path d="M1.8 13.5c.4-2.4 2.1-3.8 4.2-3.8s3.8 1.4 4.2 3.8M10.8 3.4a2.3 2.3 0 0 1 0 4.4M12.4 9.9c1 .6 1.6 1.9 1.8 3.6"/>',
   folder: '<path d="M1.8 4.2V12.6h12.4V5.4H7.6L6.2 3.6H1.8z"/>',
+  dev: '<path d="M5.4 4.6 1.8 8l3.6 3.4M10.6 4.6 14.2 8l-3.6 3.4"/>',
+  versions: '<path d="M2.6 5.2A6 6 0 1 1 2 8M2.2 2.6v2.8H5M8 4.8V8l2.2 1.4"/>',
   link: '<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>',
   delete: '<path d="M2.8 4.4h10.4M6.4 4.4V2.8h3.2v1.6M4.2 4.4l.6 8.8h6.4l.6-8.8"/>',
 };
@@ -1860,7 +1906,7 @@ function pageMenu(btn) {
   // In 报表中心 only admins grant, move and delete: others see those greyed out.
   const OFF = '报表中心的页面只有管理员可以操作';
   const may = (on, op, label, cls = '') => on ? item(op, label, cls) : pg.inCenter ? item(op, label, cls + ' off').replace('<button ', `<button disabled title="${OFF}" `) : '';
-  m.innerHTML = item('info', '页面信息') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
+  m.innerHTML = item('info', '页面信息') + (pg.hasDev ? item('dev', '打开开发版') : '') + (pg.mine ? item('versions', '版本历史') : '') + may(pg.canGrant, 'access', '授权') + may(pg.canDelete, 'folder', '移动')
     + item('link', '复制链接') + (pg.canDelete || pg.inCenter ? '<hr>' + may(pg.canDelete, 'delete', '删除', 'danger') : '');
   document.body.appendChild(m);
   btn.classList.add('on');
