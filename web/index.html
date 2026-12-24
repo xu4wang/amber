@@ -342,12 +342,16 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .pg-people { margin-bottom: 14px; }
 .pg-people .pg-members { margin-bottom: 10px; }
 .pg-add { margin: 0 0 8px; }
-.pg-req { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; padding: 14px 16px; background: var(--bg); border: 1px solid var(--line); }
-.pg-req .k { display: block; font-size: 12px; line-height: 18px; color: var(--muted); }
-.pg-req .v { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 15px; line-height: 24px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-.pg-req .v button { flex: none; border: 0; background: none; padding: 2px 8px; font-size: 13px; line-height: 20px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--accent-ink); }
-.pg-req .v button:hover { text-decoration: underline; }
-.pg-req .btn { display: inline-flex; align-items: center; }
+.pg-req { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }
+.pg-req > div { min-width: 0; max-width: 100%; }
+.pg-req .k { display: block; margin-bottom: 6px; font-size: 12px; line-height: 18px; color: var(--muted); }
+/* The name and its copy button, as one control. */
+.pg-req .v { display: inline-flex; align-items: stretch; max-width: 100%; min-height: 40px; border: 1px solid var(--line-2); background: var(--bg); color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 600; }
+.pg-req .v span { padding: 9px 16px; min-width: 0; overflow-wrap: anywhere; }
+.pg-req .v button { flex: none; border: 0; border-left: 1px solid var(--line-2); background: var(--bg); padding: 0 18px; font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--accent-ink); }
+.pg-req .v button:hover { background: var(--accent-soft); }
+/* To the form and 保存, one above the other: the same size, on the same edge. */
+.pg-act.btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 144px; height: 40px; padding: 0; font-size: 13px; letter-spacing: 0; }
 .pg-request .note { margin: 8px 0 0; }
 .pg-quick { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 .pg-quick .note { margin: 0; }
@@ -1098,7 +1102,7 @@ function pagePane({ pg, scope }, part = 'info') {
       </div>
       ${envApps.length ? `<p class="pg-warn">访问的人会在执行端环境里运行 ${envApps.map(a => `「${esc(a.name)}」（${esc(a.env)}）`).join('、')}，能读到那个环境里的数据。</p>` : ''}
       <div class="pg-foot"><p class="note" style="margin:0">每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。</p>
-        <button class="btn primary" data-pg="access">保存</button></div>`
+        <button class="btn primary${pg.requestUrl ? ' pg-act' : ''}" data-pg="access">保存</button></div>`
       : `<p>${ACC[pg.access]}${chosen ? `（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
     ${part === 'versions' ? '<div class="box" id="pg-versions"><p class="note">加载中……</p></div>' : ''}
     ${part === 'folder' ? (pg.canDelete ? moveBox(pg) : folderBox('page', pg.folder, false, scope)) : ''}`;
@@ -1146,8 +1150,8 @@ async function copyText(text) {
 function requestBox(pg) {
   return `<div class="pg-request">
     ${pg.unreviewed.length ? `<p class="pg-warn">应用${pg.unreviewed.map(n => `「${esc(n)}」`).join('、')}还没有审核，审核通过后才能加人。${pg.mine ? ' <button type="button" class="btn small" data-pg-review="1">提交审核</button>' : ''}</p>` : ''}
-    <div class="pg-req"><div><span class="k">报表名称</span><span class="v">${esc(pg.requestName)}<button type="button" data-pg-copy="${esc(pg.requestName)}">复制</button></span></div>
-      <a class="btn small primary" href="${esc(pg.requestUrl)}" target="_blank" rel="noopener noreferrer">去飞书提审批</a></div>
+    <div class="pg-req"><div><span class="k">报表名称</span><span class="v"><span>${esc(pg.requestName)}</span><button type="button" data-pg-copy="${esc(pg.requestName)}">复制</button></span></div>
+      <a class="btn primary pg-act" href="${esc(pg.requestUrl)}" target="_blank" rel="noopener noreferrer">去飞书提审批</a></div>
     <p class="note">加人走飞书审批，通过后自动加上。去掉人：取消上面的勾选，再点保存。</p></div>`;
 }
 
