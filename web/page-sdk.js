@@ -89,6 +89,7 @@
       const t0 = Date.now();
       try {
         const r = await ask({ type: 'run', app: String(app), args: args || {} });
+        if (r.dev) isDev = true;   // an app that has only a 开发版
         if (!r.ok) throw Object.assign(new Error(r.error || '执行失败'), { code: 'failed', result: r });
         status(`「${app}」完成 · 以你的身份执行 · ${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
         hideTimer = setTimeout(() => { if (!busy) status(''); }, 2500);

@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Store, CommandRow, RequestRow, RequestKind, ScopeType } from './db.ts';
 import type { Caller, Block } from './engine.ts';
-import { ENV_NOT_GLOBAL, SELF_USE_ONLY, visibleCommands, findVisible, findManageable, runCommand, validateArgs, AmberError, missingSecrets, secretVault, lineOf, runParams, configParams, configValues, missingConfig, missingConfigMessage } from './engine.ts';
+import { ENV_NOT_GLOBAL, SELF_USE_ONLY, visibleCommands, findVisible, findManageable, findUsable, devOnly, ownDev, devRunnable, shownName, runCommand, validateArgs, AmberError, missingSecrets, secretVault, lineOf, runParams, configParams, configValues, missingConfig, missingConfigMessage } from './engine.ts';
 import type { Signer } from './identity.ts';
 import { checkPublicKey, seal, READ_INFO, type SealedBox } from './secret-box.ts';
 import { requestCard, agentReadDoneCard, runningCard, resultCard, errorCard, closedCard, person, sanitizeMarkdown, type Mentions } from './cards.ts';
@@ -131,7 +131,9 @@ export class AgentGate {
       params: runParams(c.params).map(p => ({ name: p.name, label: p.label, type: p.type, required: !!p.required, default: p.default, defaultFrom: p.defaultFrom, min: p.min, max: p.max, maxLength: p.maxLength, pattern: p.pattern })),
       options: c.options,
       // How `amber run` will behave for this command.
-      run: needsPerson(c) ? 'confirm_card' : 'direct',
+      run: needsPerson(c) || c.status !== 'active' ? 'confirm_card' : 'direct',
+      // Not published: only its creator can run it, by hand.
+      ...(c.status !== 'active' ? { dev: true } : {}),
       // Names only; values are never exposed through the agent interface (D48).
       ...(c.script.secrets?.length ? { secrets: c.script.secrets, secretsMissing: missingSecrets(c) } : {}),
       // Configuration items (#3): set once on the website, not passed by the agent. Values are not secret.
@@ -141,18 +143,25 @@ export class AgentGate {
   }
 
   list(ctx: Ctx): object[] {
-    return visibleCommands(this.store, this.viewer(ctx)).map(c => this.describe(c));
+    const v = this.viewer(ctx);
+    return [...visibleCommands(this.store, v), ...devOnly(this.store, v)].map(c => this.describe(c));
   }
 
   show(ctx: Ctx, name: string): object {
-    return this.describe(findVisible(this.store, this.viewer(ctx), name));
+    return this.describe(findUsable(this.store, this.viewer(ctx), name));
   }
 
   /** Tier 2 runs directly; tier 3 posts a confirmation card and returns the request. */
-  async run(ctx: Ctx, name: string, args: Record<string, string>): Promise<object> {
-    const cmd = findVisible(this.store, this.viewer(ctx), name);
+  async run(ctx: Ctx, name: string, args: Record<string, string>, dev = false): Promise<object> {
+    let cmd = findUsable(this.store, this.viewer(ctx), name);
+    if (dev && cmd.status === 'active') {
+      const d = ctx.user && ownDev(this.store, ctx.user.unionId, cmd.chatId, cmd.line);
+      if (!d) throw new AmberError('not_found', `「${cmd.name}」没有开发版`);
+      cmd = d;
+    }
     const cleanArgs = this.cleanArgs(args);
-    if (!needsPerson(cmd)) {
+    // A 开发版 always asks its creator.
+    if (!needsPerson(cmd) && cmd.status === 'active') {
       const caller: Caller = { unionId: `agent:${ctx.machine}`, chatId: ctx.chatId, chatType: ctx.chatType, channel: 'agent' };
       // The claimed user only fills "default to the caller's city"; it grants nothing.
       const r = await runCommand(this.store, cmd, cleanArgs, caller, { city: ctx.user ? () => this.deps.cityOf(ctx.user!.unionId) : undefined, signer: this.deps.signer });
@@ -166,7 +175,8 @@ export class AgentGate {
   }
 
   async scheduleAdd(ctx: Ctx, name: string, args: Record<string, string>, at: string, tz?: string): Promise<object> {
-    const cmd = findVisible(this.store, this.viewer(ctx), name);
+    const cmd = findUsable(this.store, this.viewer(ctx), name);
+    if (cmd.status !== 'active') throw new AmberError('not_active', `「${cmd.name}」还是开发版，提交审核通过后才能定时执行`);
     if (!cmd.options.schedulable) throw new AmberError('not_schedulable', `「${cmd.name}」审核时没有允许定时执行（options.schedulable）`);
     if (this.store.schedulesInChat(ctx.chatId).length >= MAX_PER_CHAT) throw new AmberError('too_many', `这里已有 ${MAX_PER_CHAT} 个定时任务`);
     const rule = parseRule(String(at ?? ''), tz || defaultTz());
@@ -579,12 +589,14 @@ export class AgentGate {
       }
     }
     // run / schedule: the command must still be the version the request was made for.
-    if (cmd.status !== 'active' || cmd.specHash !== req.specHash) {
+    const dev = req.kind === 'run' && cmd.status !== 'active';
+    if (dev && cmd.ownerUnionId !== actor) throw new AmberError('forbidden', '开发版只有创建人本人能执行');
+    if ((dev ? !devRunnable(this.store, cmd, actor) : cmd.status !== 'active') || cmd.specHash !== req.specHash) {
       this.store.transitionRequest(req.id, 'awaiting', 'failed', { error: 'command_changed' });
       return closedCard('无法执行', 'red', `应用「${sanitizeMarkdown(cmd.name, 40)}」在请求之后已变更或下线，请让 agent 重新发起。`);
     }
     const caller: Caller = { ...clicker, chatId: req.chatId, chatType: req.chatType, channel: 'agent' };
-    findVisible(this.store, caller, cmd.id);
+    if (!dev) findVisible(this.store, caller, cmd.id);
     if (!this.store.transitionRequest(req.id, 'awaiting', 'running', { actorUnionId: actor })) throw new AmberError('closed', '这个请求已经处理过了');
     if (req.kind === 'schedule') {
       try {
@@ -598,19 +610,20 @@ export class AgentGate {
       }
     }
     // Running can outlast the callback window: answer with "running", patch when done.
+    const shown = shownName(cmd);
     setTimeout(async () => {
       let card: object;
       try {
         // asPerson: the click, not the agent, says who it runs as — a larkUser app gets the clicker's own token.
-        const r = await runCommand(this.store, cmd, req.args, caller, { city: () => this.deps.cityOf(clicker.unionId), signer: this.deps.signer }, { viaForm: true, asPerson: true });
+        const r = await runCommand(this.store, cmd, req.args, caller, { city: () => this.deps.cityOf(clicker.unionId), signer: this.deps.signer }, { viaForm: true, asPerson: true, dev });
         this.store.transitionRequest(req.id, 'running', r.ok ? 'done' : 'failed', { runId: r.runId, error: r.error });
-        card = r.ok ? resultCard(cmd.name, clicker.openId, r.blocks, r.runId, r.elapsedMs, cmd.id, cmd.global && !!cmd.script.secrets?.length, await this.deps.mentionsFor(caller.chatId, caller.chatType, r.blocks)) : errorCard(cmd.name, `执行失败：${r.error}`);
+        card = r.ok ? resultCard(shown, clicker.openId, r.blocks, r.runId, r.elapsedMs, cmd.id, cmd.global && !!cmd.script.secrets?.length, await this.deps.mentionsFor(caller.chatId, caller.chatType, r.blocks)) : errorCard(shown, `执行失败：${r.error}`);
       } catch (e) {
         this.store.transitionRequest(req.id, 'running', 'failed', { error: (e as Error).message });
-        card = errorCard(cmd.name, e instanceof AmberError ? e.message : `出错了：${(e as Error).message}`);
+        card = errorCard(shown, e instanceof AmberError ? e.message : `出错了：${(e as Error).message}`);
       }
       if (messageId) await this.deps.patch(messageId, card);
     }, 300);
-    return runningCard(cmd.name, clicker.openId);
+    return runningCard(shown, clicker.openId);
   }
 }

@@ -575,7 +575,7 @@ export function secretPickCard(items: { c: CommandRow; where: string }[]): objec
     { tag: 'markdown', content: '有多个同名应用，选择要设置密钥的那一个：' },
     ...items.map(({ c, where }) => ({
       tag: 'column_set', flex_mode: 'none', columns: [
-        { tag: 'column', width: 'weighted', weight: 4, vertical_align: 'center', elements: [{ tag: 'markdown', content: `**${sanitizeMarkdown(c.name, 40)}** · ${sanitizeMarkdown(where, 60)}\n<font color="grey">${c.status === 'active' ? '已生效' : c.status === 'pending' ? '审核中' : '待认领'} · ${c.specHash.slice(0, 8)}</font>` }] },
+        { tag: 'column', width: 'weighted', weight: 4, vertical_align: 'center', elements: [{ tag: 'markdown', content: `**${sanitizeMarkdown(c.name, 40)}** · ${sanitizeMarkdown(where, 60)}\n<font color="grey">${c.status === 'active' ? '已生效' : c.status === 'pending' ? '审核中' : c.status === 'dev' ? '开发版' : '待认领'} · ${c.specHash.slice(0, 8)}</font>` }] },
         { tag: 'column', width: 'auto', vertical_align: 'center', elements: [btn('选择', { a: 'sec_form', c: c.id }, 'primary')] },
       ],
     })),

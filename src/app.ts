@@ -80,6 +80,7 @@ export async function startAmber(cfg: AmberConfig, opts: { apiPort: number; webP
     requestReassign: (id, to, admin) => bot.requestReassign(id, to, admin),
     requestClone: (id, to, from) => bot.requestClone(id, to, from),
     pages: bot.pages,
+    flow: bot.flow,
     triggers: bot.triggers,
     chatBots: c => bot.chatBots(c),
     pagesBaseUrl: cfg.pagesBaseUrl,
