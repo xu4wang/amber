@@ -359,6 +359,12 @@ export class PageService {
     return t && t.status !== 'deleted' && t.id !== host.id ? t : undefined;
   }
 
+  /** The pages shown inside this one, as `embedsFor` finds them; `page` is unset where nobody would see anything. One
+   *  level: a page shown inside another is not told about embeds of its own. */
+  embedded(p: PageRow): { ref: string; page?: PageRow }[] {
+    return this.liveEmbeds(p).map(e => { const t = this.embedTarget(p, e.page); return { ref: e.title ?? (t ? this.label(t) : e.page), page: t && this.embeddableIn(t) ? t : undefined }; });
+  }
+
   /** What the shell tells a page about its embeds, for one viewer: a content link for each page they may open,
    *  a reason for the others. The page SDK draws the frames, title bars and switches from this. */
   async embedsFor(p: PageRow, viewer: string, origin: string, nameOf: (u: string) => Promise<string | undefined>): Promise<Record<string, object>> {

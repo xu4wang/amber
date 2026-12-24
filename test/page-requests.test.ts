@@ -14,13 +14,13 @@ async function setup(over: object = {}): Promise<Env> {
   return makeEnv({ services: SERVICES, pageRequests: { ...CFG, ...over } } as any);
 }
 /** A live page of bob's calling `apps`; `title` is its display name. */
-function page(env: Env, id: string, name: string, apps: string[] = [], o: { title?: string; owner?: any } = {}): void {
+function page(env: Env, id: string, name: string, apps: string[] = [], o: { title?: string; owner?: any; embeds?: string[]; embeddable?: boolean } = {}): void {
   const { store } = env.amber, owner = o.owner ?? env.bob;
   store.insertPage({ id, name, chatId: GROUP, chatType: 'group', ownerUnionId: owner.unionId, ownerOpenId: owner.openId, pending: null });
   store.updatePage(id, { status: 'active', version: 1, apps: apps.map(a => ({ name: a, chatId: GROUP, line: a, global: false })) as any });
   const dir = join(env.cfg.dataDir, 'pages', id, 'v1');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'amber.json'), JSON.stringify({ apps, ...(o.title ? { title: o.title } : {}) }));
+  writeFileSync(join(dir, 'amber.json'), JSON.stringify({ apps, ...(o.title ? { title: o.title } : {}), ...(o.embeds ? { embeds: o.embeds.map(page => ({ page, key: page })) } : {}), ...(o.embeddable ? { embeddable: {} } : {}) }));
 }
 function ask(env: Env, from: any, pages: string, people: any[], id = env.fake.id('INST'), code = CFG.code): string {
   env.fake.approvals.set(id, { approvalCode: code, status: 'PENDING', tasks: [], openId: from.openId, form: JSON.stringify([
@@ -67,7 +67,7 @@ test('page requests: someone asks for colleagues; the tables come from what the 
     assert.deepEqual([c.instance, c.as], [id, 'ou_alice']);
     assert.match(c.text, /「交易日报」\n用到的表：库\.商户、库\.交易、库\.汇率/);
     assert.match(c.text, /^【Amber 检查】暂时不能办理：.*\n[^]*没有声明的应用：老/);
-    assert.match(c.text, /「plain」\n不查数据表/);
+    assert.match(c.text, /「plain」\n打开时不查数据库。如果数据写在网页里，能打开就能看到/);
     // Nobody gets anything from asking, whatever becomes of the approval.
     env.fake.approvals.get(id)!.status = 'APPROVED';
     await poll(env);
@@ -244,5 +244,42 @@ test('page requests: a declaration counts only when it is the same app, not anot
     assert.equal(env.fake.comments.length, 2);
     assert.match(env.fake.comments[1].text, /请拒绝后重新提交[^]*「老」已经换成另一个应用/);
     assert.doesNotMatch(env.fake.comments[1].text, /库\.别的/);
+  } finally { await env.close(); }
+});
+
+test('page requests: pages shown inside a requested page are part of the request, with what their apps need', async () => {
+  const env = await setup();
+  try {
+    await activate(env, app('甲', { stock: { calls: 1, requires: ['库.甲'] } }), env.bob);
+    page(env, 'aaaaaaa1', 'host', [], { title: '总览', embeds: ['aaaaaaa2', 'part', 'aaaaaaa4'] });
+    page(env, 'aaaaaaa2', 'inner', ['甲'], { embeddable: true, embeds: ['aaaaaaa5'] });
+    page(env, 'aaaaaaa3', 'part', [], { embeddable: true });
+    page(env, 'aaaaaaa4', 'named', [], { embeddable: true });
+    page(env, 'aaaaaaa5', 'deeper', [], { embeddable: true });
+    const id = ask(env, env.bob, 'named，总览', [env.carol]);
+    await poll(env);
+    const d = got(env, id).data;
+    assert.deepEqual(d.problems, []);
+    // Once each; by name in the same chat too; not what an embedded page embeds, which is never shown there.
+    assert.deepEqual(d.pages.map(p => [p.id, p.embeddedIn]), [['aaaaaaa4', ['aaaaaaa1']], ['aaaaaaa1', []], ['aaaaaaa2', ['aaaaaaa1']], ['aaaaaaa3', ['aaaaaaa1']]]);
+    assert.deepEqual(d.pages[2].requires, { stock: ['库.甲'] });
+    assert.match(env.fake.comments[0].text, /报表「inner」（嵌在「总览」里，会一起开通）\n用到的表：库\.甲/);
+    // One that cannot be shown any more, or is gone, stops the request.
+    page(env, 'aaaaaaa6', 'closed');
+    page(env, 'aaaaaaa7', 'broken', [], { embeds: ['aaaaaaa6', 'aaaaaaa9'] });
+    const bad = ask(env, env.bob, 'broken', [env.carol]);
+    await poll(env);
+    assert.deepEqual(got(env, bad).data.problems, ['报表「broken」里嵌入的「closed」已经不可用，请联系创建人', '报表「broken」里嵌入的「aaaaaaa9」已经不可用，请联系创建人']);
+    // Too many in all, though few were typed.
+    const many: string[] = [];
+    for (let h = 0; h < 3; h++) {
+      const inside = Array.from({ length: 7 }, (_, i) => `bbbbbb${h}${i}`);
+      for (const x of inside) page(env, x, `m-${x}`, [], { embeddable: true });
+      page(env, `ccccccc${h}`, `many-${h}`, [], { embeds: inside });
+      many.push(`many-${h}`);
+    }
+    const big = ask(env, env.bob, many.join('，'), [env.carol]);
+    await poll(env);
+    assert.match(got(env, big).data.problems.join(), /一张单最多 20 张报表，连同嵌入的共有 24 张/);
   } finally { await env.close(); }
 });

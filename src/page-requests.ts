@@ -21,6 +21,8 @@ export interface RequestedPage {
   requires: Record<string, string[]>;
   /** Apps calling a service that asks for declarations, from before it did. */
   undeclared: { app: string; commandId: string; service: string }[];
+  /** Requested pages showing this one inside them (ids): each page has its own access list, so it is needed as well. */
+  embeddedIn: string[];
 }
 export interface PageRequestData {
   initiator: string | null;
@@ -57,6 +59,8 @@ export interface PageRequestDeps {
   /** What people see the page called. */
   label(p: PageRow): string;
   resolveApp(p: PageRow, name: string): CommandRow;
+  /** Pages shown inside this one; no `page` = it cannot be shown any more. */
+  embedded(p: PageRow): { ref: string; page?: PageRow }[];
   /** Services that ask apps to declare what they need. */
   declaring(): string[];
 }
@@ -203,14 +207,27 @@ export class PageRequests {
         const hits = live.filter(p => p.name === n || this.deps.label(p) === n);
         if (!hits.length) problems.push(`没有找到报表「${short(n)}」，请核对名称`);
         else if (hits.length > 1) problems.push(`有 ${hits.length} 张报表都叫「${short(n)}」，分不出是哪一张`);
-        else if (!pages.some(p => p.id === hits[0].id)) pages.push(this.describe(hits[0], problems));
+        else this.include(hits[0], null, pages, problems);
       }
+      for (const host of [...pages]) {
+        for (const e of this.deps.embedded(this.store.getPage(host.id)!)) {
+          if (e.page) this.include(e.page, host.id, pages, problems);
+          else problems.push(`报表「${short(host.label)}」里嵌入的「${short(e.ref)}」已经不可用，请联系创建人`);
+        }
+      }
+      if (pages.length > MAX_PAGES) problems.push(`一张单最多 ${MAX_PAGES} 张报表，连同嵌入的共有 ${pages.length} 张，请分开提交`);
     }
     return { initiator, people, pages, problems, submittedAt: Number(d.start_time) || null };
   }
 
+  private include(p: PageRow, host: string | null, pages: RequestedPage[], problems: string[]): void {
+    let r = pages.find(x => x.id === p.id);
+    if (!r) pages.push(r = this.describe(p, problems));
+    if (host && !r.embeddedIn.includes(host)) r.embeddedIn.push(host);
+  }
+
   private describe(p: PageRow, problems: string[]): RequestedPage {
-    const out: RequestedPage = { id: p.id, name: p.name, label: this.deps.label(p), version: p.version, ownerUnionId: p.ownerUnionId, apps: [], requires: {}, undeclared: [] };
+    const out: RequestedPage = { id: p.id, name: p.name, label: this.deps.label(p), version: p.version, ownerUnionId: p.ownerUnionId, apps: [], requires: {}, undeclared: [], embeddedIn: [] };
     for (const a of p.apps) {
       let c: CommandRow;
       try { c = this.deps.resolveApp(p, a.name); } catch { problems.push(`报表「${short(out.label)}」用到的应用「${short(a.name)}」已经不可用，请联系创建人`); continue; }
@@ -237,10 +254,11 @@ export function findings(d: PageRequestData): string {
   else lines.push('【Amber 检查】报表和人员都已核对。');
   for (const p of d.pages) {
     const names = [...new Set(Object.values(p.requires).flat())];
-    lines.push('', `报表「${short(p.label)}」`);
+    const hosts = d.pages.filter(h => p.embeddedIn?.includes(h.id)).map(h => `「${short(h.label)}」`);
+    lines.push('', `报表「${short(p.label)}」${hosts.length ? `（嵌在${hosts.join('、')}里，会一起开通）` : ''}`);
     if (names.length) lines.push(`用到的表：${names.join('、')}`);
     if (p.undeclared.length) lines.push(`没有声明的应用：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
-    if (!names.length && !p.undeclared.length) lines.push('不查数据表');
+    if (!names.length && !p.undeclared.length) lines.push('打开时不查数据库。如果数据写在网页里，能打开就能看到');
   }
   const text = lines.join('\n');
   return text.length > COMMENT_MAX ? `${text.slice(0, COMMENT_MAX)}\n……（内容太长，后面的省略）` : text;
