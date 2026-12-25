@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { script, GROUP } from './env.ts';
+import { script, GROUP, listVersion } from './env.ts';
 import { setup } from './page-env.ts';
 
 const DAY = 24 * 3600_000, scope = 'group:' + GROUP;
@@ -81,7 +81,7 @@ test('a page: its link dies at once and works again after coming back; after 30 
     const B = await login(bob), C = await login(carol);
     const pub = await publish('<p>第一版</p>'); await confirm();
     const id = store.listPages()[0].id;
-    await post(B, `/web/api/pages/${id}/access`, { access: 'group' });
+    await post(B, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'group' });
     assert.match((await open(C, `/p/${id}/`)).html, /第一版/, JSON.stringify(pub));
     const files = (env.amber.bot.pages as any).root + '/' + id;
     assert.equal((await post(B, `/web/api/pages/${id}/delete`, {})).body.ok, true);

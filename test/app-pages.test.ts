@@ -1,7 +1,7 @@
 // The pages that use an app: listed on the app, and in the way of taking it offline.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activate, script, GROUP, button } from './env.ts';
+import { activate, script, GROUP, button, listVersion } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
 import { setup } from './page-env.ts';
 
@@ -23,7 +23,7 @@ test('an app that pages use cannot go offline before them; not even for an admin
     // Someone who can use the app learns only of the pages they may open.
     store.setGlobal(id, true);
     assert.deepEqual(await pages(C, id, 'global'), []);
-    await post(B, `/web/api/pages/${page}/access`, { access: 'group' });
+    await post(B, `/web/api/pages/${page}/access`, { version: listVersion(env, `/web/api/pages/${page}/access`), access: 'group' });
     assert.deepEqual((await pages(C, id, 'global')).map((p: any) => p.id), [page]);
     store.setGlobal(id, false);
 

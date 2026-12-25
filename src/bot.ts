@@ -71,6 +71,9 @@ const CARD_TIME_WAIT_MS = 1500;
 /** Key on a card action's answer naming the card a background step will update (onCardAction). */
 const STALE_PLACEHOLDER = Symbol('staleCard');
 
+/** A group's members as last read; `whole` when it was read to the end. */
+interface Roster { ids: Set<string>; whole: boolean; at: number }
+
 export class AmberBot {
   private client: lark.Client;
   private ws: lark.WSClient;
@@ -127,7 +130,7 @@ export class AmberBot {
     };
     this.agent = new AgentGate(store, deps);
     this.pages = new PageService(store, cfg.dataDir, {
-      send: deps.send, patch: deps.patch, isMember: deps.isMember, isAdmin: u => this.isAdmin(u), cityOf: deps.cityOf, facts: { signer: this.signer }, webUrl: () => cfg.webBaseUrl,
+      send: deps.send, patch: deps.patch, isMember: deps.isMember, rosterOf: c => this.rosterOf(c), rosterNow: c => this.memberCache.get(c), isAdmin: u => this.isAdmin(u), cityOf: deps.cityOf, facts: { signer: this.signer }, webUrl: () => cfg.webBaseUrl,
       uploadImage: async png => { const r = await this.client.im.v1.image.create({ data: { image_type: 'message', image: png } }) as any; return r?.image_key ?? r?.data?.image_key; },
     });
     if (cfg.pageRequests) this.pageRequests = new PageRequests(this.client, store, cfg.pageRequests, {
@@ -287,7 +290,7 @@ export class AmberBot {
     }
   }
 
-  private memberCache = new Map<string, { ids: Set<string>; at: number }>();
+  private memberCache = new Map<string, Roster>();
 
   /** Whether a person is in a group. undefined when Amber cannot tell (needs im:chat.members:read). */
   /** #4: a group command whose creator is no longer in its group. undefined = cannot tell. */
@@ -521,17 +524,21 @@ export class AmberBot {
   }
 
   async isMember(chatId: string, unionId: string): Promise<boolean | undefined> {
+    return (await this.rosterOf(chatId))?.ids.has(unionId);
+  }
+
+  /** The members `isMember` goes by. `whole` is false for a group too large to be read to the end: the rest is not known. */
+  async rosterOf(chatId: string): Promise<Roster | undefined> {
     const hit = this.memberCache.get(chatId);
-    if (hit && Date.now() - hit.at < 10 * 60_000) return hit.ids.has(unionId);
+    if (hit && Date.now() - hit.at < 10 * 60_000) return hit;
     // A roster up to an hour old answers at once while a fresh one is fetched (the website lists ~30 groups per load).
-    if (hit && Date.now() - hit.at < 60 * 60_000) { void this.roster(chatId); return hit.ids.has(unionId); }
-    const ids = await this.roster(chatId);
-    return ids ? ids.has(unionId) : undefined;
+    if (hit && Date.now() - hit.at < 60 * 60_000) { void this.roster(chatId); return hit; }
+    return this.roster(chatId);
   }
 
   /** One fetch per group at a time, shared by everyone asking meanwhile. */
-  private rosterInflight = new Map<string, Promise<Set<string> | undefined>>();
-  private roster(chatId: string): Promise<Set<string> | undefined> {
+  private rosterInflight = new Map<string, Promise<Roster | undefined>>();
+  private roster(chatId: string): Promise<Roster | undefined> {
     const running = this.rosterInflight.get(chatId);
     if (running) return running;
     const p = this.limited(() => this.fetchRoster(chatId)).finally(() => this.rosterInflight.delete(chatId));
@@ -548,22 +555,26 @@ export class AmberBot {
     try { return await f(); } finally { const next = this.rosterQueue.shift(); if (next) next(); else this.rosterSlots++; }
   }
 
-  private async fetchRoster(chatId: string): Promise<Set<string> | undefined> {
+  private async fetchRoster(chatId: string): Promise<Roster | undefined> {
     const ids = new Set<string>();
-    let pageToken: string | undefined;
+    let pageToken: string | undefined, whole = false, missing = false;
     try {
       for (let i = 0; i < 50; i++) {
         const r = await this.client.request({ method: 'GET', url: `/open-apis/im/v1/chats/${chatId}/members`, params: { member_id_type: 'union_id', page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) } }) as any;
-        for (const m of r?.data?.items ?? []) if (m.member_id) ids.add(m.member_id);
-        if (!r?.data?.has_more) break;
+        // An error, or no list at all, is not an empty group.
+        if (r?.code || !r?.data || (i === 0 && !Array.isArray(r.data.items))) { log('member check unavailable', chatId, r?.code ?? 'no list'); return undefined; }
+        if (!Array.isArray(r.data.items)) missing = true;
+        for (const m of r.data.items ?? []) if (m.member_id) ids.add(m.member_id);
+        if (!r.data.has_more) { whole = !missing; break; }
         pageToken = r.data.page_token;
       }
     } catch (e: any) {
       log('member check unavailable', chatId, e?.response?.data?.code ?? e?.message);
       return undefined;
     }
-    this.memberCache.set(chatId, { ids, at: Date.now() });
-    return ids;
+    const roster = { ids, whole, at: Date.now() };
+    this.memberCache.set(chatId, roster);
+    return roster;
   }
 
   private mentionCache = new Map<string, { members: Map<string, string>; bots: Set<string>; at: number }>();

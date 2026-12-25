@@ -597,7 +597,17 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         }
         if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|review|delete|folder|center|publish|rollback|edit)$/.exec(url.pathname))) {
           const id = m[1];
-          if (m[2] === 'access') { const { page: p, submitted } = await deps.pages.setAccess(id, { unionId: who.unionId, openId: who.openId ?? undefined }, body.access, body.members, body.submit === true); return json(res, 200, { ok: true, access: p.access, members: p.members, submitted }); }
+          if (m[2] === 'access') {
+            const { page: p, submitted, still } = await deps.pages.setAccess(id, { unionId: who.unionId, openId: who.openId ?? undefined }, body.access, body.members,
+              { submit: body.submit === true, confirmed: typeof body.confirmed === 'string' ? body.confirmed : undefined, version: String(body.version ?? '') });   // none: a page open since before there was one
+            if (!still) return json(res, 200, { ok: true, access: p.access, members: p.members, submitted });
+            // Not saved yet: people taken off may still open pages shown inside. Sent again with the token, it is.
+            const SHOWN = 20;
+            const names = new Map(await Promise.all([...new Set(still.pages.flatMap(x => x.people.slice(0, SHOWN)))].map(async u => [u, (await deps.nameOf(u).catch(() => undefined)) ?? u] as const)));
+            const { pages, others } = deps.pages.tellable(id, who.unionId, still);   // as of now, after the names
+            return json(res, 200, { ok: false, error: 'still_open', message: '去掉的人可能还能打开引用的报表', confirm: still.token, others, unchecked: still.unchecked,
+              pages: pages.map(x => ({ id: x.page.id, title: deps.pages!.label(x.page), count: x.people.length, people: x.people.slice(0, SHOWN).map(u => names.get(u)!) })) });
+          }
           if (m[2] === 'review') return json(res, 200, { ok: true, submitted: await deps.pages.review(id, { unionId: who.unionId, openId: who.openId ?? undefined }) });
           if (m[2] === 'delete') { deps.pages.remove(id, who.unionId, deps.isAdmin(who.unionId)); return json(res, 200, { ok: true }); }
           if (m[2] === 'publish') { const r = await deps.pages.publishDev(id, { unionId: who.unionId, openId: who.openId ?? undefined }, Number(body.version), { submit: body.submit === true, apps: body.apps }); return json(res, 200, { ok: true, version: r.page.version, submitted: r.submitted }); }
@@ -1112,7 +1122,7 @@ function pageView(store: Store, deps: WebDeps, p: PageRow, viewer: string) {
     folder: store.folderOf(p.chatId, pageFolderKey(p.id)),
     center: store.folderOf(CENTER, pageFolderKey(p.id)), group: p.chatType === 'group',
     ...(deps.pages!.requestUrl && (mine || admin) ? { requestUrl: deps.pages!.requestUrl, requestName: deps.pages!.requestName(p), unreviewed: deps.pages!.unreviewed(p) } : {}),
-    ...(mine || admin ? { access: p.access, members: p.members, nextAccess: deps.pages!.releaseOf(p)?.access ?? null, chatId: p.chatType === 'group' ? p.chatId : null, usage: usageOf(store).get(p.id) ?? null } : {}),
+    ...(mine || admin ? { access: p.access, members: p.members, accessVersion: deps.pages!.accessVersion(p), nextAccess: deps.pages!.releaseOf(p)?.access ?? null, chatId: p.chatType === 'group' ? p.chatId : null, usage: usageOf(store).get(p.id) ?? null } : {}),
     apps: pageApps(deps, p, viewer),
   };
 }

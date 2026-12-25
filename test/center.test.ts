@@ -2,7 +2,7 @@
 // A page is listed there while it is filed under one of those folders; who may open it is still its own setting.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeEnv, urlButton, button, GROUP } from './env.ts';
+import { makeEnv, urlButton, button, GROUP, listVersion } from './env.ts';
 
 const file = (path: string, s: string) => ({ path, data: Buffer.from(s).toString('base64') });
 
@@ -48,18 +48,18 @@ test('报表中心: admins keep its folders, creators file pages there, chosen p
     // In 报表中心 only admins set who may open it, move it or delete it; the owner sees those greyed out.
     const mineView = (await center(bobC)).pages[0];
     assert.deepEqual([mineView.canGrant, mineView.canDelete, mineView.inCenter], [false, false, true]);
-    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'people', members: [carol.unionId] })).status, 403);
+    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'people', members: [carol.unionId] })).status, 403);
     assert.equal((await post(bobC, `/web/api/pages/${id}/folder`, { folder: '运营' })).status, 403);
     assert.equal((await post(bobC, `/web/api/pages/${id}/delete`, {})).status, 403);
-    assert.equal((await post(aliceC, `/web/api/pages/${id}/access`, { access: 'people', members: [] })).body.ok, false, 'needs someone');
-    assert.equal((await post(aliceC, `/web/api/pages/${id}/access`, { access: 'people', members: [carol.unionId] })).body.ok, true);
+    assert.equal((await post(aliceC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'people', members: [] })).body.ok, false, 'needs someone');
+    assert.equal((await post(aliceC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'people', members: [carol.unionId] })).body.ok, true);
     assert.equal((await center(carolC)).pages[0].id, id);
     assert.equal((await center(carolC)).pages[0].access, undefined, 'who else may open it: the owner\'s to see');
     assert.equal(await opens(carolC, id), true);
     // The group option still needs the group; chosen members of the group still need to be in it.
-    await post(aliceC, `/web/api/pages/${id}/access`, { access: 'members', members: [carol.unionId] });
+    await post(aliceC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'members', members: [carol.unionId] });
     assert.equal(await opens(carolC, id), false);
-    await post(aliceC, `/web/api/pages/${id}/access`, { access: 'people', members: [carol.unionId] });
+    await post(aliceC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'people', members: [carol.unionId] });
 
     // A top-level folder with reports in it cannot be removed (they would drop out of 报表中心).
     assert.equal((await post(aliceC, '/web/api/folders', { chatId: 'center', op: 'delete', path: '财务报表' })).body.error, 'bad_folder');
@@ -68,7 +68,7 @@ test('报表中心: admins keep its folders, creators file pages there, chosen p
     assert.equal((await center(carolC)).pages[0].folder, '财务', 'renaming moves the reports along');
     assert.deepEqual((await center(aliceC)).dirs, ['财务', '财务/月报']);
     assert.equal((await post(aliceC, `/web/api/pages/${id}/folder`, { folder: '运营' })).body.folder, '运营');
-    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'people', members: [carol.unionId] })).body.ok, true, 'back in the group: the owner grants again');
+    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'people', members: [carol.unionId] })).body.ok, true, 'back in the group: the owner grants again');
     assert.deepEqual((await center(carolC)).pages, [], 'moved back to a folder of its group');
     assert.equal(await inGroup(bobC), true);
     assert.equal(await opens(carolC, id), true, 'taking it out of 报表中心 changes nothing about who may open it');
@@ -93,8 +93,8 @@ test('报表中心: admins keep its folders, creators file pages there, chosen p
 
     // A private-chat page can be shared with chosen people too (only that, not "the group").
     const mine = await publish("oc_dmbob", "p2p", "mine");
-    assert.equal((await post(bobC, `/web/api/pages/${mine}/access`, { access: 'group' })).body.ok, false);
-    assert.equal((await post(bobC, `/web/api/pages/${mine}/access`, { access: 'people', members: [carol.unionId] })).body.ok, true);
+    assert.equal((await post(bobC, `/web/api/pages/${mine}/access`, { version: listVersion(env, `/web/api/pages/${mine}/access`), access: 'group' })).body.ok, false);
+    assert.equal((await post(bobC, `/web/api/pages/${mine}/access`, { version: listVersion(env, `/web/api/pages/${mine}/access`), access: 'people', members: [carol.unionId] })).body.ok, true);
     assert.equal(await opens(carolC, mine), true);
 
     // Deleting a page takes it out of 报表中心.
@@ -122,16 +122,16 @@ test('a group page shared with chosen people is listed for them even when they a
     const bobC = await login(bob), carolC = await login(carol);
     assert.equal(await groupOf(carolC), undefined, 'not shared yet: nothing of the group is listed');
 
-    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'people', members: [carol.unionId] })).body.ok, true);
+    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'people', members: [carol.unionId] })).body.ok, true);
     const g = await groupOf(carolC);
     assert.deepEqual(g.pages.map((p: any) => p.id), [id], 'listed under its group');
     assert.deepEqual([g.commands, g.schedules, g.dirs], [[], [], []], 'and nothing else of a group she is not in');
     assert.equal(g.pages[0].access, undefined, 'who else may open it: the owner\'s to see');
 
     // Chosen members of the group, or the whole group, still need the group: not listed.
-    await post(bobC, `/web/api/pages/${id}/access`, { access: 'members', members: [carol.unionId] });
+    await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'members', members: [carol.unionId] });
     assert.equal(await groupOf(carolC), undefined);
-    await post(bobC, `/web/api/pages/${id}/access`, { access: 'group' });
+    await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'group' });
     assert.equal(await groupOf(carolC), undefined);
   } finally { await env.close?.(); }
 });
