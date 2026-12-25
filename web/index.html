@@ -208,6 +208,8 @@ details.node > .empty-leaf { padding: 6px 8px 6px 20px; }
 .leaf { position: relative; }
 .leaf .more { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); letter-spacing: 0; font-weight: 400; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); font-size: 16px; line-height: 22px; cursor: pointer; visibility: hidden; }
 .leaf:hover .more, .leaf .more.on { visibility: visible; }
+svg.kind { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.3; }
+.trash svg.kind { margin-right: 8px; vertical-align: -2px; }
 .leaf.root { padding: 9px 8px; font-weight: 600; font-size: 13px; }
 .leaf.root svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; }
 .leaf.root .count { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 12px; }
@@ -611,13 +613,16 @@ function scopeName(scope) {
   return g ? tr`群：${g.name}` : scope;
 }
 
+// What a row is, shown before its name: an app (four squares) or a page (a window).
+const kindIcon = kind => { const t = kind === 'app' ? tr`应用` : tr`页面`; return `<svg class="kind" viewBox="0 0 16 16" role="img" aria-label="${t}"><title>${t}</title>${ICON[kind]}</svg>`; };
+
 function cmdLeaf(c, scope) {
   const key = 'c:' + scope + ':' + c.id;
   ITEMS.set(key, { kind: 'cmd', c, scope });
   // The 开发版 of a live app has no row of its own: opened from the live one, and not remembered in the address.
   if (c.devView && !ITEMS.has('dev:' + c.devView.id)) ITEMS.set('dev:' + c.devView.id, { kind: 'cmd', c: c.devView, scope: c.devView.scope, live: key });
   return `<div class="leaf" data-key="${esc(key)}" data-search="${esc((c.name + ' ' + (c.description || '') + ' ' + (c.folder || '')).toLowerCase())}">
-    <span class="name">${esc(c.name)}</span>${c.dev ? `<span class="chip warn">${tr`开发版`}</span>` : ''}${c.listed ? `<span class="chip accent">${tr`已上架`}</span>` : ''}${c.installed ? `<span class="chip">${tr`来自 Store`}</span>` : ''}${c.orphan ? `<span class="chip warn">${tr`创建人已离群`}</span>` : ''}${c.options.confirm ? `<span class="chip warn">${tr`需确认`}</span>` : ''}${moreBtn(key)}</div>`;
+    ${kindIcon('app')}<span class="name">${esc(c.name)}</span>${c.dev ? `<span class="chip warn">${tr`开发版`}</span>` : ''}${c.listed ? `<span class="chip accent">${tr`已上架`}</span>` : ''}${c.installed ? `<span class="chip">${tr`来自 Store`}</span>` : ''}${c.orphan ? `<span class="chip warn">${tr`创建人已离群`}</span>` : ''}${c.options.confirm ? `<span class="chip warn">${tr`需确认`}</span>` : ''}${moreBtn(key)}</div>`;
 }
 
 // A schedule sits under the command it runs: the command is "what", the schedule is "when".
@@ -640,7 +645,7 @@ const node = (id, summary, inner) => `<details class="node" data-node="${esc(id)
 function pageLeaf(pg, scope) {
   const key = 'pg:' + (scope === 'center' ? 'c:' : '') + pg.id;   // a page can be in its group and in 报表中心 too
   ITEMS.set(key, { kind: 'page', pg, scope });
-  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + (pg.folder || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="chip">${tr`页面`}</span>${moreBtn(key)}</div>`;
+  return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + (pg.folder || '')).toLowerCase())} 页面">${kindIcon('page')}<span class="name">${esc(pg.title)}</span>${moreBtn(key)}</div>`;
 }
 
 // The ⋮ of a folder, or of the tree it is made in (path '').
@@ -1409,7 +1414,7 @@ function trashPane() {
   document.getElementById('pane').innerHTML = `${backBtn}<div class="pane-head"><h1>${tr`回收站`}</h1></div>
     <p class="desc">${tr`下线的应用和删除的页面保留 30 天，到期自动彻底删除。`}</p>
     ${list.length ? `<div class="tbl"><table class="trash"><thead><tr><th>${tr`名称`}</th><th>${tr`原来的位置`}</th><th>${tr`删除时间`}</th><th>${tr`剩余`}</th><th></th></tr></thead><tbody>${list.map(t => `<tr data-trash="${t.kind}/${esc(t.id)}">
-      <td><b>${esc(t.name)}</b> <span class="chip">${t.kind === 'app' ? tr`应用` : tr`页面`}</span>${t.owner ? `<div class="note">${tr`创建人 ${esc(t.owner)}`}</div>` : ''}</td>
+      <td>${kindIcon(t.kind)}<b>${esc(t.name)}</b>${t.owner ? `<div class="note">${tr`创建人 ${esc(t.owner)}`}</div>` : ''}</td>
       <td>${esc(where(t))}</td><td>${fmtTime(t.at)}${t.by ? `<div class="note">${esc(t.by)}</div>` : ''}</td><td>${tr`${days(t)} 天`}</td>
       <td class="acts">${t.may ? `<button class="btn small" data-trash-do="restore">${tr`恢复`}</button> <button class="btn small danger" data-trash-do="purge">${tr`彻底删除`}</button>` : `<span class="note">${tr`由管理员删除，恢复请找管理员`}</span>`}</td></tr>`).join('')}</tbody></table></div>`
     : `<p class="note">${tr`回收站是空的。`}</p>`}`;
@@ -2208,6 +2213,8 @@ document.addEventListener('click', async ev => {
 
 // The ⋮ menu of a page row. Fixed to the window so the tree's scrolling does not clip it.
 const ICON = {
+  app: '<path d="M2.4 2.4h4.4v4.4H2.4zM9.2 2.4h4.4v4.4H9.2zM2.4 9.2h4.4v4.4H2.4zM9.2 9.2h4.4v4.4H9.2z"/>',
+  page: '<path d="M1.8 2.8h12.4v10.4H1.8zM1.8 6h12.4"/>',
   info: '<circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4M8 4.9v.1"/>',
   access: '<circle cx="6" cy="5.5" r="2.4"/><path d="M1.8 13.5c.4-2.4 2.1-3.8 4.2-3.8s3.8 1.4 4.2 3.8M10.8 3.4a2.3 2.3 0 0 1 0 4.4M12.4 9.9c1 .6 1.6 1.9 1.8 3.6"/>',
   folder: '<path d="M1.8 4.2V12.6h12.4V5.4H7.6L6.2 3.6H1.8z"/>',
