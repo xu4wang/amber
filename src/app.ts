@@ -82,6 +82,7 @@ export async function startAmber(cfg: AmberConfig, opts: { apiPort: number; webP
     pages: bot.pages,
     flow: bot.flow,
     triggers: bot.triggers,
+    trash: bot.trash,
     chatBots: c => bot.chatBots(c),
     pagesBaseUrl: cfg.pagesBaseUrl,
     larkUser,
@@ -90,5 +91,5 @@ export async function startAmber(cfg: AmberConfig, opts: { apiPort: number; webP
   });
   if (cfg.pagesBaseUrl && cfg.pageScreenshotChrome) bot.pages.shoot = makePageShooter(cfg.pageScreenshotChrome, cfg.pagesBaseUrl, opts.webPort);
   const closeServer = (s: Server) => new Promise<void>(r => { s.close(() => r()); s.closeAllConnections(); });
-  return { bot, store, api, web, hub, handleApi, apiLinks, close: async () => { if (warm) clearInterval(warm); links.close(); apiLinks.close(); hub.close(); bot.triggers.close(); await Promise.all([closeServer(api), closeServer(web)]); } };
+  return { bot, store, api, web, hub, handleApi, apiLinks, close: async () => { if (warm) clearInterval(warm); links.close(); apiLinks.close(); hub.close(); bot.triggers.close(); bot.trash.close(); await Promise.all([closeServer(api), closeServer(web)]); } };
 }

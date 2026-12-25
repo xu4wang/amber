@@ -208,6 +208,15 @@ details.node > .empty-leaf { padding: 6px 8px 6px 20px; }
 .leaf { position: relative; }
 .leaf .more { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); letter-spacing: 0; font-weight: 400; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); font-size: 16px; line-height: 22px; cursor: pointer; visibility: hidden; }
 .leaf:hover .more, .leaf .more.on { visibility: visible; }
+.leaf.root { padding: 9px 8px; font-weight: 600; font-size: 13px; }
+.leaf.root svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.leaf.root .count { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 12px; }
+.tbl { overflow-x: auto; }
+table.trash { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.trash th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; }
+table.trash th, table.trash td { padding: 12px 12px 12px 0; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+table.trash td:first-child { white-space: normal; min-width: 140px; }
+table.trash td.acts { text-align: right; padding-right: 0; }
 .leaf .more { background: var(--hover); }
 .leaf .more:hover, .leaf .more.on { background: var(--line); color: var(--ink); }
 @media (hover: none) { .leaf .more, summary .more { visibility: visible; } }
@@ -750,6 +759,9 @@ function renderTree() {
     ITEMS.set(key, { kind: 'run', r });
     return `<div class="leaf" data-key="${esc(key)}" data-search="${esc(r.command.toLowerCase())}"><span class="dot ${esc(r.status)}"></span><span class="name">${esc(r.command)}</span><span class="sub">${fmtTime(r.startedAt)} · ${esc(CH[r.channel] || r.channel)}</span></div>`;
   }).join('') || `<div class="empty-leaf">${tr`还没有运行记录`}</div>`);
+  // Always there, also while empty: it is where to look for something that is gone.
+  ITEMS.set('trash', { kind: 'trash' });
+  html += `<div class="leaf root" data-key="trash" data-search="回收站 recycle bin trash"><svg viewBox="0 0 16 16">${ICON.delete}</svg><span class="name">${tr`回收站`}</span><span class="count">${(o.trash || []).length}</span></div>`;
   document.getElementById('tree').innerHTML = html;
   document.querySelectorAll('#tree details.node').forEach(d => d.addEventListener('toggle', () => {
     if (searching) return;   // opened by a search, not by the reader
@@ -787,6 +799,7 @@ function select(key, push = true) {
   else if (it.kind === 'set-hosts') hostsPane();
   else if (it.kind === 'audit') auditPane();
   else if (it.kind === 'dirs') dirsPane();
+  else if (it.kind === 'trash') trashPane();
   else if (it.kind === 'page') pagePane(it, PGSEC);
   else if (it.kind === 'dir') dirMovePane(it);
   else if (it.kind === 'tg') trigPane(it.t);
@@ -1006,7 +1019,7 @@ async function appDo(key, op) {
   }
   if (op === 'retire') {
     const listed = c.listed && c.listed.status === 'listed';   // an app's original: it can stay in the Store (no more new versions), or go too
-    return dialog(tr`下线「${c.name}」？`, `<p>${tr`下线后不能再执行，它的定时任务会暂停，配置和密钥会删除。`}</p>${listed ? `<label class="tick"><input type="checkbox" data-delist> ${tr`同时从 Amber Store 下架`}</label><p class="note">${tr`不下架时，别人照常可以安装，但不会再有新版本。`}</p>` : ''}`, tr`下线`, async d => {
+    return dialog(tr`下线「${c.name}」？`, `<p>${tr`下线后不能再执行，它的定时任务会暂停，密钥会删除。应用和配置在回收站里保留 30 天，期间可以恢复。`}</p>${listed ? `<label class="tick"><input type="checkbox" data-delist> ${tr`同时从 Amber Store 下架`}</label><p class="note">${tr`不下架时，别人照常可以安装，但不会再有新版本。`}</p>` : ''}`, tr`下线`, async d => {
       const r = await ask(`${api}/retire`, { scope, confirm: true, delist: !!d.querySelector('[data-delist]')?.checked });
       const gone = SEL === key;
       if (gone) history.replaceState(null, '', '#');
@@ -1204,6 +1217,7 @@ const AUDIT_LABEL = {
   'command.dev_rollback': '回滚应用的开发版', 'page.dev_rollback': '回滚页面的开发版',
   'request.create': '发起确认请求', 'draft.submit': '提交草稿', 'draft.claim': '认领并提交审核', 'draft.drop': '丢弃草稿', 'review.feishu_started': '发起飞书审批',
   'review.feishu_closed': '飞书审批结束', 'review.approve': '审核通过', 'review.reject': '审核驳回', 'command.active': '应用生效', 'command.replace': '新版本替换旧版本',
+  'command.restore': '从回收站恢复应用', 'command.purge': '彻底删除应用', 'page.restore': '从回收站恢复页面', 'page.purge': '彻底删除页面',
   'command.retire': '下线应用', 'operator.retire': '下线应用', 'operator.add_active': '添加应用', 'scope.promote': '设为全局', 'scope.demote': '取消全局',
   'command.clone_offer': '发起复制', 'command.clone': '复制应用', 'command.reassign_offer': '发起重新分配', 'command.reassign': '重新分配',
   'app.listing_request': '申请上架', 'app.listed': '已上架', 'app.delist': '下架', 'app.relist': '重新上架', 'app.install': '安装', 'app.upgrade': '升级', 'app.version': 'Store 新版本', 'app.maintainer': '更换维护人',
@@ -1382,6 +1396,29 @@ function openTo(scope, path) {
 // 目录管理 (admins): the folders of one group, made, renamed and removed here. What is in a folder is everyone's pages
 // and apps in that group; removing a folder moves them (and its sub-folders) up one level, nothing is deleted.
 let DIRCHAT = null, DIREDIT = null;   // the group shown; the row being edited: { path, op: 'rename'|'add' }
+function trashPane() {
+  const list = DATA.trash || [], days = t => Math.max(1, Math.ceil((t.until - Date.now()) / 86400_000));
+  const where = t => (t.center ? tr`报表中心` : t.place ?? tr`我的私聊`) + (t.folder ? ' / ' + t.folder : '');
+  document.getElementById('pane').innerHTML = `${backBtn}<div class="pane-head"><h1>${tr`回收站`}</h1></div>
+    <p class="desc">${tr`下线的应用和删除的页面保留 30 天，到期自动彻底删除。`}</p>
+    ${list.length ? `<div class="tbl"><table class="trash"><thead><tr><th>${tr`名称`}</th><th>${tr`原来的位置`}</th><th>${tr`删除时间`}</th><th>${tr`剩余`}</th><th></th></tr></thead><tbody>${list.map(t => `<tr data-trash="${t.kind}/${esc(t.id)}">
+      <td><b>${esc(t.name)}</b> <span class="chip">${t.kind === 'app' ? tr`应用` : tr`页面`}</span>${t.owner ? `<div class="note">${tr`创建人 ${esc(t.owner)}`}</div>` : ''}</td>
+      <td>${esc(where(t))}</td><td>${fmtTime(t.at)}${t.by ? `<div class="note">${esc(t.by)}</div>` : ''}</td><td>${tr`${days(t)} 天`}</td>
+      <td class="acts">${t.may ? `<button class="btn small" data-trash-do="restore">${tr`恢复`}</button> <button class="btn small danger" data-trash-do="purge">${tr`彻底删除`}</button>` : `<span class="note">${tr`由管理员删除，恢复请找管理员`}</span>`}</td></tr>`).join('')}</tbody></table></div>`
+    : `<p class="note">${tr`回收站是空的。`}</p>`}`;
+}
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-trash-do]');
+  if (!b) return;
+  const id = b.closest('tr').dataset.trash, t = (DATA.trash || []).find(x => x.kind + '/' + x.id === id), app = t.kind === 'app';
+  const back = b.dataset.trashDo === 'restore';
+  dialog(back ? tr`恢复「${t.name}」？` : tr`彻底删除「${t.name}」？`, `<p>${!back ? (app ? tr`应用和它的配置不能再恢复。` : tr`页面和它的所有版本不能再恢复。`)
+    : app ? tr`应用回到原来的位置，配置一起恢复。密钥要重新填；定时任务保持暂停，需要时请自己打开。` : tr`页面回到原来的位置，原来的链接和访问权限一起恢复。`}</p>`, back ? tr`恢复` : tr`彻底删除`, async () => {
+    await ask(`/web/api/trash/${id}/${back ? 'restore' : 'purge'}`, { confirm: true });
+    await reload('trash');
+    toast(back ? tr`已恢复` : tr`已彻底删除`);
+  }, !back);
+});
 function dirsPane() {
   const center = { chatId: 'center', name: '报表中心', commands: [], pages: (DATA.center && DATA.center.pages) || [], dirs: (DATA.center && DATA.center.dirs) || [] };
   const all = [center, ...DATA.groups];
@@ -2262,7 +2299,7 @@ async function pageMenuDo(key, op) {
     return await copyText(url) ? toast(tr`链接已复制`) : prompt(tr`复制这个链接`, url);
   }
   if (op === 'delete') {
-    if (!confirm(tr`删除页面「${it.pg.title}」？链接立即失效，页面文件一起删除，应用不受影响。`)) return;
+    if (!confirm(tr`删除页面「${it.pg.title}」？链接立即失效，应用不受影响。页面在回收站里保留 30 天，期间可以恢复。`)) return;
     const r = await post(`/web/api/pages/${it.pg.id}/delete`, {}).catch(e => ({ ok: false, message: e.message }));
     if (!r.ok) return alert(r.message || tr`删除失败`);
     if (SEL === key) { SEL = null; await reload(null); return welcome(); }

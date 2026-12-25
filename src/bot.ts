@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { Store, CommandRow, ScopeType } from './db.ts';
 import type { Caller, Block } from './engine.ts';
 import { ENV_NOT_GLOBAL, SELF_USE_ONLY, visibleCommands, findVisible, findManageable, findUsable, devOnly, devRunnable, shownName, runCommand, AmberError, secretVault, lineOf, dropOrphanSettings, runParams } from './engine.ts';
+import { TrashService, binApp } from './trash.ts';
 import { cardFooter, withFooter, Mentions, reassignCard, cloneCard, listCard, formCard, runningCard, trialRunningCard, resultCard, assistThinkingCard, assistCard, errorCard, infoCard, retireConfirmCard, closedCard, secretFormCard, secretPickCard, executorApprovalCard, executorDecidedCard, executorListCard, executorFollowCard } from './cards.ts';
 import { ExecutorHub } from './executors.ts';
 import { AppStore } from './apps.ts';
@@ -90,6 +91,7 @@ export class AmberBot {
   pages: PageService;
   pageRequests?: PageRequests;
   triggers: TriggerService;
+  trash: TrashService;
 
   private timers: boolean;
 
@@ -133,6 +135,7 @@ export class AmberBot {
       open: (ids, people, by) => this.pages.open(ids, people, by), url: p => this.pages.url(p as any), nameOf: u => this.nameOf(u), send: (to, card, once) => this.flow.send(to, card, once),
     });
     if (cfg.pageRequests?.required) this.pages.requestUrl = requestFormUrl(cfg.pageRequests.formId);
+    this.trash = new TrashService(store, { isAdmin: deps.isAdmin, isMember: deps.isMember, pages: this.pages });
     this.scheduler = new Scheduler(store, deps);
     this.agent.scheduler = this.scheduler;
     this.flow.isListed = c => !!this.apps.appOfOriginal(c);
@@ -176,7 +179,7 @@ export class AmberBot {
     this.store.audit(actor.unionId, 'command.retire', { id: c.id, name: c.name, specHash: c.specHash, ...(devs.length ? { devs } : {}) });
     emitEvent('app.retired', appEvent(c));
     log('command retired', c.id, c.name);
-    dropOrphanSettings(this.store, c.chatId, c.line, actor.unionId);
+    binApp(this.store, c, actor.unionId);
     const schedules = await this.scheduler.onCommandRetired(c, byLabel);
     // An app's original (#4): by default the app stays in the Store (no more new versions); or it goes too.
     if (delist) { this.apps.delist(app!.id, actor.unionId); return { name: c.name, schedules, delisted: true }; }
@@ -615,6 +618,7 @@ export class AmberBot {
     if (!this.timers) return;
     setInterval(() => { poll().catch(() => {}); }, 60_000);
     this.scheduler.start();
+    this.trash.start();
     // Executors going offline or coming back are events too (their state is only known by looking).
     const executors = () => this.triggers.checkExecutors(this.store.listExecutors().filter(e => e.status === 'approved').map(e => ({ name: e.name, machine: e.machine, online: this.hub.online(e) })));
     executors();

@@ -207,6 +207,11 @@ export interface RequestRow {
   machine?: string | null;
 }
 
+/** Something in the recycle bin (trash.ts): `by` put it there; `data` is what coming back needs. */
+export interface TrashRow {
+  kind: 'app' | 'page'; id: string; name: string; chatId: string; chatType: ScopeType; ownerUnionId: string; by: string; at: number;
+  data: { config?: { name: string; value: string; setBy: string }[]; folder?: string; center?: string; dev?: PageDev | null; history?: PageRow['history'] };
+}
 export type ScheduleStatus = 'active' | 'paused' | 'deleted';
 export interface ScheduleRow {
   id: string; commandId: string; specHash: string; chatId: string; chatType: ScopeType; replyTo: string | null; inThread: boolean;
@@ -449,6 +454,9 @@ export class Store {
       last_seen INTEGER
     )`);
     // Page apps: a directory of static files an agent publishes; it calls the apps bound to it (apps_json).
+    this.db.exec(`CREATE TABLE IF NOT EXISTS trash (
+      kind TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, chat_id TEXT NOT NULL, chat_type TEXT NOT NULL, owner_union_id TEXT NOT NULL,
+      by_union_id TEXT NOT NULL, at INTEGER NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY (kind, id))`);
     // Where a page or an app is filed on the website, per chat: key = page:<id> or line:<line> (folder.ts).
     this.db.exec(`CREATE TABLE IF NOT EXISTS folders (chat_id TEXT NOT NULL, key TEXT NOT NULL, folder TEXT NOT NULL, PRIMARY KEY (chat_id, key))`);
     // Folders an admin made on the website, so they show while nothing is filed in them yet.
@@ -1243,6 +1251,16 @@ export class Store {
       createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
     };
   }
+  addTrash(t: TrashRow): void {
+    this.db.prepare('INSERT OR REPLACE INTO trash (kind, id, name, chat_id, chat_type, owner_union_id, by_union_id, at, data_json) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(t.kind, t.id, t.name, t.chatId, t.chatType, t.ownerUnionId, t.by, t.at, JSON.stringify(t.data));
+  }
+  /** Latest first. */
+  listTrash(): TrashRow[] {
+    return (this.db.prepare('SELECT * FROM trash ORDER BY at DESC, rowid DESC').all() as Record<string, unknown>[]).map(r => ({ kind: r.kind as TrashRow['kind'], id: String(r.id), name: String(r.name), chatId: String(r.chat_id),
+      chatType: r.chat_type as ScopeType, ownerUnionId: String(r.owner_union_id), by: String(r.by_union_id), at: Number(r.at), data: JSON.parse(String(r.data_json)) }));
+  }
+  removeTrash(kind: string, id: string): void { this.db.prepare('DELETE FROM trash WHERE kind = ? AND id = ?').run(kind, id); }
   folderOf(chatId: string, key: string): string { return ((this.db.prepare('SELECT folder FROM folders WHERE chat_id = ? AND key = ?').get(chatId, key) as { folder?: string } | undefined)?.folder) ?? ''; }
   /** '' removes the entry (back to the top level). */
   setFolder(chatId: string, key: string, folder: string): void {

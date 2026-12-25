@@ -252,6 +252,8 @@ test('pages: publish with confirmation, access, calls as the viewer, signed file
     assert.match((await shell(bobC)).text, /打不开这个页面/);
     assert.equal((await fetch(src + 'index.html')).status, 404);
     assert.ok(existsSync(join(env.cfg.dataDir, 'pages')), 'the pages folder');
+    assert.ok(existsSync(join(env.cfg.dataDir, 'pages', id)), 'its files wait in the recycle bin');
+    assert.equal((await post(bobC, `/web/api/trash/page/${id}/purge`, { confirm: true })).body.ok, true);
     assert.ok(!existsSync(join(env.cfg.dataDir, 'pages', id)), 'its files are gone');
     assert.ok(env.amber.store.listAudit({ prefixes: ['page.'], limit: 50 }).some(a => a.action === 'page.call'));
   } finally { await env.close(); svc.close(); }
