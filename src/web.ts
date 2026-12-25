@@ -51,7 +51,7 @@ export interface WebDeps {
   signer: Signer;
   scheduler: Scheduler;
   /** Take a command offline (creator or admin only; schedules pause). */
-  retire(cmdId: string, actor: { unionId: string }, byLabel: string, opts?: { delist?: boolean; force?: boolean }): Promise<{ name: string; schedules: number; delisted?: boolean }>;
+  retire(cmdId: string, actor: { unionId: string }, byLabel: string, opts?: { delist?: boolean }): Promise<{ name: string; schedules: number; delisted?: boolean }>;
   isAdmin(unionId: string): boolean;
   /** #4 orphans: is the command's creator gone from its group; who is in a group; offer a command to a member. */
   isOrphan(c: CommandRow): Promise<boolean | undefined>;
@@ -902,7 +902,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         if ((m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/retire$/.exec(url.pathname))) {
           const t = await target(store, deps, who.unionId, String(body.scope ?? ''), m[1], true);
           if (body.confirm !== true) throw new AmberError('needs_confirm', '请确认后再下线');
-          const r = await deps.retire(t.cmd.id, { unionId: who.unionId }, (await deps.nameOf(who.unionId)) ?? '创建人', { delist: body.delist === true, force: body.force === true });
+          const r = await deps.retire(t.cmd.id, { unionId: who.unionId }, (await deps.nameOf(who.unionId)) ?? '创建人', { delist: body.delist === true });
           return json(res, 200, { ok: true, ...r });
         }
         if ((m = /^\/web\/api\/schedules\/([A-Za-z0-9-]{1,40})\/(pause|resume|delete|run)$/.exec(url.pathname))) {

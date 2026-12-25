@@ -7,7 +7,7 @@ import { setup } from './page-env.ts';
 
 const scope = 'group:' + GROUP;
 
-test('an app that pages use cannot go offline before them; an admin can stop it at once', async () => {
+test('an app that pages use cannot go offline before them; not even for an admin', async () => {
   const s = await setup(), { env, fake, bob, carol, post } = s, store = env.amber.store;
   try {
     const add = (name: string) => activate(env, { chatId: GROUP, chatType: 'group', name, params: [], script: script('print(1)'), options: {} }, bob);
@@ -15,7 +15,7 @@ test('an app that pages use cannot go offline before them; an admin can stop it 
     await s.publish('<p>x</p>', { title: '经营看板', apps: ['取数'] }); await s.confirm();
     const page = store.listPages()[0].id, B = await s.login(bob), C = await s.login(carol), A = await s.login(env.alice);
     const pages = async (cookie: string, cmd = id, sc = scope) => JSON.parse((await s.get(cookie, `/web/api/commands/${cmd}/pages?scope=${encodeURIComponent(sc)}`)).text).pages;
-    const retire = (cookie: string, cmd = id, x = {}) => post(cookie, `/web/api/commands/${cmd}/retire`, { scope, confirm: true, ...x }).then(r => r.body);
+    const retire = (cookie: string, cmd = id) => post(cookie, `/web/api/commands/${cmd}/retire`, { scope, confirm: true }).then(r => r.body);
     assert.deepEqual(await pages(B), [{ id: page, title: '经营看板', url: `/p/${page}/`, owner: null }]);
     assert.deepEqual(await pages(B, other), []);
     assert.deepEqual(await pages(A), [{ id: page, title: '经营看板', url: null, owner: bob.name }], 'an admin sees it, and still may not open it');
@@ -29,8 +29,7 @@ test('an app that pages use cannot go offline before them; an admin can stop it 
 
     let r = await retire(B);
     assert.equal(r.error, 'in_use'); assert.match(r.message, /经营看板/);
-    assert.equal((await retire(B, id, { force: true })).error, 'in_use', 'not for the creator');
-    assert.equal((await retire(A)).error, 'in_use');
+    assert.equal((await retire(A)).error, 'in_use', 'nor for an admin');
     assert.equal(store.getCommand(id)!.status, 'active');
     await env.say(bob, GROUP, '下线 取数');
     const said = FakeFeishu.text(fake.sent.at(-1)!.card);
@@ -41,10 +40,11 @@ test('an app that pages use cannot go offline before them; an admin can stop it 
     await post(B, `/web/api/pages/${page}/delete`, {});
     assert.deepEqual(await pages(B), []);
     assert.equal((await retire(B)).ok, true);
-    // An admin, in an emergency.
+    // Pointing the page at another app frees it too.
     const again = await add('取数2');
     await s.publish('<p>y</p>', { apps: ['取数2'] }, 'two'); await s.confirm();
-    assert.equal((await retire(A, again, { force: true })).ok, true);
-    assert.equal(store.getCommand(again)!.status, 'retired');
+    assert.equal((await retire(A, again)).error, 'in_use');
+    await s.publish('<p>y</p>', { apps: ['没人用'] }, 'two'); await s.confirm();
+    assert.equal((await retire(A, again)).ok, true);
   } finally { await env.close(); }
 });

@@ -167,20 +167,20 @@ export class AmberBot {
   }
 
   /** Take a command offline (D39). Only its creator or an admin. Its schedules pause. */
-  async retire(cmdId: string, actor: { unionId: string }, byLabel: string, opts: { delist?: boolean; force?: boolean } = {}): Promise<{ name: string; schedules: number; delisted?: boolean }> {
+  async retire(cmdId: string, actor: { unionId: string }, byLabel: string, opts: { delist?: boolean } = {}): Promise<{ name: string; schedules: number; delisted?: boolean }> {
     const c = this.store.getCommand(cmdId);
     if (!c || c.status !== 'active') throw new AmberError('not_found', '应用不存在或已下线');
     if (c.ownerUnionId !== actor.unionId && !this.isAdmin(actor.unionId)) throw new AmberError('forbidden', '只有应用的创建人或管理员可以下线');
-    // An app that pages call stays: they would stop working. Only an admin, who may have to stop a harmful one at once, goes past it.
+    // An app that pages call stays, whoever asks: they would stop working.
     const pages = this.pages.usedBy(c);
-    if (pages.length && !(opts.force && this.isAdmin(actor.unionId))) throw new AmberError('in_use', this.inUseText(c, pages));
+    if (pages.length) throw new AmberError('in_use', this.inUseText(c, pages));
     // Check before anything changes: delisting is for the app's maintainer or an admin (#4).
     const app = this.apps.appOfOriginal(c);
     const delist = !!opts.delist && app?.status === 'listed';
     if (delist && app!.maintainerUnionId !== actor.unionId && !this.isAdmin(actor.unionId)) throw new AmberError('forbidden', '只有应用的维护人或管理员可以下架；不下架的话可以直接下线');
     this.store.setStatus(c.id, 'retired');
     const devs = this.store.dropDevs(c.chatId, c.line);
-    this.store.audit(actor.unionId, 'command.retire', { id: c.id, name: c.name, specHash: c.specHash, ...(devs.length ? { devs } : {}), ...(pages.length ? { usedBy: pages.map(p => p.id) } : {}) });
+    this.store.audit(actor.unionId, 'command.retire', { id: c.id, name: c.name, specHash: c.specHash, ...(devs.length ? { devs } : {}) });
     emitEvent('app.retired', appEvent(c));
     log('command retired', c.id, c.name);
     binApp(this.store, c, actor.unionId);

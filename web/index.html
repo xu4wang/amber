@@ -1024,11 +1024,10 @@ async function appDo(key, op) {
   if (op === 'retire') {
     const using = await pagesOf();
     if (!using) return alert(tr`读取使用这个应用的页面失败，请稍后再试`);
-    if (using.length && !DATA.isAdmin) return dialog(tr`还不能下线「${c.name}」`, `<p>${tr`这些页面还在使用它，下线后页面会查不出数据：`}</p>${pageList(using)}<p class="note">${tr`请先删除这些页面，或让你的 agent 改成不用这个应用，然后再下线。别人的页面请联系它的创建人或管理员。`}</p>`);
-    const warn = using.length ? `<p class="pg-warn">${tr`这些页面还在使用它，下线后页面会查不出数据：`}</p>${pageList(using)}<label class="tick"><input type="checkbox" data-force> ${tr`仍然下线（只有管理员可以，用于需要马上停掉的情况）`}</label>` : '';
+    if (using.length) return dialog(tr`还不能下线「${c.name}」`, `<p>${tr`这些页面还在使用它，下线后页面会查不出数据：`}</p>${pageList(using)}<p class="note">${tr`请先删除这些页面，或让你的 agent 改成不用这个应用，然后再下线。别人的页面请联系它的创建人或管理员。`}</p>`);
     const listed = c.listed && c.listed.status === 'listed';   // an app's original: it can stay in the Store (no more new versions), or go too
-    return dialog(tr`下线「${c.name}」？`, `${warn}<p>${tr`下线后不能再执行，它的定时任务会暂停，密钥会删除。应用和配置在回收站里保留 30 天，期间可以恢复。`}</p>${listed ? `<label class="tick"><input type="checkbox" data-delist> ${tr`同时从 Amber Store 下架`}</label><p class="note">${tr`不下架时，别人照常可以安装，但不会再有新版本。`}</p>` : ''}`, tr`下线`, async d => {
-      const r = await ask(`${api}/retire`, { scope, confirm: true, delist: !!d.querySelector('[data-delist]')?.checked, force: !!d.querySelector('[data-force]')?.checked });
+    return dialog(tr`下线「${c.name}」？`, `<p>${tr`下线后不能再执行，它的定时任务会暂停，密钥会删除。应用和配置在回收站里保留 30 天，期间可以恢复。`}</p>${listed ? `<label class="tick"><input type="checkbox" data-delist> ${tr`同时从 Amber Store 下架`}</label><p class="note">${tr`不下架时，别人照常可以安装，但不会再有新版本。`}</p>` : ''}`, tr`下线`, async d => {
+      const r = await ask(`${api}/retire`, { scope, confirm: true, delist: !!d.querySelector('[data-delist]')?.checked });
       const gone = SEL === key;
       if (gone) history.replaceState(null, '', '#');
       await reload(gone ? null : SEL);
