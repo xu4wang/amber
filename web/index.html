@@ -462,7 +462,7 @@ document.querySelector('#app .note').textContent = tr`加载中……`;
   b.title = LANG === 'en' ? '切换到中文' : 'Switch to English';
   // The page is read again in the other language; what is typed in parameters and which folders are open come back (see TYPED).
   b.addEventListener('click', () => {
-    try { localStorage.setItem('amber-lang', LANG === 'en' ? 'zh' : 'en'); sessionStorage.setItem('amber-keep', JSON.stringify({ typed: [...TYPED], open: [...OPEN] })); } catch {}
+    try { localStorage.setItem('amber-lang', LANG === 'en' ? 'zh' : 'en'); sessionStorage.setItem('amber-keep', JSON.stringify({ typed: [...TYPED], open: [...OPEN], shut: [...SHUT] })); } catch {}
     location.reload();
   });
 }
@@ -673,9 +673,13 @@ function schLeaf(s, scope, orphan) {
 // Which folders are open. Empty when the page loads, so every folder starts folded; kept while the tree
 // is redrawn after an action.
 const OPEN = new Set();
+// 应用 and 报表 inside a chat (id "kind:apps:<scope>", "kind:pages:<scope>") are the other way round: open until the reader folds them.
+const SHUT = new Set();
+const isKind = id => id.startsWith('kind:');
+const isOpen = id => isKind(id) ? !SHUT.has(id) : OPEN.has(id);
 let searching = false;
 const moreBtn = key => `<button type="button" class="more" data-more="${esc(key)}" title="${tr`更多`}" aria-label="${tr`更多`}">⋮</button>`;
-const node = (id, summary, inner) => `<details class="node" data-node="${esc(id)}"${OPEN.has(id) ? ' open' : ''}><summary>${summary}</summary>${inner}</details>`;
+const node = (id, summary, inner) => `<details class="node" data-node="${esc(id)}"${isOpen(id) ? ' open' : ''}><summary>${summary}</summary>${inner}</details>`;
 
 function pageLeaf(pg, scope) {
   const key = 'pg:' + (scope === 'center' ? 'c:' : '') + pg.id;   // a page can be in its group and in 报表中心 too
@@ -691,6 +695,7 @@ function dirMore(scope, path, canDelete = false) {
 }
 
 // The folders people filed apps and pages under ("财务/上账"), inside a chat's node: sub-folders first, then the rest.
+// What is in no folder is split into 应用 and 报表 when there are both; a folder made by people is shown as they filed it.
 function filed(scope, entries, dirs = [], can = false, keep = []) {
   const root = { subs: new Map(), items: [], n: 0 };
   for (const d of dirs) {   // folders made by hand, shown even while empty
@@ -708,10 +713,17 @@ function filed(scope, entries, dirs = [], can = false, keep = []) {
       at = at.subs.get(part);
       at.n++;
     }
-    at.items.push(e.html);
+    at.items.push(e);
   }
   const draw = (at, path) => [...at.subs.entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh'))
-    .map(([name, sub]) => node(scope + '/' + path + name, `<span class="fold">${esc(name)}</span><span class="count">${sub.n}</span>${can ? dirMore(scope, path + name, !keep.includes(path + name)) : ''}`, draw(sub, path + name + '/') || `<div class="empty-leaf">${tr`空目录`}</div>`)).join('') + at.items.join('');
+    .map(([name, sub]) => node(scope + '/' + path + name, `<span class="fold">${esc(name)}</span><span class="count">${sub.n}</span>${can ? dirMore(scope, path + name, !keep.includes(path + name)) : ''}`, draw(sub, path + name + '/') || `<div class="empty-leaf">${tr`空目录`}</div>`)).join('') + (path ? all(at.items) : loose(at.items));
+  const all = items => items.map(e => e.html).join('');
+  const loose = items => {
+    const pages = items.filter(e => e.page), apps = items.filter(e => !e.page);
+    if (!pages.length || !apps.length) return all(items);
+    const part = (id, name, list) => node('kind:' + id + ':' + scope, `${name}<span class="count">${list.length}</span>`, all(list));
+    return part('apps', LANG === 'en' ? 'Apps' : tr`应用`, apps) + part('pages', tr`报表`, pages);
+  };
   return draw(root, '');
 }
 
@@ -720,7 +732,7 @@ function folder(title, scope, cmds, schs, pages = [], dirs = [], can = false, ke
   const orphans = schs.filter(s => !ids.has(s.commandId));   // e.g. the command was retired; the schedule is paused
   const inner = (cmds.length || pages.length || dirs.length ? filed(scope, [
     ...cmds.map(c => ({ folder: c.folder, html: cmdLeaf(c, scope) + schs.filter(s => s.commandId === c.id).map(s => schLeaf(s, scope, false)).join('') })),
-    ...pages.map(pg => ({ folder: pg.folder, html: pageLeaf(pg, scope) })),
+    ...pages.map(pg => ({ folder: pg.folder, page: true, html: pageLeaf(pg, scope) })),
   ], dirs, can, keep) : `<div class="empty-leaf">${tr`还没有应用`}</div>`) + orphans.map(s => schLeaf(s, scope, true)).join('');
   return node(scope, `${esc(title)}<span class="count">${cmds.length + pages.length}</span>${can ? dirMore(scope, '') : ''}`, inner);
 }
@@ -806,14 +818,15 @@ function renderTree() {
   document.getElementById('tree').innerHTML = html;
   document.querySelectorAll('#tree details.node').forEach(d => d.addEventListener('toggle', () => {
     if (searching) return;   // opened by a search, not by the reader
-    if (d.open) OPEN.add(d.dataset.node); else OPEN.delete(d.dataset.node);
+    const id = d.dataset.node, set = isKind(id) ? SHUT : OPEN;
+    if (d.open === isKind(id)) set.delete(id); else set.add(id);
   }));
   document.getElementById('q').addEventListener('input', e => {
     const q = e.target.value.trim().toLowerCase();
     document.querySelectorAll('#tree .leaf').forEach(l => { l.style.display = !q || l.dataset.search.includes(q) ? '' : 'none'; });
     searching = !!q;
     // While searching every folder is open; clearing the search puts back what the reader had open.
-    document.querySelectorAll('#tree details.node').forEach(d => { d.open = q ? true : OPEN.has(d.dataset.node); });
+    document.querySelectorAll('#tree details.node').forEach(d => { d.open = q ? true : isOpen(d.dataset.node); });
   });
   markSelected();
 }
@@ -863,7 +876,7 @@ function welcome() {
 }
 
 const TYPED = new Map();   // item key -> what was typed in its parameters
-try { const k = JSON.parse(sessionStorage.getItem('amber-keep') || '{}'); for (const [i, v] of k.typed || []) TYPED.set(i, v); for (const i of k.open || []) OPEN.add(i); sessionStorage.removeItem('amber-keep'); } catch {}
+try { const k = JSON.parse(sessionStorage.getItem('amber-keep') || '{}'); for (const [i, v] of k.typed || []) TYPED.set(i, v); for (const i of k.open || []) OPEN.add(i); for (const i of k.shut || []) SHUT.add(i); sessionStorage.removeItem('amber-keep'); } catch {}
 document.addEventListener('input', e => { if (SEL && e.target.matches('#pane .params input[name]:not([name^="__"])')) TYPED.set(SEL, { ...TYPED.get(SEL), [e.target.name]: e.target.value }); });
 const AT_EXAMPLES = () => LANG === 'en' ? ['daily 09:00', 'weekdays 09:00', 'weekly mon 09:00', 'monthly 1 09:00', 'every 1h', 'every 2h', 'every 15m', 'every 5m'] : [tr`每天 09:00`, tr`工作日 09:00`, tr`每周一 09:00`, tr`每月 1 号 09:00`, tr`每小时`, tr`每 2 小时`, tr`每 15 分钟`, tr`每 5 分钟`];
 function paramInputs(c, key) {
@@ -1456,6 +1469,7 @@ const moveBox = (x, chatScope) => `<div class="box move">${moveFields(x, chatSco
 function openTo(scope, path) {
   if (scope.startsWith('group:')) OPEN.add('groups');
   OPEN.add(scope);
+  if (!path) { SHUT.delete('kind:apps:' + scope); SHUT.delete('kind:pages:' + scope); }
   let at = scope + '/';
   for (const part of (path || '').split('/').filter(Boolean)) { at += part; OPEN.add(at); at += '/'; }
 }

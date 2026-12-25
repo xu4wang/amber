@@ -1,5 +1,6 @@
 // Folders: people file pages and apps under folders on the website ("财务/上账"). Display only: set when publishing
 // or submitting, changed on the website by the creator (or an admin); who may open or run something does not change.
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeEnv, activate, script, urlButton, button, GROUP } from './env.ts';
@@ -190,4 +191,17 @@ test('folders: members make and rename them, whoever made one removes it; privat
     const pub = async (folder: string, name: string) => (await env.api('POST', '/v1/pages', { chatId: GROUP, chatType: 'group', user: bob.email, label: 'TestBot', name, folder, files: [file('index.html', '<h1>x</h1>'), file('amber.json', '{}')] })).body.newFolder;
     assert.deepEqual([await pub('财务', 'one'), await pub('财物', 'two')], [undefined, '财物']);
   } finally { await env.close?.(); }
+});
+
+test('folders: in the tree, what is in no folder is split into 应用 and 报表 only when there are both', () => {
+  const src = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const body = /function filed\([\s\S]*?\n\}\n/.exec(src)![0];
+  const filed = new Function('node', 'tr', 'esc', 'LANG', 'dirMore', body + 'return filed;')(
+    (id: string, summary: string, inner: string) => `[${id} ${/count">(\d+)/.exec(summary)![1]}: ${inner}]`, (s: any) => s[0], (s: string) => s, 'zh', () => '');
+  const app = (html: string, folder = '') => ({ folder, html }), page = (html: string, folder = '') => ({ folder, page: true, html });
+  assert.equal(filed('p2p', [app('a'), app('b'), page('x')]), '[kind:apps:p2p 2: ab][kind:pages:p2p 1: x]');
+  assert.equal(filed('p2p', [app('a'), app('b')]), 'ab');
+  assert.equal(filed('p2p', [page('x')]), 'x');
+  assert.equal(filed('p2p', [app('a', 'F'), page('x', 'F'), page('y')]), '[p2p/F 2: ax]y', 'a folder is not split, and neither is one kind next to it');
+  assert.equal(filed('p2p', []), '');
 });
