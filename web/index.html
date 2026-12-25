@@ -1047,7 +1047,11 @@ async function appDo(key, op) {
   if (op === 'retire') {
     const using = await pagesOf();
     if (!using) return alert(tr`读取使用这个应用的页面失败，请稍后再试`);
-    if (using.length) return dialog(tr`还不能下线「${c.name}」`, `<p>${tr`这些页面还在使用它，下线后页面会查不出数据：`}</p>${pageList(using)}<p class="note">${tr`请先删除这些页面，或让你的 agent 改成不用这个应用，然后再下线。别人的页面请联系它的创建人或管理员。`}</p>`);
+    // A page this person may delete is a link to it here; for anyone else's, whom to ask.
+    const canDo = id => [...ITEMS.values()].some(x => x.kind === 'page' && x.pg.id === id && x.pg.canDelete);
+    if (using.length) return dialog(tr`还不能下线「${c.name}」`, `<p>${tr`以下报表还在引用该应用，下线后会查不出数据，请先处理。`}</p>
+      ${tbl([tr`引用它的报表`, tr`创建人`, ''], using.map(p => `<td>${esc(p.title)}</td><td>${p.owner === null ? tr`你` : esc(p.owner) || '—'}</td><td style="white-space:nowrap">${canDo(p.id) ? `<a href="/#page:${esc(p.id)}" target="_blank" rel="noopener">${tr`去处理`}</a>` : p.owner ? tr`请联系创建人` : tr`请联系管理员`}</td>`))}
+      ${using.some(p => canDo(p.id)) ? `<p style="margin-bottom:4px">${tr`处理方式（任选一种）：`}</p><ol style="margin:0;padding-left:20px"><li>${tr`不再需要这张报表：点「去处理」，在左侧报表的 ⋮ 菜单里删除`}</li><li>${tr`还需要这张报表：让你的 agent 修改报表，不再引用该应用`}</li></ol>` : ''}`);
     const listed = c.listed && c.listed.status === 'listed';   // an app's original: it can stay in the Store (no more new versions), or go too
     return dialog(tr`下线「${c.name}」？`, `<p>${tr`下线后不能再执行，它的定时任务会暂停，密钥会删除。应用和配置在回收站里保留 30 天，期间可以恢复。`}</p>${listed ? `<label class="tick"><input type="checkbox" data-delist> ${tr`同时从 Amber Store 下架`}</label><p class="note">${tr`不下架时，别人照常可以安装，但不会再有新版本。`}</p>` : ''}`, tr`下线`, async d => {
       const r = await ask(`${api}/retire`, { scope, confirm: true, delist: !!d.querySelector('[data-delist]')?.checked });
@@ -2378,8 +2382,16 @@ async function main() {
   app.innerHTML = '<nav id="tree"></nav><section id="pane"></section>';
   await reload(null);
   const want = decodeURIComponent(location.hash.slice(1));
-  const access = /^access:([0-9a-f]{8})$/.exec(want), at = access && [...ITEMS].find(([, x]) => x.kind === 'page' && x.pg.id === access[1]);
-  if (at) { PGSEC = 'access'; select(at[0], false); }
+  // A link to a page wherever it is on the left: its access, or its information.
+  const link = /^(access|page):([0-9a-f]{8})$/.exec(want), at = link && [...ITEMS].find(([, x]) => x.kind === 'page' && x.pg.id === link[2]);
+  if (at) {
+    PGSEC = link[1] === 'access' ? 'access' : 'info';
+    select(at[0], false);
+    // Shown on the left too: its ⋮ menu is where it is deleted.
+    const leaf = document.querySelector(`#tree .leaf[data-key="${CSS.escape(at[0])}"]`);
+    for (let d = leaf?.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+    leaf?.scrollIntoView({ block: 'nearest' });
+  }
   else if (want && ITEMS.has(want)) select(want, false); else welcome();
 }
 main();
