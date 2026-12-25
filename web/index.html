@@ -443,6 +443,7 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 <main id="app"><p class="note" style="padding:16px">加载中……</p></main>
 <template id="landing">__LANDING__</template>
 <script>/*__I18N__*/</script>
+<script>/*__RESULT_CHARTS__*/</script>
 <script>
 // Light / dark: light unless this browser chose dark. Pages that draw with JS listen for "amber-theme".
 document.getElementById('themebtn').addEventListener('click', () => {
@@ -561,6 +562,8 @@ function renderOutput(el, md) {
     try { spec = JSON.parse(c.src); } catch { div.innerHTML = `<p class="note">${tr`（图表格式不正确）`}</p>`; return; }
     const title = typeof spec.title === 'string' ? spec.title : spec.title?.text;
     if (title && c.above && title.trim() === c.above) delete spec.title;
+    // Simple line, bar and pie charts look like the reports' charts; vega draws the others.
+    div._plain = JSON.parse(JSON.stringify(spec));
     spec = withValueLabels(spec);
     // Only inline data: never let output make the browser fetch other URLs.
     const strip = o => { if (o && typeof o === 'object') { if (o.data && o.data.url) delete o.data.url; Object.values(o).forEach(strip); } };
@@ -572,7 +575,8 @@ function renderOutput(el, md) {
 }
 
 // Charts follow the light / dark theme: grey labels and hairlines, Amber first in the palette.
-const chartConfig = () => {
+const chartConfig = mark => {
+  const blue = ['line', 'bar', 'arc'].includes(mark);   // the same colours when vega has to draw one of these
   const dark = document.documentElement.dataset.theme === 'dark';
   const ink = dark ? '#ffffff' : '#151515', muted = dark ? '#969696' : '#6b6b6b', line = dark ? '#444444' : '#d2d2d2', grid = dark ? '#303030' : '#ececec';
   return {
@@ -580,12 +584,38 @@ const chartConfig = () => {
     title: { color: ink, fontWeight: 500 }, view: { stroke: null },
     axis: { labelColor: muted, titleColor: muted, domainColor: line, gridColor: grid, tickColor: line },
     legend: { labelColor: muted, titleColor: muted },
-    text: { color: ink }, mark: { color: '#f2a23a' }, arc: { stroke: dark ? '#181818' : '#ffffff' },
-    range: { category: dark ? ['#f2a23a', '#ffffff', '#969696', '#4c98b9', '#666666', '#b8620e', '#ffd27a', '#03904a'] : ['#f2a23a', '#151515', '#8f8f8f', '#2f7fa3', '#c4c4c4', '#b8620e', '#e6c35c', '#03904a'] },
+    text: { color: ink }, mark: { color: blue ? RESULT_COLORS[0] : '#f2a23a' }, arc: { stroke: dark ? '#181818' : '#ffffff' },
+    range: { category: blue ? RESULT_COLORS : dark ? ['#f2a23a', '#ffffff', '#969696', '#4c98b9', '#666666', '#b8620e', '#ffd27a', '#03904a'] : ['#f2a23a', '#151515', '#8f8f8f', '#2f7fa3', '#c4c4c4', '#b8620e', '#e6c35c', '#03904a'] },
   };
 };
-const embedChart = div => {
-  try { vegaEmbed(div, div._spec, { actions: false, renderer: 'svg', config: chartConfig() }).catch(() => { div.innerHTML = `<p class="note">${tr`（图表无法显示）`}</p>`; }); }
+let echartsLoading;
+const loadEcharts = () => echartsLoading ??= new Promise((ok, no) => {
+  const s = document.createElement('script');
+  s.src = '/vendor/echarts.min.js'; s.onload = () => ok(window.echarts);
+  s.onerror = () => { echartsLoading = undefined; s.remove(); no(new Error('echarts')); };
+  document.head.appendChild(s);
+});
+const embedChart = async div => {
+  const narrow = div._narrow = div.clientWidth > 0 && div.clientWidth < 480;
+  const rc = resultChart(div._plain, { narrow, dark: document.documentElement.dataset.theme === 'dark', zh: LANG !== 'en' });
+  if (rc) try {
+    const ec = await loadEcharts();
+    if (!div.isConnected) return;
+    div.style.height = rc.height + 'px';
+    if (!div._ec) {
+      div._ec = ec.init(div, null, { renderer: 'svg' });
+      new ResizeObserver((_, ob) => { if (!div.isConnected) { ob.disconnect(); div._ec?.dispose(); } else if (div.clientWidth) { div._ec?.resize(); if (div._ec && div._narrow !== div.clientWidth < 480) embedChart(div); } }).observe(div);
+    }
+    div._ec.setOption(rc.option, true);
+    const t = div._plain.title, title = typeof t === 'string' ? t : t?.text;
+    if (title && !div._titled) { div._titled = true; div.insertAdjacentHTML('beforebegin', `<p><strong>${esc(title)}</strong></p>`); }
+    return;
+  } catch { div._ec?.dispose(); div._ec = null; div.style.height = ''; }   // vega draws it then
+  vegaChart(div);
+};
+const vegaChart = div => {
+  const m = div._plain.mark;
+  try { vegaEmbed(div, div._spec, { actions: false, renderer: 'svg', config: chartConfig(typeof m === 'string' ? m : m?.type) }).catch(() => { div.innerHTML = `<p class="note">${tr`（图表无法显示）`}</p>`; }); }
   catch { div.innerHTML = `<p class="note">${tr`（图表无法显示）`}</p>`; }
 };
 document.addEventListener('amber-theme', () => document.querySelectorAll('.chart').forEach(d => { if (d._spec) embedChart(d); }));

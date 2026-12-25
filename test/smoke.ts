@@ -41,7 +41,7 @@ await check('网站首页与文档', async () => {
   }
 });
 await check('网站前端库完整', async () => {
-  for (const f of ['marked.min.js', 'purify.min.js', 'vega.min.js', 'vega-lite.min.js', 'vega-embed.min.js', 'highlight.min.js']) {
+  for (const f of ['marked.min.js', 'purify.min.js', 'vega.min.js', 'vega-lite.min.js', 'vega-embed.min.js', 'echarts.min.js', 'highlight.min.js']) {
     const want = readFileSync(join(import.meta.dirname, '..', 'web', 'vendor', f));
     const got = Buffer.from(await (await fetch(`${web}/vendor/${f}`)).arrayBuffer());
     must(want.equals(got), `${f} 不完整（${got.length}/${want.length} 字节）`);
