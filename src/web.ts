@@ -51,7 +51,7 @@ export interface WebDeps {
   signer: Signer;
   scheduler: Scheduler;
   /** Take a command offline (creator or admin only; schedules pause). */
-  retire(cmdId: string, actor: { unionId: string }, byLabel: string, opts?: { delist?: boolean }): Promise<{ name: string; schedules: number; delisted?: boolean }>;
+  retire(cmdId: string, actor: { unionId: string }, byLabel: string, opts?: { delist?: boolean; force?: boolean }): Promise<{ name: string; schedules: number; delisted?: boolean }>;
   isAdmin(unionId: string): boolean;
   /** #4 orphans: is the command's creator gone from its group; who is in a group; offer a command to a member. */
   isOrphan(c: CommandRow): Promise<boolean | undefined>;
@@ -522,6 +522,16 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           const last = store.lastRunOf(who.unionId, [...new Set([c.id, ...(c.status === 'active' ? deps.flow.numbered(c).keys() : [])])]);
           return json(res, 200, { ok: true, run: last && { id: last.id, ok: last.status === 'ok', markdown: last.result ?? '', error: last.error, startedAt: last.startedAt, args: last.args } });
         }
+        if (deps.pages && req.method === 'GET' && (m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/pages$/.exec(url.pathname))) {
+          // Which pages use the app. All of them for its creator and admins, who take it offline; anyone else sees only those they may open.
+          const c = (await target(store, deps, who.unionId, String(url.searchParams.get('scope') ?? ''), m[1], true, true)).cmd;
+          const all = c.ownerUnionId === who.unionId || deps.isAdmin(who.unionId), out = [];
+          for (const p of c.status === 'active' ? deps.pages.usedBy(c) : []) {
+            const open = await deps.pages.canView(p, who.unionId);
+            if (open || all) out.push({ id: p.id, title: deps.pages.label(p), url: open ? `/p/${p.id}/` : null, owner: p.ownerUnionId === who.unionId ? null : (await deps.nameOf(p.ownerUnionId).catch(() => undefined)) ?? '' });
+          }
+          return json(res, 200, { ok: true, pages: out });
+        }
         if (req.method === 'GET' && (m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/source$/.exec(url.pathname))) {
           // Whoever may run a command may read its code; so may an admin.
           const t = await target(store, deps, who.unionId, String(url.searchParams.get('scope') ?? ''), m[1], true, true);
@@ -892,7 +902,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         if ((m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/retire$/.exec(url.pathname))) {
           const t = await target(store, deps, who.unionId, String(body.scope ?? ''), m[1], true);
           if (body.confirm !== true) throw new AmberError('needs_confirm', '请确认后再下线');
-          const r = await deps.retire(t.cmd.id, { unionId: who.unionId }, (await deps.nameOf(who.unionId)) ?? '创建人', { delist: body.delist === true });
+          const r = await deps.retire(t.cmd.id, { unionId: who.unionId }, (await deps.nameOf(who.unionId)) ?? '创建人', { delist: body.delist === true, force: body.force === true });
           return json(res, 200, { ok: true, ...r });
         }
         if ((m = /^\/web\/api\/schedules\/([A-Za-z0-9-]{1,40})\/(pause|resume|delete|run)$/.exec(url.pathname))) {

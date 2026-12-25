@@ -657,5 +657,14 @@
  "现在已经有一个叫「{0}」的应用（或它的新版本还没处理完），不能恢复": "There is already an app called \"{0}\" (or a new version of it is in progress), so this one cannot be restored.",
  "现在已经有一个全局应用叫「{0}」，不能恢复": "There is already a global app called \"{0}\", so this one cannot be restored.",
  "现在已经有一个英文名叫「{0}」的页面，不能恢复": "There is already a page named \"{0}\", so this one cannot be restored.",
- "创建人 {0}": "Created by {0}"
+ "创建人 {0}": "Created by {0}",
+ "没有": "None",
+ "使用它的页面": "Used by pages",
+ "读取使用这个应用的页面失败，请稍后再试": "Could not check which pages use this app. Try again later.",
+ "还不能下线「{0}」": "\"{0}\" cannot go offline yet",
+ "这些页面还在使用它，下线后页面会查不出数据：": "These pages still use it and would stop showing data:",
+ "请先删除这些页面，或让你的 agent 改成不用这个应用，然后再下线。别人的页面请联系它的创建人或管理员。": "Delete these pages first, or ask your agent to change them so they no longer use this app. For someone else's page, contact its creator or an admin.",
+ "仍然下线（只有管理员可以，用于需要马上停掉的情况）": "Take it offline anyway (admins only, for when it must stop right away)",
+ "不能下线「{0}」：{1}这 {2} 个页面还在使用它。请先删除这些页面，或让页面不再使用它": "\"{0}\" cannot go offline. Pages still using it ({2}): {1}. Delete them first, or change them so they no longer use it.",
+ "不能下线「{0}」：{1}等 {2} 个页面还在使用它。请先删除这些页面，或让页面不再使用它": "\"{0}\" cannot go offline: {2} pages still use it, including {1}. Delete them first, or change them so they no longer use it."
 }
