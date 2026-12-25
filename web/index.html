@@ -1301,7 +1301,7 @@ function pagePane({ pg, scope }, part = 'info') {
   document.getElementById('pane').innerHTML = `${backBtn}
     <div class="pane-head"><h1>${esc(pg.title)}</h1><span class="chip">${tr`页面`}</span></div>
     <div class="where">${esc(scope === 'p2p' && !pg.mine ? tr`私聊（创建人 ${pg.owner || tr`未知`}）` : scopeName(scope))}${pg.folder ? ' / ' + esc(pg.folder) : ''}${pg.title === pg.name ? '' : ` ${tr`· 英文名 <code>${esc(pg.name)}`}</code>`} ${tr`· 第 ${esc(pg.version)} 版 · 更新于 ${fmtTime(pg.updatedAt)}`}${pg.mine ? '' : pg.owner ? tr` · 创建人 ${esc(pg.owner)}` : tr` · 别人分享给你的`}</div>
-    ${part === 'info' ? `<div class="box" id="pg-about">${pageAbout(pg)}</div>` : ''}
+    ${part === 'info' ? `<div class="box" id="pg-about" data-id="${pg.id}">${pageAbout(pg)}</div>` : ''}
     ${part === 'info' ? `${pg.usage !== undefined ? `<div class="box"><h3>${tr`使用情况`}</h3>${pageUsageLine(pg.usage)}<div id="pg-usage"><p class="note">${tr`加载调用记录……`}</p></div></div>` : ''}` : ''}
     ${part === 'access' && pg.access !== undefined ? `<div class="box"><h3>${tr`谁能访问`}</h3>
       ${pg.nextAccess ? `<p class="pg-warn">${tr`页面用到的应用正在审核，通过后改为「${ACC[pg.nextAccess]}」。`}</p>` : ''}
@@ -1319,6 +1319,7 @@ function pagePane({ pg, scope }, part = 'info') {
       : `<p>${ACC[pg.access]}${chosen ? tr`（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
     ${part === 'versions' ? `<div class="box" id="pg-versions"><p class="note">${tr`加载中……`}</p></div>` : ''}
     ${part === 'folder' ? (pg.canDelete ? moveBox(pg, pg.chatId ? 'group:' + pg.chatId : 'p2p') : folderBox(pg.folder)) : ''}`;
+  if (part === 'info') loadEmbedded(pg);
   if (part === 'info' && pg.usage !== undefined) loadPageUsage(pg);
   if (part === 'versions') loadVersions(pageVers(pg));
   if (part === 'access' && pg.canGrant) {
@@ -1521,14 +1522,28 @@ function pageUsageLine(u) {
     `<td>${tr`打开页面`}</td>${n(u.opens)}${n(u.openers)}${n('—')}${n('—')}${at(u.lastOpenAt)}`]);
 }
 // The display name and description, for people to read; edited in place by those who manage the page.
-const pageAppLine = a => a.missing ? `<li><span class="name">${esc(a.name)}</span> <span class="chip warn">${esc(a.missing)}</span></li>`
-  : `<li><span class="name">${esc(a.name)}</span>${a.dev ? ` <span class="chip warn">${tr`开发版：只有你自己能用`}</span>` : ''}${a.global ? ` <span class="chip">${tr`全局应用`}</span>` : ''}${a.env ? ` <span class="chip warn">${tr`在执行端环境 ${esc(a.env)} 里运行`}</span>` : ''}${a.secrets ? ` <span class="chip warn">${tr`用到密钥：只有你自己能通过页面调用`}</span>` : ''}${a.confirm ? ` <span class="chip">${tr`执行前确认`}</span>` : ''}</li>`;
+const pageAppLine = (a, from = a.from ? ` <span class="note">${tr`来自「${esc(a.from)}」`}</span>` : '') => a.missing ? `<li><span class="name">${esc(a.name)}</span>${from} <span class="chip warn">${esc(a.missing)}</span></li>`
+  : `<li><span class="name">${esc(a.name)}</span>${from}${a.dev ? ` <span class="chip warn">${tr`开发版：只有你自己能用`}</span>` : ''}${a.global ? ` <span class="chip">${tr`全局应用`}</span>` : ''}${a.env ? ` <span class="chip warn">${tr`在执行端环境 ${esc(a.env)} 里运行`}</span>` : ''}${a.secrets ? ` <span class="chip warn">${tr`用到密钥：只有你自己能通过页面调用`}</span>` : ''}${a.confirm ? ` <span class="chip">${tr`执行前确认`}</span>` : ''}</li>`;
+// Its own apps, then those of the pages shown inside it (`embedded`: read when the pane opens, null = that failed).
+const LATER = pg => pg.embedded === undefined ? tr`加载中……` : pg.embedded === null ? tr`读不到引用的报表` : '—';
+const pageAppsCell = pg => {
+  const all = [...pg.apps, ...(pg.embedded ?? []).flatMap(e => e.apps.map(a => ({ ...a, from: e.title })))];
+  return all.length ? `<ul class="pg-apps">${all.map(a => pageAppLine(a)).join('')}</ul>` : LATER(pg);
+};
+const pageEmbedsCell = pg => pg.embedded?.length ? `<ul class="pg-apps">${pg.embedded.map(e => `<li>${e.url ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.title)}</a>` : esc(e.title)}</li>`).join('')}</ul>` : LATER(pg);
+async function loadEmbedded(pg) {
+  const r = await fetch(`/web/api/pages/${pg.id}/embedded`).then(x => x.json()).catch(() => ({ ok: false }));
+  pg.embedded = r.ok ? r.pages : null;
+  const box = document.getElementById('pg-about');
+  if (box && box.dataset.id === pg.id && !document.getElementById('pge-title')) box.innerHTML = pageAbout(pg);
+}
 const pageAbout = pg => `<h3>${tr`基本信息`}</h3><div class="gtbl-wrap"><table class="gtbl kv"><tbody>
   <tr><th>${tr`名称`}</th><td>${esc(pg.title)}</td></tr>
   <tr><th>${tr`英文名`}</th><td>${esc(pg.name)}</td></tr>
   <tr><th>${tr`说明`}</th><td style="white-space:pre-wrap">${esc(pg.description) || '—'}</td></tr>
-  <tr><th>${tr`调用的应用`}</th><td>${pg.apps.length ? `<ul class="pg-apps">${pg.apps.map(pageAppLine).join('')}</ul>` : '—'}</td></tr>
-</tbody></table></div>${pg.apps.length ? `<p class="note">${tr`应用以打开页面的人自己的身份执行。`}</p>` : ''}${pg.canDelete ? `<button type="button" class="btn small" data-pge="edit">${tr`编辑名称和说明`}</button>` : ''}`;
+  <tr><th>${tr`调用的应用`}</th><td>${pageAppsCell(pg)}</td></tr>
+  <tr><th>${tr`引用的报表`}</th><td>${pageEmbedsCell(pg)}</td></tr>
+</tbody></table></div>${pg.apps.length || pg.embedded?.some(e => e.apps.length) ? `<p class="note">${tr`应用以打开页面的人自己的身份执行。`}</p>` : ''}${pg.canDelete ? `<button type="button" class="btn small" data-pge="edit">${tr`编辑名称和说明`}</button>` : ''}`;
 const pageAboutForm = pg => `<h3>${tr`编辑名称和说明`}</h3>
   <div class="field"><label for="pge-title">${tr`显示名`}</label><input id="pge-title" maxlength="40" value="${esc(pg.ownTitle ?? '')}" placeholder="${esc(pg.fileTitle)}" style="flex:1;max-width:512px"></div><p class="note">${tr`最多 40 字，可以用中文。留空就用页面自带的名字「${esc(pg.fileTitle)}」。`}</p>
   <div class="field"><label for="pge-desc">${tr`说明`}</label><textarea id="pge-desc" maxlength="1000" rows="6" placeholder="${tr`比如这个页面看什么、数据口径、找谁维护`}" style="width:100%;max-width:640px;box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)">${esc(pg.description)}</textarea></div>

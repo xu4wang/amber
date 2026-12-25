@@ -85,7 +85,13 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     assert.match(f.headers.get('content-security-policy')!, /frame-src 'self'/);
     assert.match(f.headers.get('content-security-policy')!, /frame-ancestors \S+ 'self'/);
 
+    // The page's info lists the pages shown inside it and the apps they call.
+    const inside = async (cookie: string) => { const r = await fetch(`${web}/web/api/pages/${host.id}/embedded`, { headers: { cookie } }); return r.status === 200 ? (await r.json()).pages.map((p: any) => [p.title, p.url, p.apps.map((a: any) => a.name)]) : r.status; };
+    assert.deepEqual(await inside(bobC), [['trade', `/p/${trade.id}/`, ['订单数']]]);
+    assert.equal(await inside(carolC), 404, 'not for people who cannot open the host');
+
     assert.equal((await post(bobC, `/web/api/pages/${host.id}/access`, { access: 'group' })).body.ok, true);
+    assert.deepEqual(await inside(carolC), [['trade', null, []]], 'only the name of an embedded page they may not open');
     const theirs = await shellData(carolC, host.id);
     assert.equal(theirs.embeds.orders.denied, 'forbidden');
     assert.equal(theirs.embeds.orders.src, undefined, 'no link to a page they may not open');
@@ -95,6 +101,7 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     // Shared with carol: the embedded page runs its own apps as her.
     assert.equal((await post(bobC, `/web/api/pages/${trade.id}/access`, { access: 'group' })).body.ok, true);
     assert.ok((await shellData(carolC, host.id)).embeds.orders.src);
+    assert.deepEqual(await inside(carolC), [['trade', `/p/${trade.id}/`, ['订单数']]]);
     const run = await post(carolC, `/web/api/pages/${trade.id}/run`, { app: '订单数', args: {} });
     assert.deepEqual(run.body.json, { who: carol.unionId });
 
