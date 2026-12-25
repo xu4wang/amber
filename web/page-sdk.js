@@ -168,6 +168,8 @@
 .amber-tools button[data-tip]:hover::after{content:attr(data-tip);position:absolute;right:38px;top:50%;transform:translateY(-50%);white-space:nowrap;background:#1f2329;color:#fff;font:12px/1.5 -apple-system,"PingFang SC",system-ui,sans-serif;padding:4px 8px;border-radius:4px;pointer-events:none;z-index:4}
 .amber-tools.tip-r button[data-tip]:hover::after{right:auto;left:38px}
 .amber-tools.row button[data-tip]:hover::after{right:0;left:auto;top:auto;bottom:38px;transform:none}
+.amber-tools.row.tip-r button[data-tip]:hover::after{right:auto;left:0}
+.amber-tools.row.tip-b button[data-tip]:hover::after{bottom:auto;top:38px}
 .amber-focus{position:fixed;inset:0;z-index:1000;background:#f5f6f8;overflow:auto}
 .amber-focus-back{height:36px;display:flex;align-items:center;padding:0 16px;font:13px -apple-system,"PingFang SC",system-ui,sans-serif}
 .amber-focus-back a{color:#646a73;text-decoration:none;cursor:pointer;display:flex;align-items:center;gap:4px;white-space:nowrap}.amber-focus-back svg{width:14px;height:14px;flex:none;display:block}.amber-focus-back a:hover{color:#1f2329}
@@ -315,6 +317,8 @@
     box.classList.add('amber-mod');
     const col = document.createElement('div');
     col.className = 'amber-tools';
+    // A row's tips are above it, or below where the top of the page would cut them off (the page may have scrolled since).
+    col.addEventListener('mouseenter', () => col.classList.toggle('tip-b', col.getBoundingClientRect().top < 40));
     const items = [];
     const m = {
       box,
