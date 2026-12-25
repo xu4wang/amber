@@ -72,8 +72,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 #pane.viewing { padding: 0 !important; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
 .pg-view-head { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .pg-view-head .back { margin: 0; }
-.pg-view-head a { margin-left: auto; color: var(--muted); text-decoration: none; font-size: 15px; padding: 2px 6px; }
-.pg-view-head a:hover { color: var(--accent-ink); }
+.pg-view-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-view-head .btn:not(.back) { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 14px; font-size: 13px; letter-spacing: 0; text-transform: none; }
 iframe.pg-view { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--bg); }
 .search { width: 100%; font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); margin-bottom: 8px; }
 .banner { background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; font-size: 13px; margin: 0 4px 8px; }
@@ -1314,7 +1314,7 @@ function pagePane({ pg, scope }, part = 'info') {
   // Clicking a page opens it here, on the right (the page's own shell, framed by the website).
   if (part === 'view' || part === 'dev') {
     const url = pg.url + (part === 'dev' ? 'dev/' : '');
-    pane.innerHTML = `<div class="pg-view-head">${backBtn}<b>${esc(pg.title)}</b><a href="${esc(url)}" target="_blank" rel="noopener" title="${tr`在新标签页打开`}" aria-label="${tr`在新标签页打开`}">↗</a></div><iframe class="pg-view" src="${esc(url)}" title="${esc(pg.title)}"></iframe>`;
+    pane.innerHTML = `<div class="pg-view-head">${backBtn}<b>${esc(pg.title)}</b><a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${tr`新标签页打开`} ↗</a></div><iframe class="pg-view" src="${esc(url)}" title="${esc(pg.title)}"></iframe>`;
     return;
   }
   const ACC = { owner: tr`仅我`, group: tr`群里所有人`, members: tr`指定的群成员`, people: tr`指定的人` };
