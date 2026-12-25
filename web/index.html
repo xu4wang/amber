@@ -2361,7 +2361,7 @@ async function pageMenuDo(key, op) {
     const api = `/web/api/pages/${it.pg.id}`;
     const used = await fetch(`${api}/shown-in`).then(r => r.json()).then(r => r.ok ? r.pages : null).catch(() => null);
     if (!used) return alert(tr`读取引用这张报表的报表失败，请稍后再试`);
-    if (used.length) return dialog(tr`还不能删除报表「${it.pg.title}」`, `<p>${tr`以下报表还在引用该报表，删除后这些报表里对应的部分会显示不出来，请先处理。`}</p>
+    if (used.length) return dialog(tr`还不能删除报表「${it.pg.title}」`, `<p>${tr`以下报表还在引用它，删除后这些报表里对应的部分会显示不出来，请先处理。`}</p>
       ${usedIn(used)}
       ${used.some(p => mayDelete(p.id)) ? steps(tr`处理方式（任选一种）：`, [tr`不再需要上面的报表：点「去处理」，在左侧报表的 ⋮ 菜单里删除`, tr`还需要上面的报表：让你的 agent 修改报表，不再引用该报表`]) : ''}`);
     return dialog(tr`删除报表「${it.pg.title}」？`, `<p>${tr`删除后链接立即失效，应用不受影响。报表在回收站里保留 30 天，期间可以恢复。`}</p>`, tr`删除`, async () => {

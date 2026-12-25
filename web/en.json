@@ -649,7 +649,7 @@
  "下线后不能再执行，它的定时任务会暂停，密钥会删除。应用和配置在回收站里保留 30 天，期间可以恢复。": "It can no longer be run, its schedules are paused and its secrets are deleted. The app and its settings stay in the recycle bin for 30 days and can be restored until then.",
  "删除报表「{0}」？": "Delete the report \"{0}\"?",
  "还不能删除报表「{0}」": "The report \"{0}\" cannot be deleted yet",
- "以下报表还在引用该报表，删除后这些报表里对应的部分会显示不出来，请先处理。": "These reports still show this one, and that part of them would stay empty. Please deal with them first.",
+ "以下报表还在引用它，删除后这些报表里对应的部分会显示不出来，请先处理。": "These reports still show this one, and that part of them would stay empty. Please deal with them first.",
  "不再需要上面的报表：点「去处理」，在左侧报表的 ⋮ 菜单里删除": "You no longer need those reports: choose \"Go to it\", then delete it from its ⋮ menu on the left",
  "还需要上面的报表：让你的 agent 修改报表，不再引用该报表": "You still need them: ask your agent to change them so they no longer show this one",
  "不能删除「{0}」：有 {1} 张报表还在引用它，请先处理": "\"{0}\" cannot be deleted. Reports still showing it: {1}. Please deal with them first.",
