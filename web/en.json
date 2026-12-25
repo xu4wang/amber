@@ -676,8 +676,11 @@
  "使用它的页面": "Used by pages",
  "读取使用这个应用的页面失败，请稍后再试": "Could not check which pages use this app. Try again later.",
  "还不能下线「{0}」": "\"{0}\" cannot go offline yet",
- "这些页面还在使用它，下线后页面会查不出数据：": "These pages still use it and would stop showing data:",
- "请先删除这些页面，或让你的 agent 改成不用这个应用，然后再下线。别人的页面请联系它的创建人或管理员。": "Delete these pages first, or ask your agent to change them so they no longer use this app. For someone else's page, contact its creator or an admin.",
+ "以下报表还在引用该应用，下线后会查不出数据，请先处理。": "These reports still use this app and would stop showing data. Please deal with them first.",
+ "引用它的报表": "Report using it",
+ "去处理": "Go to it",
+ "请联系创建人": "Ask its creator",
+ "请联系管理员": "Ask an admin",
  "不能下线「{0}」：{1}这 {2} 个页面还在使用它。请先删除这些页面，或让页面不再使用它": "\"{0}\" cannot go offline. Pages still using it ({2}): {1}. Delete them first, or change them so they no longer use it.",
  "不能下线「{0}」：{1}等 {2} 个页面还在使用它。请先删除这些页面，或让页面不再使用它": "\"{0}\" cannot go offline: {2} pages still use it, including {1}. Delete them first, or change them so they no longer use it."
 }
