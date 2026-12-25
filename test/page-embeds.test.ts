@@ -230,11 +230,26 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     assert.equal((await post(bobC, `/web/api/pages/${host.id}/access`, { version: listVersion(env, `/web/api/pages/${host.id}/access`), access: 'owner', confirmed: (await off({ access: 'owner' })).confirm })).body.ok, true);
     assert.equal((await viaHost(carolC, host.id)).back, null, 'no way back to a page they may not open');
 
+    // It cannot be deleted before that: whoever may delete it is told where it is shown, a page they may not open included; nobody else is.
+    const shownIn = async (cookie: string, id = trade.id) => { const r = await fetch(`${web}/web/api/pages/${id}/shown-in`, { headers: { cookie } }); return r.status === 200 ? (await r.json()).pages : r.status; };
+    assert.deepEqual(await shownIn(bobC), [{ id: host.id, title: 'overview', owner: null }]);
+    assert.deepEqual(await shownIn(bobC, host.id), []);
+    assert.equal(await shownIn(carolC), 404);
+    (env.amber.store as any).db.prepare('UPDATE pages SET owner_union_id = ? WHERE id = ?').run(alice.unionId, host.id);
+    assert.deepEqual(await shownIn(bobC), [{ id: host.id, title: 'overview', owner: alice.name }]);
+    (env.amber.store as any).db.prepare('UPDATE pages SET owner_union_id = ? WHERE id = ?').run(bob.unionId, host.id);
+    const refused = (await post(bobC, `/web/api/pages/${trade.id}/delete`, {})).body;
+    assert.equal(refused.error, 'in_use'); assert.match(refused.message, /有 1 张报表还在引用它/);
+    assert.throws(() => env.amber.bot.pages.remove(trade.id, alice.unionId, true), /还在引用它/, 'nor an admin');
+    assert.equal(env.amber.store.getPage(trade.id)!.status, 'active');
+
     // The embedded page withdraws: the host shows a notice instead.
     const draft = await publish('trade', { apps: ['订单数'] }, '<h1>不再允许</h1>');
     assert.equal(draft.body.status, 'dev_saved', 'embedded by another page: people use it');
     assert.equal((await shellData(bobC, host.id)).embeds.orders.denied, undefined, 'not before it is published');
     assert.equal((await post(bobC, `/web/api/pages/${trade.id}/publish`, { version: draft.body.version })).body.ok, true);
     assert.equal((await shellData(bobC, host.id)).embeds.orders.denied, 'not_embeddable');
+    assert.deepEqual(await shownIn(bobC), [], 'nothing is lost there any more');
+    assert.equal((await post(bobC, `/web/api/pages/${trade.id}/delete`, {})).body.ok, true);
   } finally { await env.close(); }
 });
