@@ -195,7 +195,9 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
   const landing = readFileSync(join(import.meta.dirname, '..', 'web', 'landing.html'), 'utf8').replace(/^<!--[\s\S]*?-->\n/, '')
     .replace(/<!--docs-->[\s\S]*?<!--\/docs-->\n?/g, '').replace(/<!--\/?web-->\n?/g, '')
     .split('__FEISHU__').join(escHtml(deps.feishuChatLink)).split('__DOCS__').join('/docs').split('__ASSETS__').join('/docs/assets');
-  const page = readFileSync(join(import.meta.dirname, '..', 'web', 'index.html'), 'utf8').replace('__FEISHU_CHAT_LINK__', deps.feishuChatLink).replace('__LANDING__', () => landing);
+  // The website in English: web/i18n.js looks the Chinese texts up in web/en.json; both go into the page itself.
+  const i18n = `const EN = ${JSON.stringify(JSON.parse(readFileSync(join(import.meta.dirname, '..', 'web', 'en.json'), 'utf8'))).replace(/</g, '\\u003c')};\n${readFileSync(join(import.meta.dirname, '..', 'web', 'i18n.js'), 'utf8')}`;
+  const page = readFileSync(join(import.meta.dirname, '..', 'web', 'index.html'), 'utf8').replace('/*__I18N__*/', () => i18n).replace('__FEISHU_CHAT_LINK__', deps.feishuChatLink).replace('__LANDING__', () => landing);
   const logo = readFileSync(join(import.meta.dirname, '..', 'web', 'logo.svg'));
   // Documentation (docs/*.md), readable without logging in. Rendered in the browser.
   // [file, title, nav group "section/subgroup"]; an empty group keeps the page out of the nav (old links still work).
@@ -245,7 +247,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
   // On Amber's own origin the framed page could reach into the shell and lift its sandbox: refuse to start.
   if (pagesOrigin && (pagesOrigin === deps.origin || pagesHost === new URL(deps.origin).host)) throw new Error('pagesBaseUrl must be a different host from Amber\'s website (see docs/install.md)');
   const sdk = readFileSync(join(import.meta.dirname, '..', 'web', 'page-sdk.js'), 'utf8').replace('__AMBER_ORIGIN__', JSON.stringify(deps.origin));
-  const shellTpl = readFileSync(join(import.meta.dirname, '..', 'web', 'page-shell.html'), 'utf8');
+  const shellTpl = readFileSync(join(import.meta.dirname, '..', 'web', 'page-shell.html'), 'utf8').replace('/*__I18N__*/', () => i18n);
   // frame-src/frame-ancestors 'self': a page may frame the pages it embeds (same page origin, links from the shell).
   const PAGE_CSP = `default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; `
     + `connect-src 'self'; media-src 'self' data: blob:; frame-src 'self'; object-src 'none'; form-action 'none'; base-uri 'self'; frame-ancestors ${deps.origin} 'self'`;
@@ -511,12 +513,18 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           if (!r || r.callerUnionId !== who.unionId) return json(res, 404, { ok: false, error: 'not_found', message: '没有这条运行记录' });
           return json(res, 200, { ok: true, id: r.id, status: r.status, markdown: r.result ?? '', error: r.error, startedAt: r.startedAt });
         }
+        if (req.method === 'GET' && (m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/last$/.exec(url.pathname))) {
+          // What this person last got from running it themselves (here, in Feishu or on a schedule), in any of its versions.
+          const c = (await target(store, deps, who.unionId, String(url.searchParams.get('scope') ?? ''), m[1], true, true)).cmd;
+          const last = store.lastRunOf(who.unionId, [...new Set([c.id, ...(c.status === 'active' ? deps.flow.numbered(c).keys() : [])])]);
+          return json(res, 200, { ok: true, run: last && { id: last.id, ok: last.status === 'ok', markdown: last.result ?? '', error: last.error, startedAt: last.startedAt, args: last.args } });
+        }
         if (req.method === 'GET' && (m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/source$/.exec(url.pathname))) {
           // Whoever may run a command may read its code; so may an admin.
           const t = await target(store, deps, who.unionId, String(url.searchParams.get('scope') ?? ''), m[1], true, true);
           const c = t.cmd, nums = deps.flow.numbered(c);
           const review = store.getReview(c.id);
-          return json(res, 200, { ok: true, id: c.id, name: c.name, specHash: c.specHash, createdAt: c.liveAt ?? c.createdAt, version: nums.get(c.id) ?? nums.size + 1, status: c.status, selfApproved: c.selfApproved,
+          return json(res, 200, { ok: true, id: c.id, name: c.name, owner: (await deps.nameOf(c.ownerUnionId)) ?? '', specHash: c.specHash, createdAt: c.liveAt ?? c.createdAt, version: nums.get(c.id) ?? nums.size + 1, status: c.status, selfApproved: c.selfApproved,
             script: { kind: c.script.kind, lang: c.script.lang, network: !!c.script.network, services: c.script.services ?? {}, secrets: c.script.secrets ?? [], secretsOptional: !!c.script.secretsOptional, interpreter: c.script.interpreter ?? null, env: c.script.env ?? null, larkUser: !!c.script.larkUser, toAgent: !!c.script.toAgent, timeoutMs: c.script.timeoutMs ?? null, timeoutLabel: timeoutLabel(c.script.timeoutMs, getLimits(store)), code: c.script.code },
             params: c.params, options: c.options, reviewDocUrl: review.docUrl ?? null, ...submissionView(store, c, who.unionId, deps),
             history: [...nums].filter(([id]) => id !== c.id).reverse().map(([id, n]) => ({ ...store.getCommand(id)!, n })).map(v => ({ id: v.id, version: v.n, specHash: v.specHash, createdAt: v.createdAt, reviewDocUrl: store.getReview(v.id).docUrl ?? null })) });
@@ -926,7 +934,7 @@ function cmdView(c: CommandRow, viewer?: string, isAdmin?: (u: string) => boolea
     canRun: !!viewer && (c.global || c.ownerUnionId === viewer),
     // Amber Store (#4): listed from here (the original), installed from the Store, or can be listed.
     ...(store && apps && !dev ? storeInfo(c, viewer, store, apps) : {}),
-    secrets,
+    secrets, secretsOptional: !!c.script.secretsOptional, mine: !!viewer && c.ownerUnionId === viewer,
     version: flow?.numbered(c).get(c.id) ?? (store ? store.versionsOf(c.id).length + 1 : 1),
     id: c.id, name: c.name, description: c.description, global: c.global, options: c.options,
     folder: store ? store.folderOf(c.chatId, appFolderKey(c)) : '',
