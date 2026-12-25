@@ -681,6 +681,9 @@
  "去处理": "Go to it",
  "请联系创建人": "Ask its creator",
  "请联系管理员": "Ask an admin",
+ "处理方式（任选一种）：": "Either of these will do:",
+ "不再需要这张报表：点「去处理」，在左侧报表的 ⋮ 菜单里删除": "You no longer need the report: choose \"Go to it\", then delete it from its ⋮ menu on the left",
+ "还需要这张报表：让你的 agent 修改报表，不再引用该应用": "You still need the report: ask your agent to change it so it no longer uses this app",
  "不能下线「{0}」：{1}这 {2} 个页面还在使用它。请先删除这些页面，或让页面不再使用它": "\"{0}\" cannot go offline. Pages still using it ({2}): {1}. Delete them first, or change them so they no longer use it.",
  "不能下线「{0}」：{1}等 {2} 个页面还在使用它。请先删除这些页面，或让页面不再使用它": "\"{0}\" cannot go offline: {2} pages still use it, including {1}. Delete them first, or change them so they no longer use it."
 }
