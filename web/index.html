@@ -358,12 +358,13 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .pg-vers .ops button:disabled { opacity: .4; cursor: not-allowed; }
 /* Page info: tables with lines; .kv has its headings in the first column. */
 .gtbl-wrap { overflow-x: auto; margin: 0 0 16px; }
-.box table.gtbl { display: table; width: 100%; max-width: none; border-collapse: collapse; background: var(--bg); font-size: 13px; line-height: 20px; }
+.box table.gtbl, .dlg table.gtbl { display: table; width: 100%; max-width: none; border-collapse: collapse; background: var(--bg); font-size: 13px; line-height: 20px; }
 .gtbl th, .gtbl td { text-align: left; vertical-align: top; padding: 7px 12px; border: 1px solid var(--line); overflow-wrap: anywhere; }
 .gtbl th { font-weight: 600; white-space: nowrap; background: var(--card); }
 .gtbl .num { text-align: right; font-variant-numeric: tabular-nums; }
 .gtbl.kv th { width: 1%; }
 .gtbl .pg-apps { counter-reset: n; }
+.gtbl .pg-apps .name, .gtbl .pg-apps .note { font: inherit; color: inherit; }
 .gtbl .pg-apps li { padding: 0; border: 0; }
 .gtbl .pg-apps li + li { margin-top: 6px; }
 .gtbl .pg-apps li:not(:only-child) { position: relative; padding-left: 22px; counter-increment: n; }
@@ -928,6 +929,16 @@ function dialog(title, inner, ok, done, danger) {
   d.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.matches('input')) { e.preventDefault(); go?.click(); } });
   d.showModal();
   return d;
+}
+// People taken off a page who may still open pages shown inside it: where to take them off there. Resolves to whether to save anyway.
+function stillOpenDialog(pages) {
+  return new Promise(done => {
+    let go = false;
+    const d = dialog(tr`先移除子报表的权限`, `<p>${tr`你去掉的人还能打开下面的子报表。请先移除，再回来保存。`}</p>
+      ${tbl([tr`子报表`, tr`还能打开的人`, ''], pages.map(p => `<td>${esc(p.title)}</td><td>${p.people.map(esc).join(tr`、`)}${p.count > p.people.length ? tr` 等 ${p.count} 人` : ''}</td><td style="white-space:nowrap">${p.canGrant ? `<a href="/#access:${esc(p.id)}" target="_blank" rel="noopener">${tr`去移除`}</a>` : tr`请联系 ${esc(p.owner)}`}</td>`))}`,
+      tr`不移除，直接保存`, () => { go = true; }, true);
+    d.addEventListener('close', () => done(go));
+  });
 }
 // Something an app's window asks of the server: its message is shown in that window.
 async function ask(path, body) {
@@ -2026,8 +2037,13 @@ document.addEventListener('click', async ev => {
     if (!it || it.kind !== 'page') return;
     const access = document.querySelector('input[name=pg-access]:checked')?.value;
     const members = access === 'people' || (access === 'group' && it.pg.access === 'group' && it.pg.members.length) ? [...PEOPLE.keys()] : [];
-    const save = submit => post(`/web/api/pages/${it.pg.id}/access`, { access, members, submit }).catch(e => ({ ok: false, message: e.message }));
+    let keepInside = false;
+    const save = submit => post(`/web/api/pages/${it.pg.id}/access`, { access, members, submit, keepInside }).catch(e => ({ ok: false, message: e.message }));
     let r = await save(false);
+    if (r.error === 'still_open') {
+      if (!await stillOpenDialog(r.pages)) return;
+      keepInside = true; r = await save(false);
+    }
     // Apps nobody reviewed: sent to review first, shared once they have passed.
     if (r.error === 'needs_review' && it.pg.mine) { if (!confirm(tr`${r.message}。\n\n现在提交审核？`)) return; r = await save(true); }
     if (!r.ok) return alert(r.message || tr`保存失败`);
@@ -2358,7 +2374,9 @@ async function main() {
   app.innerHTML = '<nav id="tree"></nav><section id="pane"></section>';
   await reload(null);
   const want = decodeURIComponent(location.hash.slice(1));
-  if (want && ITEMS.has(want)) select(want, false); else welcome();
+  const access = /^access:([0-9a-f]{8})$/.exec(want), at = access && [...ITEMS].find(([, x]) => x.kind === 'page' && x.pg.id === access[1]);
+  if (at) { PGSEC = 'access'; select(at[0], false); }
+  else if (want && ITEMS.has(want)) select(want, false); else welcome();
 }
 main();
 </script>

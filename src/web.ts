@@ -597,6 +597,14 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         }
         if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|review|delete|folder|center|publish|rollback|edit)$/.exec(url.pathname))) {
           const id = m[1];
+          if (m[2] === 'access' && body.keepInside !== true) {
+            // People taken off a page may still open the pages shown inside it: said first, and saved once that is meant.
+            const still = await deps.pages.stillOpen(id, who.unionId, body.access, body.members, deps.groupMembers);
+            const SHOWN = 20, admin = deps.isAdmin(who.unionId);
+            if (still.length) return json(res, 200, { ok: false, error: 'still_open', message: '去掉的人还能打开引用的报表', pages: await Promise.all(still.map(async x => ({
+              id: x.page.id, title: deps.pages!.label(x.page), canGrant: deps.pages!.canGrant(x.page, who.unionId, admin), owner: (await deps.nameOf(x.page.ownerUnionId).catch(() => undefined)) ?? '',
+              count: x.people.length, people: await Promise.all(x.people.slice(0, SHOWN).map(async u => (await deps.nameOf(u).catch(() => undefined)) ?? u)) }))) });
+          }
           if (m[2] === 'access') { const { page: p, submitted } = await deps.pages.setAccess(id, { unionId: who.unionId, openId: who.openId ?? undefined }, body.access, body.members, body.submit === true); return json(res, 200, { ok: true, access: p.access, members: p.members, submitted }); }
           if (m[2] === 'review') return json(res, 200, { ok: true, submitted: await deps.pages.review(id, { unionId: who.unionId, openId: who.openId ?? undefined }) });
           if (m[2] === 'delete') { deps.pages.remove(id, who.unionId, deps.isAdmin(who.unionId)); return json(res, 200, { ok: true }); }

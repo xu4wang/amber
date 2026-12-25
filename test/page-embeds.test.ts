@@ -105,12 +105,31 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     const run = await post(carolC, `/web/api/pages/${trade.id}/run`, { app: '订单数', args: {} });
     assert.deepEqual(run.body.json, { who: carol.unionId });
 
+    // Taking people off the host: they may still open the embedded page, which is said before anything changes.
+    const off = (body: object) => post(bobC, `/web/api/pages/${host.id}/access`, body).then(r => r.body), hostNow = () => env.amber.store.getPage(host.id)!;
+    const first = await off({ access: 'owner' });
+    assert.equal(first.error, 'still_open');
+    assert.deepEqual(first.pages.map((x: any) => [x.title, x.canGrant, x.people.sort()]), [['trade', true, [alice.name, carol.name]]], 'the whole group had it (its creator is not listed)');
+    assert.equal(hostNow().access, 'group', 'nothing saved yet');
+    env.amber.store.updatePage(host.id, { access: 'people', members: [carol.unionId, alice.unionId] });
+    env.amber.store.updatePage(trade.id, { access: 'people', members: [carol.unionId] });
+    assert.equal((await off({ access: 'people', members: [carol.unionId] })).ok, true, 'alice cannot open the embedded page: nothing to say');
+    assert.deepEqual((await off({ access: 'owner' })).pages.map((x: any) => x.people), [[carol.name]]);
+    assert.equal((await post(carolC, `/web/api/pages/${host.id}/access`, { access: 'owner' })).status, 403, 'others learn nothing');
+    assert.equal((await off({ access: 'owner', keepInside: true })).ok, true);
+    assert.equal(hostNow().access, 'owner');
+    env.amber.store.updatePage(host.id, { access: 'people', members: [carol.unionId] });
+    env.amber.store.updatePage(trade.id, { access: 'owner', members: [] });
+    assert.equal((await off({ access: 'owner' })).ok, true, 'taken off there first');
+    env.amber.store.updatePage(host.id, { access: 'group', members: [] });
+    env.amber.store.updatePage(trade.id, { access: 'group', members: [] });
+
     // Opened from the host (打开原页面): a way back for viewers who may open the host; nothing for other pages.
     const viaHost = async (cookie: string, from: string) => JSON.parse(/const PAGE = (\{.*\});/.exec(await (await fetch(`${web}/p/${trade.id}/?from=${from}`, { headers: { cookie } })).text())![1]);
     assert.deepEqual((await viaHost(carolC, host.id)).back, { url: `/p/${host.id}/`, name: 'overview' });
     assert.equal((await viaHost(carolC, trade.id)).back, null, 'not back to itself');
     assert.equal((await viaHost(carolC, 'zzzz')).back, null);
-    assert.equal((await post(bobC, `/web/api/pages/${host.id}/access`, { access: 'owner' })).body.ok, true);
+    assert.equal((await post(bobC, `/web/api/pages/${host.id}/access`, { access: 'owner', keepInside: true })).body.ok, true);
     assert.equal((await viaHost(carolC, host.id)).back, null, 'no way back to a page they may not open');
 
     // The embedded page withdraws: the host shows a notice instead.

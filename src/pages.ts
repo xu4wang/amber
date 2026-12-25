@@ -919,6 +919,26 @@ export class PageService {
     return { page: this.store.getPage(id)!, submitted: [] };
   }
 
+  /** Pages shown inside this one that people who would lose it by this change may still open: each has a list of its own,
+   *  and an approval adds people to all of them. Nothing for someone who may not make the change (setAccess refuses it). */
+  async stillOpen(id: string, actor: string, access: unknown, members: unknown, roster: (chatId: string) => Promise<{ unionId: string }[]>): Promise<{ page: PageRow; people: string[] }[]> {
+    const p = this.store.getPage(id);
+    if (!p || p.status !== 'active' || !this.canGrant(p, actor, !!this.deps.isAdmin?.(actor))) return [];
+    const inside = [...new Map(this.embedded(p).flatMap(e => e.page ? [[e.page.id, e.page] as const] : [])).values()];
+    if (!inside.length || p.access === 'owner') return [];
+    const keep = new Set(access !== 'owner' && Array.isArray(members) ? members.map(String) : []);
+    const had = new Set([...p.members, ...(p.access === 'group' && access !== 'group' ? (await roster(p.chatId)).map(m => m.unionId) : [])]);
+    const lost: string[] = [];
+    for (const u of had) if (u !== p.ownerUnionId && !keep.has(u) && !(access === 'group' && await this.deps.isMember(p.chatId, u) === true)) lost.push(u);
+    const out: { page: PageRow; people: string[] }[] = [];
+    for (const e of inside) {
+      const people: string[] = [];
+      for (const u of lost) if (u !== e.ownerUnionId && await this.canView(e, u)) people.push(u);
+      if (people.length) out.push({ page: e, people });
+    }
+    return out;
+  }
+
   /** Sends the page's apps that nobody reviewed to review, so that people can be added once a request has passed. */
   async review(id: string, actor: { unionId: string; openId?: string }): Promise<string[]> {
     const p = this.owned(id, actor.unionId), cmds = this.waiting(p, p.apps, false, true);
