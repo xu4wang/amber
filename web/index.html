@@ -526,6 +526,12 @@ dialog.dlg { background: var(--panel); border-radius: 12px; }
 #pg-usage h4 { margin: 20px 0 10px; } #pg-usage > .note:last-child { margin-bottom: 0; }
 #pg-usage .gtbl { table-layout: fixed; }
 
+/* 授权: 提交审核, 去飞书提审批 and 保存 are one kind of button, on the same right edge. */
+.pg-warn:has(> [data-pg-review]) { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 0 0 0 12px; background: none; }
+.btn[data-pg-review], .pg-foot .btn.primary { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 144px; height: 40px; padding: 0; }
+.btn[data-pg-review] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn[data-pg-review]:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
 /* Phones: the list and what is opened from it each fill the screen (above); here, sizes for a finger. */
 @media (max-width: 860px) {
   header { height: 56px; padding: 0 16px; }
@@ -551,6 +557,7 @@ dialog.dlg { background: var(--panel); border-radius: 12px; }
   .gtbl th, .gtbl td { padding: 10px 12px; } .gtbl td:first-child { min-width: 80px; }
   .gtbl.kv th { width: 92px; min-width: 92px; } .gtbl:has(th:nth-child(4)) { min-width: 480px !important; }
   .dlg .in > dl.kv { grid-template-columns: 112px minmax(0, 1fr); } .dlg .in > dl.kv > * { padding: 10px 12px; }
+  .pg-warn:has(> [data-pg-review]) { flex-wrap: wrap; } .btn[data-pg-review], .pg-foot .btn.primary, .pg-act.btn { width: 100%; height: 44px; }
   #pg-about > [data-pge="edit"] { top: 14px; right: 16px; height: 36px; }
   table.audit { min-width: 720px; }
   .tabs { overflow-x: auto; scrollbar-width: none; } .tabs button { flex: none; min-height: 44px; padding: 10px 14px; }
