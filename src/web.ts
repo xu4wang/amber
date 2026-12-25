@@ -442,6 +442,19 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
             runs: await Promise.all(runs.map(async r => ({ ...r, caller: await nameOf(r.callerUnionId), error: r.error ? r.error.split('\n')[0].slice(0, 200) : null }))),
             openers: await Promise.all(openers.map(async o => ({ ...o, name: await nameOf(o.unionId) }))) });
         }
+        const pe = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/embedded$/.exec(url.pathname) : null;
+        if (pe) {
+          // The pages shown inside this one and the apps they call. A viewer opening the page sees the names of those they may
+          // not open, but no more: their apps are for those who may, and for admins.
+          const p = store.getPage(pe[1]), admin = deps.isAdmin(who.unionId), pages = [];
+          if (!p || p.status === 'deleted' || !(admin || await deps.pages!.canView(p, who.unionId))) return json(res, 404, { ok: false, error: 'not_found' });
+          const inside = new Map(deps.pages!.embedded(p).flatMap(e => e.page ? [[e.page.id, e.page] as const] : []));
+          for (const e of inside.values()) {
+            const open = await deps.pages!.canView(e, who.unionId);
+            pages.push({ title: deps.pages!.label(e), url: open ? `/p/${e.id}/` : null, apps: open || admin ? pageApps(deps, e, who.unionId) : [] });
+          }
+          return json(res, 200, { ok: true, pages });
+        }
         if (req.method === 'GET' && url.pathname === '/web/api/settings') {
           // Site-wide settings: admins only.
           if (!deps.isAdmin(who.unionId)) return json(res, 404, { ok: false, error: 'not_found' });
@@ -1100,13 +1113,18 @@ function pageView(store: Store, deps: WebDeps, p: PageRow, viewer: string) {
     center: store.folderOf(CENTER, pageFolderKey(p.id)), group: p.chatType === 'group',
     ...(deps.pages!.requestUrl && (mine || admin) ? { requestUrl: deps.pages!.requestUrl, requestName: deps.pages!.requestName(p), unreviewed: deps.pages!.unreviewed(p) } : {}),
     ...(mine || admin ? { access: p.access, members: p.members, nextAccess: deps.pages!.releaseOf(p)?.access ?? null, chatId: p.chatType === 'group' ? p.chatId : null, usage: usageOf(store).get(p.id) ?? null } : {}),
-    apps: p.apps.map(a => {
-      try {
-        const c = deps.pages!.resolveApp(p, a.name, viewer);
-        return { name: a.name, global: c.global, env: c.script.env ?? null, secrets: !!c.script.secrets?.length, confirm: !!c.options.confirm, ...(c.status !== 'active' ? { dev: true } : {}) };
-      } catch (e) { return { name: a.name, missing: (e as Error).message }; }
-    }),
+    apps: pageApps(deps, p, viewer),
   };
+}
+
+/** The apps a page calls itself; those of pages shown inside it are theirs. */
+function pageApps(deps: WebDeps, p: PageRow, viewer: string) {
+  return p.apps.map(a => {
+    try {
+      const c = deps.pages!.resolveApp(p, a.name, viewer);
+      return { name: a.name, global: c.global, env: c.script.env ?? null, secrets: !!c.script.secrets?.length, confirm: !!c.options.confirm, ...(c.status !== 'active' ? { dev: true } : {}) };
+    } catch (e) { return { name: a.name, missing: (e as Error).message }; }
+  });
 }
 
 /** Admins only: every executor with what the approval card shows. */
