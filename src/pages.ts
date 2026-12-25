@@ -351,6 +351,25 @@ export class PageService {
       else if (!this.embeddableIn(t)) bad.push(`「${sanitizeMarkdown(this.label(t), 40)}」没有在它的 amber.json 里允许被嵌入（embeddable）`);
       else if (!(await this.canView(t, who))) bad.push(`你没有「${sanitizeMarkdown(this.label(t), 40)}」的访问权限`);
     }
+    return bad.length ? bad : this.tooDeep(p, version);
+  }
+  /** Pages are shown inside others one level deep (the SDK refuses more), so these cannot go live: a page showing one that
+   *  shows others, and a page showing others that is itself shown somewhere. */
+  private tooDeep(p: Pick<PageRow, 'id' | 'chatId'>, version: number): string[] {
+    let embeddable = false;
+    try { embeddable = !!embeddableOf(this.manifestFiles(p.id, version)); } catch { /* as if it did not allow it */ }
+    return this.deepEmbeds(p, this.embedsIn(p, version), embeddable, t => this.label(t));
+  }
+  private deepEmbeds(p: Pick<PageRow, 'id' | 'chatId'>, embeds: EmbedSpec[], embeddable: boolean, nameOf: (t: PageRow, ref: string) => string): string[] {
+    const bad: string[] = [], said = new Set<string>();
+    for (const e of embeds) {
+      const t = this.embedTarget(p, e.page);
+      if (!t || said.has(t.id) || !this.embeddableIn(t) || !this.liveEmbeds(t).length) continue;
+      said.add(t.id);
+      bad.push(`「${sanitizeMarkdown(nameOf(t, e.page), 40)}」里引用了别的报表，不能再被引用（只支持一层引用）`);
+    }
+    if (embeds.length && embeddable && this.store.listPages().some(h => h.id !== p.id && this.liveEmbeds(h).some(e => this.embedTarget(h, e.page)?.id === p.id)))
+      bad.push('这张报表已经被别的报表引用，不能再引用其他报表（只支持一层引用）');
     return bad;
   }
 
@@ -582,6 +601,8 @@ export class PageService {
     const h = this.historyOf(p).find(x => x.version === version);
     if (!h || !existsSync(this.dir(id, version))) throw new AmberError('not_found', '这个版本已经不在了');
     if (version === p.version) throw new AmberError('bad_request', '现在用的就是这个版本');
+    const deep = this.tooDeep(p, version);
+    if (deep.length) throw new AmberError('bad_page', `不能回到这个版本：${deep.join('；')}`);
     const changed = !sameApps(p.apps.map(a => a.name), h.apps.map(a => a.name));
     this.goLive(p, version, h.apps, actor, 'rollback', h.requestedBy);
     this.store.audit(actor, 'page.rollback', { id, name: p.name, version, from: p.version });
@@ -636,9 +657,12 @@ export class PageService {
     const files = checkFiles(rawFiles);
     const apps = appsOf(files);
     const embeds = embedsOf(files);
-    embeddableOf(files);   // checked now, read when another page embeds this one
+    const embeddable = !!embeddableOf(files);   // checked now, read when another page embeds this one
     const existing = this.store.pageByName(ctx.chatId, name);
     if (existing && existing.ownerUnionId !== ctx.user.unionId) throw new AmberError('conflict', `这里已经有别人的页面叫「${name}」，换个名字`);
+    // Told to the agent, which can change it, before its owner is asked. Pages by what the agent called them: no names it does not know.
+    const deep = this.deepEmbeds({ id: existing?.id ?? '', chatId: ctx.chatId }, embeds, embeddable, (_, ref) => ref);
+    if (deep.length) throw new AmberError('bad_page', `不能发布：${deep.join('；')}`);
     const label = existing?.title ?? pageTitleOf(files) ?? name;
     // The agent may believe it renamed the page: the name set on the website stays.
     const kept = existing?.title && pageTitleOf(files) && pageTitleOf(files) !== existing.title ? `\n显示名仍是网站上设置的「${existing.title}」，amber.json 里的 title 不会显示；要改名，请在网站的「页面信息」里编辑，或清空那里的显示名。` : '';
@@ -862,7 +886,7 @@ export class PageService {
     try { return embeddableOf(this.manifestFiles(p.id, p.version)); } catch { return undefined; }
   }
   /** An embed's page: by id, or by name in the host's chat. */
-  private embedTarget(host: PageRow, ref: string): PageRow | undefined {
+  private embedTarget(host: Pick<PageRow, 'id' | 'chatId'>, ref: string): PageRow | undefined {
     const t = /^[0-9a-f]{8}$/.test(ref) ? this.store.getPage(ref) : this.store.pageByName(host.chatId, ref);
     return t && t.status !== 'deleted' && t.id !== host.id ? t : undefined;
   }

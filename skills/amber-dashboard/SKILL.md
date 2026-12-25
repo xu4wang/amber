@@ -129,7 +129,7 @@ view.addEventListener('click', (event, item) => { if (item && item.datum) { even
 
 ## 七、多页面报表（主报表 + 明细）
 
-- 明细报表单独发布成页面，在它的 `amber.json` 写 `embeddable`，主报表用 `embeds` 嵌进来
+- 明细报表单独发布成页面，在它的 `amber.json` 写 `embeddable`，主报表用 `embeds` 嵌进来。只支持一层：被嵌的报表自己不能再有 `embeds`，否则发布会被拒绝
 - 被嵌页面嵌入时不显示自己的标题和参数栏（参数跟随主报表）；单独打开时显示标题和自己的参数栏，用白色卡片包住内容
 - 被嵌页面注册顺序：先画页面，最后再调 `Amber.onParams` / `Amber.onFilter`
 - 从主报表进明细一律同一标签页打开，左上角只有一个灰色「返回」，不写「返回主报表」
