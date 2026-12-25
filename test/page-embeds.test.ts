@@ -253,3 +253,41 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     assert.equal((await post(bobC, `/web/api/pages/${trade.id}/delete`, {})).body.ok, true);
   } finally { await env.close(); }
 });
+
+test('page embeds: one level only; a deeper one is refused when it is published', async () => {
+  const env = await makeEnv(), { fake, bob } = env, store = env.amber.store;
+  const publish = async (name: string, json: object, html = '<h1>x</h1>') => (await env.api('POST', '/v1/pages', { chatId: GROUP, chatType: 'group', user: bob.email, label: 'TestBot', name, files: [file('index.html', html), file('amber.json', JSON.stringify(json))] })).body;
+  const confirm = async () => { const c = fake.sent.at(-1)!; return JSON.stringify(await env.click(bob, c.id, button(c.card, 'pg_ok')!)); };
+  const live = (name: string) => store.pageByName(GROUP, name)!;
+  const pub = async (name: string, json: object) => { assert.equal((await publish(name, json)).status, 'awaiting'); await confirm(); assert.equal(live(name).status, 'active'); };
+  try {
+    await pub('c', { embeddable: true });
+    await pub('b', { embeddable: true, embeds: [{ page: 'c' }] });
+    // On top of one that shows others: refused at once, nothing is kept.
+    let r = await publish('a', { embeds: [{ page: 'b' }, { page: live('b').id, key: 'again' }] });
+    assert.equal(r.error, 'bad_page'); assert.equal(r.message.match(/里引用了别的报表/g).length, 1);
+    assert.equal(store.pageByName(GROUP, 'a'), undefined);
+    await pub('a', { embeds: [{ page: 'c' }] });
+
+    // Under one that is shown itself.
+    await pub('d', { embeddable: true });
+    r = await publish('c', { embeddable: true, embeds: [{ page: 'd' }] });
+    assert.match(r.message, /已经被别的报表引用/); assert.equal(live('c').dev, null);
+    assert.equal((await publish('c', { embeds: [{ page: 'd' }] })).status, 'dev_saved', 'no longer shown there itself');
+
+    // It became so while a confirmation was waiting: checked again then.
+    assert.equal((await publish('e', { embeds: [{ page: 'd' }] })).status, 'awaiting');
+    const waiting = fake.sent.at(-1)!;
+    await pub('d', { embeddable: true, embeds: [{ page: 'c' }] });
+    assert.match(JSON.stringify(await env.click(bob, waiting.id, button(waiting.card, 'pg_ok')!)), /「d」里引用了别的报表/);
+    assert.notEqual(live('e').status, 'active');
+
+    // Going back to a version is no way round it.
+    await pub('f', { embeds: [{ page: 'b' }].slice(1) });
+    await pub('g', { embeddable: true, embeds: [{ page: 'c' }] });
+    const before = live('g').version;
+    await pub('g', { embeddable: true });
+    await pub('f', { embeds: [{ page: 'g' }] });
+    assert.throws(() => env.amber.bot.pages.rollback(live('g').id, bob.unionId, before), /不能回到这个版本.*已经被别的报表引用/);
+  } finally { await env.close(); }
+});
