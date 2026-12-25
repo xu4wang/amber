@@ -130,7 +130,7 @@ export class AmberBot {
     };
     this.agent = new AgentGate(store, deps);
     this.pages = new PageService(store, cfg.dataDir, {
-      send: deps.send, patch: deps.patch, isMember: deps.isMember, rosterOf: c => this.rosterOf(c), isAdmin: u => this.isAdmin(u), cityOf: deps.cityOf, facts: { signer: this.signer }, webUrl: () => cfg.webBaseUrl,
+      send: deps.send, patch: deps.patch, isMember: deps.isMember, rosterOf: c => this.rosterOf(c), rosterNow: c => this.memberCache.get(c), isAdmin: u => this.isAdmin(u), cityOf: deps.cityOf, facts: { signer: this.signer }, webUrl: () => cfg.webBaseUrl,
       uploadImage: async png => { const r = await this.client.im.v1.image.create({ data: { image_type: 'message', image: png } }) as any; return r?.image_key ?? r?.data?.image_key; },
     });
     if (cfg.pageRequests) this.pageRequests = new PageRequests(this.client, store, cfg.pageRequests, {
@@ -561,8 +561,10 @@ export class AmberBot {
     try {
       for (let i = 0; i < 50; i++) {
         const r = await this.client.request({ method: 'GET', url: `/open-apis/im/v1/chats/${chatId}/members`, params: { member_id_type: 'union_id', page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) } }) as any;
-        for (const m of r?.data?.items ?? []) if (m.member_id) ids.add(m.member_id);
-        if (!r?.data?.has_more) { whole = true; break; }
+        // An error, or no list at all, is not an empty group.
+        if (r?.code || !r?.data || (i === 0 && !Array.isArray(r.data.items))) { log('member check unavailable', chatId, r?.code ?? 'no list'); return undefined; }
+        for (const m of r.data.items ?? []) if (m.member_id) ids.add(m.member_id);
+        if (!r.data.has_more) { whole = Array.isArray(r.data.items); break; }
         pageToken = r.data.page_token;
       }
     } catch (e: any) {

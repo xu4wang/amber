@@ -583,6 +583,7 @@
  "私聊里的页面只能给指定的人访问": "A page in a private chat can only be shared with chosen people",
  "开发版刚刚又更新了，请刷新看过新的内容再发布": "The dev version was just updated. Refresh and check it before publishing",
  "这个页面没有开发版，可能已经发布过了": "This page has no dev version. It may already be published",
+ "你不能再设置这个页面谁能访问": "You can no longer set who may open this page",
  "名单刚刚有变化，请刷新后再改": "The list just changed. Refresh and try again",
  "你没有这个页面的访问权限": "You do not have access to this page",
  "只有页面的创建人可以管理版本": "Only the page's creator can manage versions",

@@ -97,12 +97,32 @@ export interface StillOpen {
   token: string;
 }
 
+interface GroupRoster { ids: Set<string>; whole: boolean }
+/** Each group's members, the same throughout one piece of work. */
+class Rosters {
+  private read = new Map<string, { roster: Promise<GroupRoster | undefined>; held?: GroupRoster }>();
+  private deps: Pick<PageDeps, 'rosterOf' | 'rosterNow'>;
+  constructor(deps: Pick<PageDeps, 'rosterOf' | 'rosterNow'>) { this.deps = deps; }
+  async of(chatId: string): Promise<GroupRoster | undefined> {
+    let x = this.read.get(chatId);
+    if (!x) {
+      const e: { roster: Promise<GroupRoster | undefined>; held?: GroupRoster } = { roster: this.deps.rosterOf(chatId).then(r => { e.held = r ?? this.deps.rosterNow(chatId); return r; }) };
+      this.read.set(chatId, x = e);
+    }
+    return x.roster;
+  }
+  /** Whether none of them has been read again since. */
+  current(): boolean { return [...this.read].every(([c, x]) => this.deps.rosterNow(c) === x.held); }
+}
+
 export interface PageDeps {
   send(to: { chatId?: string; unionId?: string; replyTo?: string; inThread?: boolean }, card: object): Promise<string | undefined>;
   patch?(messageId: string, card: object): Promise<unknown>;
   isMember(chatId: string, unionId: string): Promise<boolean | undefined>;
   /** The members isMember goes by, and whether that is all of them. */
-  rosterOf(chatId: string): Promise<{ ids: Set<string>; whole: boolean } | undefined>;
+  rosterOf(chatId: string): Promise<GroupRoster | undefined>;
+  /** The one held right now: another object once it has been read again. */
+  rosterNow(chatId: string): GroupRoster | undefined;
   /** Amber admins set who may open a page in 报表中心 (they open pages only as anyone else would). */
   isAdmin?(unionId: string): boolean;
   cityOf(unionId: string): Promise<string | undefined>;
@@ -911,10 +931,13 @@ export class PageService {
 
   /** Who may open it. Sharing a page that calls apps nobody reviewed: `submit` sends those to review, and the page is
    *  shared once they have passed. */
-  async setAccess(id: string, actor: { unionId: string; openId?: string }, access: unknown, members: unknown, submit = false, confirmed?: string): Promise<{ page: PageRow; submitted: string[]; still?: StillOpen }> {
+  async setAccess(id: string, actor: { unionId: string; openId?: string }, access: unknown, members: unknown, { submit = false, confirmed, version: based }: { submit?: boolean; confirmed?: string; version?: string } = {}): Promise<{ page: PageRow; submitted: string[]; still?: StillOpen }> {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
     if (!this.canGrant(p, actor.unionId, !!this.deps.isAdmin?.(actor.unionId))) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以授权' : '只有页面的创建人可以设置谁能访问');
+    // `version`: the list the change was made on. Someone added since is not on it, and must not be taken off by it.
+    const version = accessVersion(p), changed = () => new AmberError('conflict', '名单刚刚有变化，请刷新后再改');
+    if (based !== undefined && based !== version) throw changed();
     if (access !== 'owner' && access !== 'group' && access !== 'members' && access !== 'people') throw new AmberError('bad_request', '访问范围只能是 owner / group / members / people');
     if (p.chatType === 'p2p' && access !== 'owner' && access !== 'people') throw new AmberError('bad_request', '私聊里的页面只能给指定的人访问');
     const chosen = access === 'members' || access === 'people';
@@ -925,8 +948,7 @@ export class PageService {
     const to = this.requestUrl && (p.access === 'members' || p.access === 'group') && access === 'people' ? 'members' : access as PageAccess, who = chosen ? list : access === 'group' && p.access === 'group' ? p.members.filter(u => list.includes(u)) : [];
     if (this.requestUrl && chosen) {
       for (const u of who) if (!(p.access === 'members' && to === 'members' && p.members.includes(u)) && !(await this.canView(p, u))) throw new AmberError('needs_request', '加人要先提交飞书审批，通过后 Amber 自动加上');
-      const now = this.store.getPage(id)!;
-      if (now.access !== p.access || JSON.stringify(now.members) !== JSON.stringify(p.members)) throw new AmberError('conflict', '名单刚刚有变化，请刷新后再改');
+      if (accessVersion(this.store.getPage(id)!) !== version) throw changed();
     }
     if (to !== 'owner' && p.access === 'owner' && p.status === 'active') {
       const cmds = this.waiting(p, p.apps, false, true), names = cmds.filter(c => !c.approved).map(c => c.name);
@@ -939,27 +961,41 @@ export class PageService {
         return { page: this.store.getPage(id)!, submitted: done ? [] : submitted };
       }
     }
-    // `confirmed`: the token of what was shown. Lists that changed since are looked at again; what is new is shown first.
-    const changed = () => new AmberError('conflict', '名单刚刚有变化，请刷新后再改');
-    if (confirmed !== undefined && confirmed.split('.')[0] !== accessVersion(p)) throw changed();
-    const plan = accessPlan(p, to, who), seen = [p, ...this.insidePages(p)].map(accessVersion).join();
-    const still = await this.leftOpen(p, actor.unionId, plan);
-    const now = this.store.getPage(id)!;
-    if (now.status !== p.status || !this.canGrant(now, actor.unionId, !!this.deps.isAdmin?.(actor.unionId)) || [now, ...this.insidePages(now)].map(accessVersion).join() !== seen) throw changed();
-    if (still && still.token !== confirmed) return { page: now, submitted: [], still };
-    this.grant(now, actor.unionId, plan.access, plan.members, {}, plan.direct);
-    return { page: this.store.getPage(id)!, submitted: [] };
+    // `confirmed`: the token of what was shown. What is new since is shown first. Nothing is awaited between the last look and the write.
+    if (confirmed !== undefined && confirmed.split('.')[0] !== version) throw changed();
+    const plan = accessPlan(p, to, who), admin = () => !!this.deps.isAdmin?.(actor.unionId);
+    const inside = (x: PageRow) => digest(this.insidePages(x).map(e => [accessVersion(e), this.canGrant(e, actor.unionId, admin())]));
+    for (let i = 0; i < 4; i++) {
+      const seen = inside(p), rosters = new Rosters(this.deps);
+      const still = await this.leftOpen(p, actor.unionId, plan, rosters);
+      const now = this.store.getPage(id)!;
+      if (now.status !== p.status || accessVersion(now) !== version || !this.canGrant(now, actor.unionId, admin())) throw changed();
+      if (inside(now) !== seen || !rosters.current()) continue;   // worked out from what is no longer so
+      if (still && still.token !== confirmed) return { page: now, submitted: [], still };
+      this.grant(now, actor.unionId, plan.access, plan.members, {}, plan.direct);
+      return { page: this.store.getPage(id)!, submitted: [] };
+    }
+    throw changed();
   }
+
+  /** What `actor` may be told of `still` right now: pages whose access is no longer theirs to set are among the others. */
+  tellable(id: string, actor: string, still: StillOpen): Pick<StillOpen, 'pages' | 'others'> {
+    const admin = !!this.deps.isAdmin?.(actor), may = (x: string) => { const p = this.store.getPage(x); return !!p && p.status !== 'deleted' && this.canGrant(p, actor, admin); };
+    if (!may(id)) throw new AmberError('forbidden', '你不能再设置这个页面谁能访问');
+    const pages = still.pages.filter(x => may(x.page.id));
+    return { pages, others: still.others || pages.length < still.pages.length };
+  }
+  accessVersion(p: PageRow): string { return accessVersion(p); }
 
   /** What a change of access leaves open: who may open this page now and could not afterwards, and which pages shown inside
    *  it they may still open (each has a list of its own, and an approval adds people to all of them). Names and people only
    *  for the pages `actor` may set the access of; of the others it says no more than that there are some. */
-  private async leftOpen(p: PageRow, actor: string, plan: AccessPlan): Promise<StillOpen | null> {
+  private async leftOpen(p: PageRow, actor: string, plan: AccessPlan, rosters: Rosters): Promise<StillOpen | null> {
     const inside = this.insidePages(p);
     if (p.status !== 'active' || !inside.length || p.access === 'owner') return null;
     let unchecked = false;
-    const inGroup = (chatId: string) => async (u: string) => { const r = await this.deps.rosterOf(chatId); return r?.ids.has(u) || (r?.whole ? false : undefined); };
-    const roster = p.access === 'group' && plan.access !== 'group' ? await this.deps.rosterOf(p.chatId) : null;
+    const inGroup = (chatId: string) => async (u: string) => { const r = await rosters.of(chatId); return r?.ids.has(u) || (r?.whole ? false : undefined); };
+    const roster = p.access === 'group' && plan.access !== 'group' ? await rosters.of(p.chatId) : null;
     if (roster !== null && !roster?.whole) unchecked = true;
     const lost: string[] = [];
     for (const u of new Set([...p.members, ...(roster?.ids ?? [])])) {

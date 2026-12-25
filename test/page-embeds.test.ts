@@ -163,6 +163,56 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
       fake.memberListEndless = false; env.amber.bot.rosterOf = real; cache.clear();
       assert.equal((await off({ access: 'owner', confirmed: u.confirm })).ok, true, 'read in full by now: nobody keeps anything');
     }
+    // Feishu answering with an error instead of a list: not an empty group.
+    const client = (env.amber.bot as any).client, request = client.request;
+    for (const answer of [{ code: 99991400, msg: 'busy' }, { code: 0, data: {} }]) {
+      set(host, { access: 'group', members: [] }); cache.clear();
+      client.request = async (o: any) => /\/members$/.test(o.url) ? answer : request.call(client, o);
+      const u = await off({ access: 'owner' });
+      client.request = request; cache.clear();
+      assert.deepEqual([u.error, u.unchecked, hostNow().access], ['still_open', true, 'group'], JSON.stringify(answer));
+    }
+
+    // The group is read again meanwhile: someone who just joined counts too.
+    set(host, { access: 'group', members: [] }); set(trade, P(carol));
+    const fresh = await real(GROUP);
+    env.amber.bot.rosterOf = async c => {
+      if (cache.get(c) === fresh) return fresh;
+      cache.set(c, fresh); return { ids: new Set([bob.unionId]), whole: true, at: Date.now() };
+    };
+    cache.set(GROUP, { ids: new Set([bob.unionId]), whole: true, at: Date.now() });
+    assert.deepEqual((await off({ access: 'owner' })).pages?.map((x: any) => x.people), [[carol.name]]);
+    assert.equal(hostNow().access, 'group');
+
+    // Someone is added to the embedded page meanwhile.
+    set(trade, { access: 'owner', members: [] });
+    env.amber.bot.rosterOf = async c => { set(trade, P(carol)); return real(c); };
+    assert.deepEqual((await off({ access: 'owner' })).pages?.map((x: any) => x.people), [[carol.name]]);
+    assert.equal(hostNow().access, 'group');
+
+    // The embedded page moves to where only admins set access, while members or names are read: it is no longer told about.
+    const center = (on: boolean) => env.amber.store.setFolder('center', `page:${trade.id}`, on ? '财务' : '');
+    const nameOf = env.amber.bot.nameOf.bind(env.amber.bot);
+    env.amber.bot.rosterOf = async c => { center(true); return real(c); };
+    const moved = await off({ access: 'owner' });
+    assert.equal(env.amber.bot.pages.inCenter(trade.id), true);
+    env.amber.bot.rosterOf = real; center(false);
+    env.amber.bot.nameOf = async u => { if (u === carol.unionId) center(true); return nameOf(u); };
+    const late = await off({ access: 'owner' });
+    env.amber.bot.nameOf = nameOf;
+    for (const x of [moved, late]) {
+      assert.deepEqual([x.error, x.others, x.pages], ['still_open', true, []]);
+      assert.ok(![trade.id, carol.unionId, carol.name].some(y => JSON.stringify(x).includes(y)));
+    }
+    center(false);
+
+    // A page opened before someone was added does not take them off.
+    set(host, P(carol)); set(trade, { access: 'owner', members: [] });
+    const seenAt = env.amber.bot.pages.accessVersion(hostNow());
+    set(host, P(carol, alice));
+    assert.equal((await off({ access: 'owner', version: seenAt })).error, 'conflict');
+    assert.equal(hostNow().members.length, 2);
+    assert.equal((await off({ access: 'people', members: [alice.unionId], version: env.amber.bot.pages.accessVersion(hostNow()) })).ok, true);
     env.amber.store.updatePage(host.id, { access: 'people', members: [carol.unionId] });
     env.amber.store.updatePage(trade.id, { access: 'owner', members: [] });
     assert.equal((await off({ access: 'owner' })).ok, true, 'taken off there first');

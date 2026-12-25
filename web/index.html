@@ -2040,7 +2040,7 @@ document.addEventListener('click', async ev => {
     const access = document.querySelector('input[name=pg-access]:checked')?.value;
     const members = access === 'people' || (access === 'group' && it.pg.access === 'group' && it.pg.members.length) ? [...PEOPLE.keys()] : [];
     let confirmed;
-    const save = submit => post(`/web/api/pages/${it.pg.id}/access`, { access, members, submit, confirmed }).catch(e => ({ ok: false, message: e.message }));
+    const save = submit => post(`/web/api/pages/${it.pg.id}/access`, { access, members, submit, confirmed, version: it.pg.accessVersion }).catch(e => ({ ok: false, message: e.message }));
     let r = await save(false);
     // Shown again when the lists changed meanwhile and there is more to say.
     while (r.error === 'still_open') {
