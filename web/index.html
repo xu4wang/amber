@@ -504,6 +504,28 @@ dialog.dlg { background: var(--panel); border-radius: 12px; }
 .landing .lp-btn { border-radius: 6px; letter-spacing: 0; font-size: 13px; }
 .landing .lp-login, .landing .lp-card, .landing .lp-use, .landing .lp-faq { border-radius: var(--round); }
 
+/* Information about a page (a pane) and about an app (a window): the same framed list, names on the left. */
+.gtbl-wrap { border: 1px solid var(--line); border-radius: 8px; }
+.box table.gtbl, .dlg table.gtbl { background: var(--panel); line-height: 22px; }
+.gtbl th, .gtbl td { border: 0; border-top: 1px solid var(--line); padding: 10px 16px; }
+.gtbl thead th, .gtbl.kv tr:first-child > * { border-top: 0; }
+.gtbl thead th { color: var(--muted); font-size: 12px; }
+.gtbl tbody tr:hover td { background: var(--card); } .gtbl.kv tbody tr:hover td { background: none; }
+.gtbl.kv th { width: 136px; min-width: 104px; color: var(--muted); font-weight: 500; }
+.gtbl.kv td { color: var(--ink); } .gtbl-wrap > table.gtbl.kv { margin: 0; }
+.dlg .in > dl.kv { grid-template-columns: 116px minmax(0, 1fr); gap: 0; margin: 8px 0 16px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-size: 13px; line-height: 22px; }
+.dlg .in > dl.kv > * { padding: 10px 16px; border-top: 1px solid var(--line); }
+.dlg .in > dl.kv > dt { background: var(--card); font-weight: 500; } .dlg .in > dl.kv > dd { overflow-wrap: anywhere; word-break: normal; }
+.dlg .in > dl.kv > dt:first-of-type, .dlg .in > dl.kv > dd:first-of-type { border-top: 0; }
+.dlg .in > dl.kv .pg-apps li { border: 0; padding: 0; } .dlg .in > dl.kv .pg-apps li + li { margin-top: 6px; }
+#pg-about { position: relative; } #pg-about > h3 { line-height: 32px; margin-bottom: 14px; }
+#pg-about > .note { margin: 0; } #pg-about > .field + .note { margin-bottom: 14px; }
+#pg-about > .gtbl-wrap:not(:last-child) { margin-bottom: 12px; } #pg-about > .gtbl-wrap:has(+ [data-pge]) { margin-bottom: 0; }
+#pg-about > [data-pge="edit"] { position: absolute; top: 22px; right: 24px; height: 32px; min-height: 0; line-height: 30px; padding: 0 14px; }
+#pge-desc { border-radius: 6px; border-color: var(--line-2) !important; }
+#pg-usage h4 { margin: 20px 0 10px; } #pg-usage > .note:last-child { margin-bottom: 0; }
+#pg-usage .gtbl { table-layout: fixed; }
+
 /* Phones: the list and what is opened from it each fill the screen (above); here, sizes for a finger. */
 @media (max-width: 860px) {
   header { height: 56px; padding: 0 16px; }
@@ -526,7 +548,10 @@ dialog.dlg { background: var(--panel); border-radius: 12px; }
   .btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
   .back { min-height: 40px; flex: none; white-space: nowrap; }
   .chip.ex { min-height: 36px; padding: 6px 12px; margin: 0 2px 8px 0; }
-  .gtbl td:first-child { min-width: 80px; }
+  .gtbl th, .gtbl td { padding: 10px 12px; } .gtbl td:first-child { min-width: 80px; }
+  .gtbl.kv th { width: 92px; min-width: 92px; } .gtbl:has(th:nth-child(4)) { min-width: 480px !important; }
+  .dlg .in > dl.kv { grid-template-columns: 112px minmax(0, 1fr); } .dlg .in > dl.kv > * { padding: 10px 12px; }
+  #pg-about > [data-pge="edit"] { top: 14px; right: 16px; height: 36px; }
   table.audit { min-width: 720px; }
   .tabs { overflow-x: auto; scrollbar-width: none; } .tabs button { flex: none; min-height: 44px; padding: 10px 14px; }
   .box, .output { padding: 16px; }
