@@ -109,15 +109,60 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     const off = (body: object) => post(bobC, `/web/api/pages/${host.id}/access`, body).then(r => r.body), hostNow = () => env.amber.store.getPage(host.id)!;
     const first = await off({ access: 'owner' });
     assert.equal(first.error, 'still_open');
-    assert.deepEqual(first.pages.map((x: any) => [x.title, x.canGrant, x.people.sort()]), [['trade', true, [alice.name, carol.name]]], 'the whole group had it (its creator is not listed)');
+    assert.deepEqual(first.pages.map((x: any) => [x.title, x.people.sort()]), [['trade', [alice.name, carol.name]]], 'the whole group had it (its creator is not listed)');
     assert.equal(hostNow().access, 'group', 'nothing saved yet');
     env.amber.store.updatePage(host.id, { access: 'people', members: [carol.unionId, alice.unionId] });
     env.amber.store.updatePage(trade.id, { access: 'people', members: [carol.unionId] });
     assert.equal((await off({ access: 'people', members: [carol.unionId] })).ok, true, 'alice cannot open the embedded page: nothing to say');
     assert.deepEqual((await off({ access: 'owner' })).pages.map((x: any) => x.people), [[carol.name]]);
     assert.equal((await post(carolC, `/web/api/pages/${host.id}/access`, { access: 'owner' })).status, 403, 'others learn nothing');
-    assert.equal((await off({ access: 'owner', keepInside: true })).ok, true);
+    const set = (p: { id: string }, x: object) => env.amber.store.updatePage(p.id, x), P = (...u: any[]) => ({ access: 'people' as const, members: u.map(x => x.unionId) });
+    const ownedBy = (u: any) => (env.amber.store as any).db.prepare('UPDATE pages SET owner_union_id = ? WHERE id = ?').run(u.unionId, trade.id);
+    const shown = await off({ access: 'owner' });
+    // Someone added while the window was open is not taken off by it; nor is a list that grew inside saved unseen.
+    set(host, P(carol, alice));
+    assert.equal((await off({ access: 'owner', confirmed: shown.confirm })).error, 'conflict');
+    assert.deepEqual(hostNow().members, [carol.unionId, alice.unionId], 'nothing saved');
+    const again = await off({ access: 'owner' });
+    set(trade, P(carol, alice));
+    const more = await off({ access: 'owner', confirmed: again.confirm });
+    assert.deepEqual([more.error, more.pages[0].people.sort()], ['still_open', [alice.name, carol.name]]);
+    assert.equal((await off({ access: 'people', members: [carol.unionId], confirmed: more.confirm })).error, 'still_open', 'confirmed for that change only');
+    assert.equal((await off({ access: 'owner', confirmed: more.confirm })).ok, true);
     assert.equal(hostNow().access, 'owner');
+
+    // Someone else's page inside: no word of which, whose, who or how many, and the same whether or not they may open it.
+    set(host, P(carol)); set(trade, P(carol)); ownedBy(alice);
+    const notMine = await off({ access: 'owner' });
+    assert.deepEqual([notMine.error, notMine.others, notMine.pages], ['still_open', true, []]);
+    assert.ok(![trade.id, carol.unionId, alice.unionId].some(x => JSON.stringify(notMine).includes(x)));
+    set(trade, { access: 'owner', members: [] });
+    const { confirm: _a, ...one } = notMine, { confirm: _b, ...two } = await off({ access: 'owner' });
+    assert.deepEqual(two, one);
+    ownedBy(bob);
+
+    // Who loses it goes by who may open it, before and after.
+    const cache = (env.amber.bot as any).memberCache, chat = fake.chats.get(GROUP)!;
+    chat.members.delete(carol.unionId); cache.clear();
+    set(trade, P(carol)); set(host, { access: 'members', members: [carol.unionId], direct: [] });
+    assert.equal((await off({ access: 'owner' })).ok, true, 'left the group: could not open it before either');
+    set(host, P(carol));
+    assert.deepEqual((await off({ access: 'group', members: [carol.unionId] })).pages?.map((x: any) => x.people), [[carol.name]], 'not in the group: the whole group does not cover them');
+    chat.members.add(carol.unionId); cache.clear();
+    assert.equal((await off({ access: 'group', members: [] })).ok, true, 'in the group: keeps it');
+
+    // A group too large to read to the end, or one that cannot be read: said, and saved only when meant.
+    set(trade, { access: 'owner', members: [] });
+    const real = env.amber.bot.rosterOf.bind(env.amber.bot);
+    for (const broken of ['endless', 'unreadable']) {
+      set(host, { access: 'group', members: [] });
+      if (broken === 'endless') fake.memberListEndless = true; else env.amber.bot.rosterOf = async () => undefined;
+      cache.clear();
+      const u = await off({ access: 'owner' });
+      assert.deepEqual([u.error, u.unchecked, hostNow().access], ['still_open', true, 'group'], broken);
+      fake.memberListEndless = false; env.amber.bot.rosterOf = real; cache.clear();
+      assert.equal((await off({ access: 'owner', confirmed: u.confirm })).ok, true, 'read in full by now: nobody keeps anything');
+    }
     env.amber.store.updatePage(host.id, { access: 'people', members: [carol.unionId] });
     env.amber.store.updatePage(trade.id, { access: 'owner', members: [] });
     assert.equal((await off({ access: 'owner' })).ok, true, 'taken off there first');
@@ -129,7 +174,7 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     assert.deepEqual((await viaHost(carolC, host.id)).back, { url: `/p/${host.id}/`, name: 'overview' });
     assert.equal((await viaHost(carolC, trade.id)).back, null, 'not back to itself');
     assert.equal((await viaHost(carolC, 'zzzz')).back, null);
-    assert.equal((await post(bobC, `/web/api/pages/${host.id}/access`, { access: 'owner', keepInside: true })).body.ok, true);
+    assert.equal((await post(bobC, `/web/api/pages/${host.id}/access`, { access: 'owner', confirmed: (await off({ access: 'owner' })).confirm })).body.ok, true);
     assert.equal((await viaHost(carolC, host.id)).back, null, 'no way back to a page they may not open');
 
     // The embedded page withdraws: the host shows a notice instead.

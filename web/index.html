@@ -931,11 +931,13 @@ function dialog(title, inner, ok, done, danger) {
   return d;
 }
 // People taken off a page who may still open pages shown inside it: where to take them off there. Resolves to whether to save anyway.
-function stillOpenDialog(pages) {
+function stillOpenDialog(r) {
   return new Promise(done => {
     let go = false;
-    const d = dialog(tr`先移除子报表的权限`, `<p>${tr`你去掉的人还能打开下面的子报表。请先移除，再回来保存。`}</p>
-      ${tbl([tr`子报表`, tr`还能打开的人`, ''], pages.map(p => `<td>${esc(p.title)}</td><td>${p.people.map(esc).join(tr`、`)}${p.count > p.people.length ? tr` 等 ${p.count} 人` : ''}</td><td style="white-space:nowrap">${p.canGrant ? `<a href="/#access:${esc(p.id)}" target="_blank" rel="noopener">${tr`去移除`}</a>` : tr`请联系 ${esc(p.owner)}`}</td>`))}`,
+    const d = dialog(tr`先移除子报表的权限`, `${r.pages.length ? `<p>${tr`你去掉的人还能打开下面的子报表。请先移除，再回来保存。`}</p>
+      ${tbl([tr`子报表`, tr`还能打开的人`, ''], r.pages.map(p => `<td>${esc(p.title)}</td><td>${p.people.map(esc).join(tr`、`)}${p.count > p.people.length ? tr` 等 ${p.count} 人` : ''}</td><td style="white-space:nowrap"><a href="/#access:${esc(p.id)}" target="_blank" rel="noopener">${tr`去移除`}</a></td>`))}` : ''}
+      ${r.unchecked ? `<p>${tr`群成员名单没有读全，没法核对所有人。请到子报表的授权里自己看一下。`}</p>` : ''}
+      ${r.others ? `<p>${tr`有的子报表不归你授权，去掉的人可能还能打开，请联系子报表的创建人。`}</p>` : ''}`,
       tr`不移除，直接保存`, () => { go = true; }, true);
     d.addEventListener('close', () => done(go));
   });
@@ -2037,16 +2039,17 @@ document.addEventListener('click', async ev => {
     if (!it || it.kind !== 'page') return;
     const access = document.querySelector('input[name=pg-access]:checked')?.value;
     const members = access === 'people' || (access === 'group' && it.pg.access === 'group' && it.pg.members.length) ? [...PEOPLE.keys()] : [];
-    let keepInside = false;
-    const save = submit => post(`/web/api/pages/${it.pg.id}/access`, { access, members, submit, keepInside }).catch(e => ({ ok: false, message: e.message }));
+    let confirmed;
+    const save = submit => post(`/web/api/pages/${it.pg.id}/access`, { access, members, submit, confirmed }).catch(e => ({ ok: false, message: e.message }));
     let r = await save(false);
-    if (r.error === 'still_open') {
-      if (!await stillOpenDialog(r.pages)) return;
-      keepInside = true; r = await save(false);
+    // Shown again when the lists changed meanwhile and there is more to say.
+    while (r.error === 'still_open') {
+      if (!await stillOpenDialog(r)) return;
+      confirmed = r.confirm; r = await save(false);
     }
     // Apps nobody reviewed: sent to review first, shared once they have passed.
     if (r.error === 'needs_review' && it.pg.mine) { if (!confirm(tr`${r.message}。\n\n现在提交审核？`)) return; r = await save(true); }
-    if (!r.ok) return alert(r.message || tr`保存失败`);
+    if (!r.ok) { alert(r.message || tr`保存失败`); if (r.error === 'conflict') await reload(SEL); return; }
     await reload(SEL);
     if (r.submitted.length) toast(tr`已提交审核，通过后分享生效`);
     return;

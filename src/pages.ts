@@ -69,10 +69,40 @@ export interface PublishCtx { chatId: string; chatType: ScopeType; user: { union
 /** People on one page's list. */
 const MAX_MEMBERS = 500;
 
+/** Who may open a page: what a change of access would make of it, and what opening goes by. */
+type AccessPlan = Pick<PageRow, 'access' | 'members' | 'direct'>;
+/** The one rule for who may open a page. Undefined where it turns on being in the group and that is not known. */
+async function opens(p: AccessPlan & Pick<PageRow, 'ownerUnionId' | 'chatType'>, viewer: string, inGroup: (u: string) => Promise<boolean | undefined>): Promise<boolean | undefined> {
+  if (viewer === p.ownerUnionId) return true;
+  if (p.access === 'people') return p.members.includes(viewer);
+  if (p.chatType !== 'group' || p.access === 'owner') return false;
+  if (p.access === 'group' && p.members.includes(viewer)) return true;   // added through a request, besides the group
+  if (p.access === 'members' && !p.members.includes(viewer)) return false;
+  if (p.access === 'members' && p.direct.includes(viewer)) return true;
+  return inGroup(viewer);
+}
+const digest = (x: unknown): string => createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0, 24);
+/** What is stored for a page set to `access` with `members`. */
+const accessPlan = (p: PageRow, access: PageAccess, members: string[]): AccessPlan =>
+  ({ access, members, direct: access === 'members' ? (p.access === 'group' ? p.members : p.direct).filter(u => members.includes(u)) : [] });
+const accessVersion = (p: PageRow): string => digest([p.id, p.access, p.members, p.direct]);
+
+/** What people taken off a page could still open inside it. `token` stands for the lists it was worked out from. */
+export interface StillOpen {
+  pages: { page: PageRow; people: string[] }[];
+  /** There are pages inside whose access is someone else's to set: nothing more is said of them. */
+  others: boolean;
+  /** A group's members could not all be read, so there may be more people than those named. */
+  unchecked: boolean;
+  token: string;
+}
+
 export interface PageDeps {
   send(to: { chatId?: string; unionId?: string; replyTo?: string; inThread?: boolean }, card: object): Promise<string | undefined>;
   patch?(messageId: string, card: object): Promise<unknown>;
   isMember(chatId: string, unionId: string): Promise<boolean | undefined>;
+  /** The members isMember goes by, and whether that is all of them. */
+  rosterOf(chatId: string): Promise<{ ids: Set<string>; whole: boolean } | undefined>;
   /** Amber admins set who may open a page in 报表中心 (they open pages only as anyone else would). */
   isAdmin?(unionId: string): boolean;
   cityOf(unionId: string): Promise<string | undefined>;
@@ -845,13 +875,7 @@ export class PageService {
   /** Whether `viewer` may open the page and call its apps right now: by its access setting alone, admins included. */
   async canView(p: PageRow, viewer: string): Promise<boolean> {
     if (p.status !== 'active') return false;
-    if (viewer === p.ownerUnionId) return true;
-    if (p.access === 'people') return p.members.includes(viewer);
-    if (p.chatType !== 'group' || p.access === 'owner') return false;
-    if (p.access === 'group' && p.members.includes(viewer)) return true;   // added through a request, besides the group
-    if (p.access === 'members' && !p.members.includes(viewer)) return false;
-    if (p.access === 'members' && p.direct.includes(viewer)) return true;
-    return (await this.deps.isMember(p.chatId, viewer)) === true;
+    return (await opens(p, viewer, u => this.deps.isMember(p.chatId, u))) === true;
   }
 
   /** The command behind a bound app, as it is now (a new version of the same app is picked up). The page's owner gets their
@@ -887,7 +911,7 @@ export class PageService {
 
   /** Who may open it. Sharing a page that calls apps nobody reviewed: `submit` sends those to review, and the page is
    *  shared once they have passed. */
-  async setAccess(id: string, actor: { unionId: string; openId?: string }, access: unknown, members: unknown, submit = false): Promise<{ page: PageRow; submitted: string[] }> {
+  async setAccess(id: string, actor: { unionId: string; openId?: string }, access: unknown, members: unknown, submit = false, confirmed?: string): Promise<{ page: PageRow; submitted: string[]; still?: StillOpen }> {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
     if (!this.canGrant(p, actor.unionId, !!this.deps.isAdmin?.(actor.unionId))) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以授权' : '只有页面的创建人可以设置谁能访问');
@@ -915,29 +939,48 @@ export class PageService {
         return { page: this.store.getPage(id)!, submitted: done ? [] : submitted };
       }
     }
-    this.grant(p, actor.unionId, to, who, {}, p.access === 'group' ? p.members : p.direct);
+    // `confirmed`: the token of what was shown. Lists that changed since are looked at again; what is new is shown first.
+    const changed = () => new AmberError('conflict', '名单刚刚有变化，请刷新后再改');
+    if (confirmed !== undefined && confirmed.split('.')[0] !== accessVersion(p)) throw changed();
+    const plan = accessPlan(p, to, who), seen = [p, ...this.insidePages(p)].map(accessVersion).join();
+    const still = await this.leftOpen(p, actor.unionId, plan);
+    const now = this.store.getPage(id)!;
+    if (now.status !== p.status || !this.canGrant(now, actor.unionId, !!this.deps.isAdmin?.(actor.unionId)) || [now, ...this.insidePages(now)].map(accessVersion).join() !== seen) throw changed();
+    if (still && still.token !== confirmed) return { page: now, submitted: [], still };
+    this.grant(now, actor.unionId, plan.access, plan.members, {}, plan.direct);
     return { page: this.store.getPage(id)!, submitted: [] };
   }
 
-  /** Pages shown inside this one that people who would lose it by this change may still open: each has a list of its own,
-   *  and an approval adds people to all of them. Nothing for someone who may not make the change (setAccess refuses it). */
-  async stillOpen(id: string, actor: string, access: unknown, members: unknown, roster: (chatId: string) => Promise<{ unionId: string }[]>): Promise<{ page: PageRow; people: string[] }[]> {
-    const p = this.store.getPage(id);
-    if (!p || p.status !== 'active' || !this.canGrant(p, actor, !!this.deps.isAdmin?.(actor))) return [];
-    const inside = [...new Map(this.embedded(p).flatMap(e => e.page ? [[e.page.id, e.page] as const] : [])).values()];
-    if (!inside.length || p.access === 'owner') return [];
-    const keep = new Set(access !== 'owner' && Array.isArray(members) ? members.map(String) : []);
-    const had = new Set([...p.members, ...(p.access === 'group' && access !== 'group' ? (await roster(p.chatId)).map(m => m.unionId) : [])]);
+  /** What a change of access leaves open: who may open this page now and could not afterwards, and which pages shown inside
+   *  it they may still open (each has a list of its own, and an approval adds people to all of them). Names and people only
+   *  for the pages `actor` may set the access of; of the others it says no more than that there are some. */
+  private async leftOpen(p: PageRow, actor: string, plan: AccessPlan): Promise<StillOpen | null> {
+    const inside = this.insidePages(p);
+    if (p.status !== 'active' || !inside.length || p.access === 'owner') return null;
+    let unchecked = false;
+    const inGroup = (chatId: string) => async (u: string) => { const r = await this.deps.rosterOf(chatId); return r?.ids.has(u) || (r?.whole ? false : undefined); };
+    const roster = p.access === 'group' && plan.access !== 'group' ? await this.deps.rosterOf(p.chatId) : null;
+    if (roster !== null && !roster?.whole) unchecked = true;
     const lost: string[] = [];
-    for (const u of had) if (u !== p.ownerUnionId && !keep.has(u) && !(access === 'group' && await this.deps.isMember(p.chatId, u) === true)) lost.push(u);
-    const out: { page: PageRow; people: string[] }[] = [];
-    for (const e of inside) {
-      const people: string[] = [];
-      for (const u of lost) if (u !== e.ownerUnionId && await this.canView(e, u)) people.push(u);
-      if (people.length) out.push({ page: e, people });
+    for (const u of new Set([...p.members, ...(roster?.ids ?? [])])) {
+      const before = await opens(p, u, inGroup(p.chatId)), after = await opens({ ...p, ...plan }, u, inGroup(p.chatId));
+      if (before === undefined || after === undefined) { if (before !== after) unchecked = true; }
+      else if (before && !after) lost.push(u);
     }
-    return out;
+    if (!lost.length && !unchecked) return null;
+    const mine = inside.filter(e => this.canGrant(e, actor, !!this.deps.isAdmin?.(actor))), others = mine.length < inside.length, pages: StillOpen['pages'] = [];
+    for (const e of mine) {
+      const people: string[] = [];
+      for (const u of lost) {
+        const can = u !== e.ownerUnionId && await opens(e, u, inGroup(e.chatId));
+        if (can === undefined) unchecked = true; else if (can) people.push(u);
+      }
+      if (people.length) pages.push({ page: e, people: people.sort() });
+    }
+    if (!pages.length && !others && !unchecked) return null;
+    return { pages, others, unchecked, token: `${accessVersion(p)}.${digest([plan, pages.map(x => [x.page.id, x.people]), unchecked, others ? lost.sort() : null])}` };
   }
+  private insidePages(p: PageRow): PageRow[] { return [...new Map(this.embedded(p).flatMap(e => e.page ? [[e.page.id, e.page] as const] : [])).values()]; }
 
   /** Sends the page's apps that nobody reviewed to review, so that people can be added once a request has passed. */
   async review(id: string, actor: { unionId: string; openId?: string }): Promise<string[]> {
