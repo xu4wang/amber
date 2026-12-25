@@ -200,7 +200,8 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
     .split('__FEISHU__').join(escHtml(deps.feishuChatLink)).split('__DOCS__').join('/docs').split('__ASSETS__').join('/docs/assets');
   // The website in English: web/i18n.js looks the Chinese texts up in web/en.json; both go into the page itself.
   const i18n = `const EN = ${JSON.stringify(JSON.parse(readFileSync(join(import.meta.dirname, '..', 'web', 'en.json'), 'utf8'))).replace(/</g, '\\u003c')};\n${readFileSync(join(import.meta.dirname, '..', 'web', 'i18n.js'), 'utf8')}`;
-  const page = readFileSync(join(import.meta.dirname, '..', 'web', 'index.html'), 'utf8').replace('/*__I18N__*/', () => i18n).replace('__FEISHU_CHAT_LINK__', deps.feishuChatLink).replace('__LANDING__', () => landing);
+  const page = readFileSync(join(import.meta.dirname, '..', 'web', 'index.html'), 'utf8').replace('/*__I18N__*/', () => i18n)
+    .replace('/*__RESULT_CHARTS__*/', () => readFileSync(join(import.meta.dirname, '..', 'web', 'result-charts.js'), 'utf8')).replace('__FEISHU_CHAT_LINK__', deps.feishuChatLink).replace('__LANDING__', () => landing);
   const logo = readFileSync(join(import.meta.dirname, '..', 'web', 'logo.svg'));
   // Documentation (docs/*.md), readable without logging in. Rendered in the browser.
   // [file, title, nav group "section/subgroup"]; an empty group keeps the page out of the nav (old links still work).
