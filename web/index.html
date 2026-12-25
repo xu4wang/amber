@@ -432,6 +432,157 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .help-pop p:last-child, .help-pop ul:last-child { margin-bottom: 0; }
 .help-pop ul { margin: 0 0 6px; padding-left: 18px; }
 .help-pop li { margin-bottom: 2px; }
+
+/* ---- The look since 2026-12: deep green list, warm grey page, white rounded cards, amber actions. Only appearance:
+   everything above still lays the page out. Text on the amber is dark, not white: white on it cannot be read. ---- */
+:root {
+  --page: #f3f2ee; --card: #f5f4f0; --ink: #242923; --body-ink: #333a33; --muted: #5d685e; --muted-2: #667066; --line: #e4e3dc; --line-2: #d3d2c8;
+  --accent: #d49b45; --accent-hover: #dfa954; --accent-press: #8a5713; --accent-ink: #875513; --accent-soft: #faf3e7; --focus: #d49b45; --ok: #027c40;
+  --chip: #f0efe9; --hover: #f1f0ea; --code-bg: #f8f7f3; --round: 9px; --shade: 0 2px 8px rgba(39, 42, 29, .03);
+}
+:root[data-theme="dark"] {
+  --page: #151a16; --bg: #1a201b; --panel: #1f2620; --card: #28302a; --ink: #f2f4f0; --body-ink: #d3d9d1; --muted: #a0aa9f; --muted-2: #8f998e; --line: #323b34; --line-2: #465048;
+  --accent: #dba552; --accent-hover: #e6b466; --accent-press: #8a5713; --accent-ink: #e5b566; --accent-soft: rgba(219, 165, 82, .16); --focus: #dba552; --warn: #ff7d6e; --ok: #4cc389;
+  --chip: #28302a; --hover: #2a332c; --code-bg: #181d19; --shade: none;
+}
+/* The list on the left is dark in both themes: what is in it takes these colours. */
+#tree {
+  --panel: #202a23; --bg: #303b33; --card: #3a493c; --ink: #ffffff; --body-ink: #cfd6cd; --muted: #a8b2a6; --muted-2: #a8b2a6; --line: #465249; --line-2: #536055; --hover: #324036;
+  --accent: #d5a14c; --accent-ink: #ecc381; --accent-soft: rgba(213, 161, 76, .18); --warn: #ff9d90; --ok: #5cc98a;
+  color-scheme: dark; color: var(--body-ink); border-right: 0; padding: 18px 12px 32px;
+}
+:root[data-theme="dark"] #tree { --panel: #101411; --bg: #1f2720; --hover: #222b24; --line: #323c34; }
+#pane { background: var(--page); }
+header { border-bottom-color: var(--line); }
+header .brand { font-weight: 700; letter-spacing: 1px; }
+header .who, header .doclink { letter-spacing: 0; text-transform: none; font-weight: 500; }
+
+button, .btn { border-radius: 6px; border-color: var(--line-2); background: var(--panel); font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+button:hover, .btn:hover { background: var(--panel); border-color: var(--accent); }
+.btn.small { font-size: 13px; letter-spacing: 0; padding: 0 16px; line-height: 38px; }
+.btn.danger { border-color: var(--warn); background: transparent; }
+button:focus-visible, .btn:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.chip { border-radius: 5px; letter-spacing: 0; padding: 2px 8px; background: var(--chip); }
+.chip.accent { background: var(--accent-soft); color: var(--accent-ink); }
+.chip.ex { border-radius: 5px; padding: 4px 10px; background: var(--panel); border-color: var(--line-2); }
+
+.search { border-color: var(--line); border-radius: 6px; margin-bottom: 12px; }
+.search::placeholder { color: var(--muted); opacity: 1; }
+details.node > summary, .leaf { border-radius: 6px; }
+details.node details.node, details.node > .leaf, details.node > .empty-leaf, .dir-new-row { border-left-width: 1px; }
+details.node > .leaf { border-radius: 0 6px 6px 0; }
+.leaf.sel, .leaf.sel:hover { background: #3a493c; color: #fff; }
+:root[data-theme="dark"] .leaf.sel, :root[data-theme="dark"] .leaf.sel:hover { background: #2d3a30; }
+.leaf.sel .sub, .leaf.sel .count { color: #cfd6cd; }
+details.node > .leaf.sel, .leaf.root.sel { border-left-color: transparent; box-shadow: inset 3px 0 var(--accent); }
+.leaf .more, summary .more { background: var(--hover); }
+
+.pane-head h1 { font-size: 29px; font-weight: 700; letter-spacing: -.4px; }
+.where { letter-spacing: 0; text-transform: none; font-size: 12px; font-weight: 500; margin-bottom: 14px; }
+.where + .desc { margin-top: -4px; }
+.desc { font-size: 14px; margin: 10px 0 24px; }
+.box, .output { background: var(--panel); border: 1px solid var(--line); border-radius: var(--round); box-shadow: var(--shade); padding: 22px 24px; }
+.box h3, .manage h3, .result-area h3 { font-size: 14px !important; letter-spacing: 0; text-transform: none; color: var(--ink); }
+.output th, .gtbl th { background: var(--card); }
+.code, pre.diff, .cmp-code { border: 1px solid var(--line); border-radius: 6px; }
+.field input, .field select, .params input, .params select, .dlg input:not([type=checkbox]), .dlg select, .move input, .move select, .audit-filter select, .audit-filter input { border-color: var(--line-2); border-radius: 6px; }
+.params input:focus, .params select:focus, .dlg input:not([type=checkbox]):focus, .dlg select:focus, .move input:focus, .move select:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
+.banner, .remind, .pg-warn, .app-ver, .footer-preview, .steps { border-radius: 6px; }
+.pg-opt, .pg-members { border-radius: 8px; }
+.pg-opt:has(input:checked) { background: var(--accent-soft); }
+.pg-req .v { border-radius: 6px; overflow: hidden; }
+.pg-req .v button { border-radius: 0; }
+.pg-view-head { background: var(--panel); min-height: 50px; }
+.welcome { max-width: 620px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--round); box-shadow: var(--shade); padding: 28px 32px; margin-top: 0; }
+.welcome h2 { margin-top: 0; font-size: 24px; font-weight: 700; }
+dialog.dlg { background: var(--panel); border-radius: 12px; }
+.menu { background: var(--panel); border-radius: 8px; padding: 6px; }
+.menu button { border-radius: 5px; padding: 8px 10px; }
+.menu button:hover { background: var(--hover); }
+.help-pop { border-radius: 8px; }
+.toast { border-radius: 7px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .25), 0 6px 20px rgba(0, 0, 0, .25); }
+.landing .lp-btn { border-radius: 6px; letter-spacing: 0; font-size: 13px; }
+.landing .lp-login, .landing .lp-card, .landing .lp-use, .landing .lp-faq { border-radius: var(--round); }
+
+/* Information about a page (a pane) and about an app (a window): the same framed list, names on the left. */
+.gtbl-wrap { border: 1px solid var(--line); border-radius: 8px; }
+.box table.gtbl, .dlg table.gtbl { background: var(--panel); line-height: 22px; }
+.gtbl th, .gtbl td { border: 0; border-top: 1px solid var(--line); padding: 10px 16px; }
+.gtbl thead th, .gtbl.kv tr:first-child > * { border-top: 0; }
+.gtbl thead th { color: var(--muted); font-size: 12px; }
+.gtbl tbody tr:hover td { background: var(--card); } .gtbl.kv tbody tr:hover td { background: none; }
+.gtbl.kv th { width: 136px; min-width: 104px; color: var(--muted); font-weight: 500; }
+.gtbl.kv td { color: var(--ink); } .gtbl-wrap > table.gtbl.kv { margin: 0; }
+.dlg .in > dl.kv { grid-template-columns: 116px minmax(0, 1fr); gap: 0; margin: 8px 0 16px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-size: 13px; line-height: 22px; }
+.dlg .in > dl.kv > * { padding: 10px 16px; border-top: 1px solid var(--line); }
+.dlg .in > dl.kv > dt { background: var(--card); font-weight: 500; } .dlg .in > dl.kv > dd { overflow-wrap: anywhere; word-break: normal; }
+.dlg .in > dl.kv > dt:first-of-type, .dlg .in > dl.kv > dd:first-of-type { border-top: 0; }
+.dlg .in > dl.kv .pg-apps li { border: 0; padding: 0; } .dlg .in > dl.kv .pg-apps li + li { margin-top: 6px; }
+#pg-about { position: relative; } #pg-about > h3 { line-height: 32px; margin-bottom: 14px; }
+#pg-about > .note { margin: 0; } #pg-about > .field + .note { margin-bottom: 14px; }
+#pg-about > .gtbl-wrap:not(:last-child) { margin-bottom: 12px; } #pg-about > .gtbl-wrap:has(+ [data-pge]) { margin-bottom: 0; }
+#pg-about > [data-pge="edit"] { position: absolute; top: 22px; right: 24px; height: 32px; min-height: 0; line-height: 30px; padding: 0 14px; }
+#pge-desc { border-radius: 6px; border-color: var(--line-2) !important; }
+#pg-usage h4 { margin: 20px 0 10px; } #pg-usage > .note:last-child { margin-bottom: 0; }
+#pg-usage .gtbl { table-layout: fixed; }
+/* Full grid: lines between the columns too. */
+.gtbl tr > * + *, .dlg .in > dl.kv > dd { border-left: 1px solid var(--line-2); }
+.gtbl tr > *, .dlg .in > dl.kv > * { border-top-color: var(--line-2); }
+.gtbl-wrap, .dlg .in > dl.kv { border-color: var(--line-2); }
+.pg-vers th, .pg-vers td, table.trash th, table.trash td, table.trash td.acts { border: 1px solid var(--line-2); padding: 8px 14px; }
+.pg-vers th, table.trash th { background: var(--card); color: var(--muted); font-size: 12px; font-weight: 600; }
+.pg-vers th:nth-child(1) { width: 44px; } .pg-vers input { margin: 0 auto; }
+.pg-vers, table.trash { background: var(--panel); }
+
+/* 授权: 提交审核, 去飞书提审批 and 保存 are one kind of button, on the same right edge. */
+.pg-warn:has(> [data-pg-review]) { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 0 0 0 12px; background: none; }
+.btn[data-pg-review], .pg-foot .btn.primary { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 144px; height: 40px; padding: 0; }
+.btn[data-pg-review] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn[data-pg-review]:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+/* Phones: the list and what is opened from it each fill the screen (above); here, sizes for a finger. */
+@media (max-width: 860px) {
+  header { height: 56px; padding: 0 16px; }
+  header .who { gap: 8px; }
+  #tree { padding: 14px 12px calc(32px + env(safe-area-inset-bottom)); }
+  #tree .leaf, #tree details.node > summary { min-height: 44px; }
+  #app.split #pane { padding: 16px 16px calc(48px + env(safe-area-inset-bottom)); }
+  /* A report fills what is left of the screen; as a block its frame was 150px high. */
+  #app.split.detail #pane.viewing { display: flex; }
+  .leaf .more, summary .more { width: 40px; height: 40px; line-height: 40px; background: none; }
+  .leaf:has(.more) { padding-right: 44px; } summary:has(.more) { padding-right: 48px !important; }
+  /* Under 16px iOS zooms the page in when a field is tapped. */
+  input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: 16px !important; }
+  .params { grid-template-columns: 1fr; }
+  .params input, .params select, .field input, .field select, .search { height: 44px; }
+  /* A field: its name on a line of its own, then the input with its ? beside it. */
+  .field { gap: 6px 10px; } .field label { padding-top: 0; flex: 0 0 100%; }
+  .field > input, .field > select { min-width: 0; max-width: none; flex: 1 1 0; }
+  .field > .field-main, .field > .examples { flex: 1 1 100%; }
+  .btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .back { min-height: 40px; flex: none; white-space: nowrap; }
+  .chip.ex { min-height: 36px; padding: 6px 12px; margin: 0 2px 8px 0; }
+  .gtbl th, .gtbl td { padding: 10px 12px; } .gtbl td:first-child { min-width: 80px; }
+  .gtbl.kv th { width: 92px; min-width: 92px; } .gtbl:has(th:nth-child(4)) { min-width: 480px !important; }
+  .dlg .in > dl.kv { grid-template-columns: 112px minmax(0, 1fr); } .dlg .in > dl.kv > * { padding: 10px 12px; }
+  .pg-warn:has(> [data-pg-review]) { flex-wrap: wrap; } .btn[data-pg-review], .pg-foot .btn.primary, .pg-act.btn { width: 100%; height: 44px; }
+  #pg-about > [data-pge="edit"] { top: 14px; right: 16px; height: 36px; }
+  table.audit { min-width: 720px; }
+  .tabs { overflow-x: auto; scrollbar-width: none; } .tabs button { flex: none; min-height: 44px; padding: 10px 14px; }
+  .box, .output { padding: 16px; }
+  .pane-head h1 { font-size: 23px; overflow-wrap: anywhere; }
+  .menu button { min-height: 44px; }
+  .dir-row { flex-wrap: wrap; }
+  .menu { max-width: calc(100vw - 16px); }
+  .kv { grid-template-columns: 92px minmax(0, 1fr); }
+  .welcome { padding: 20px; }
+}
+/* No pointer to hover with: a folder's ⋮ is always there, and its count beside it. */
+@media (hover: none) {
+  summary .more, .leaf .more { visibility: visible; background: none; }
+  summary:has(.more) { padding-right: 48px !important; }
+  summary:has(.more):hover .count, summary:has(.more.on) .count { visibility: visible; }
+}
 </style>
 </head>
 <body>
