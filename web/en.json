@@ -324,7 +324,7 @@
  "来自「{0}」": "from \"{0}\"",
  "引用的报表": "Embedded reports",
  "是否移除子报表的权限": "Remove access to the embedded reports too?",
- "你本次要移除的人员为 {0}，还能查看本报表引用的以下报表，请确认是否需移除。": "You are removing {0}, who can still open these reports embedded in this one. Please check whether to remove them there too.",
+ "你本次要移除的人员中，{0} 还能查看本报表引用的以下报表，请确认是否需移除。": "Of the people you are removing, {0} can still open these reports embedded in this one. Please check whether to remove them there too.",
  " 等": " and others",
  "引用的子报表": "Embedded report",
  "还能打开的人": "Can still open it",
