@@ -474,16 +474,23 @@ details.node > .leaf { border-radius: 0 6px 6px 0; }
 .leaf.sel, .leaf.sel:hover { background: #3a493c; color: #fff; }
 :root[data-theme="dark"] .leaf.sel, :root[data-theme="dark"] .leaf.sel:hover { background: #2d3a30; }
 .leaf.sel .sub, .leaf.sel .count { color: #cfd6cd; }
+/* A label on the chosen row: lighter than the row, which has the colour labels have elsewhere in the list. */
+.leaf.sel { --chip: #54675a; } :root[data-theme="dark"] .leaf.sel { --chip: #46554a; }
 details.node > .leaf.sel, .leaf.root.sel { border-left-color: transparent; box-shadow: inset 3px 0 var(--accent); }
 .leaf .more, summary .more { background: var(--hover); }
 
 .pane-head h1 { font-size: 29px; font-weight: 700; letter-spacing: -.4px; }
+/* Labels beside a title stand on the page's grey, not on a white card: a shade darker there. */
+:root:not([data-theme="dark"]) .pane-head { --chip: #e4e3dc; --accent-soft: #f3e2c4; --warn: #c4281c; }
 .where { letter-spacing: 0; text-transform: none; font-size: 12px; font-weight: 500; margin-bottom: 14px; }
 .where + .desc { margin-top: -4px; }
 .desc { font-size: 14px; margin: 10px 0 24px; }
 .box, .output { background: var(--panel); border: 1px solid var(--line); border-radius: var(--round); box-shadow: var(--shade); padding: 22px 24px; }
 .box h3, .manage h3, .result-area h3 { font-size: 14px !important; letter-spacing: 0; text-transform: none; color: var(--ink); }
 .output th, .gtbl th { background: var(--card); }
+/* Chinese may break after any character, so narrow columns became one character wide: the table scrolls sideways instead. */
+.output table:not(.audit) :is(th, td) { word-break: keep-all; } .output table:not(.audit) :is(th, td.num) { white-space: nowrap; }
+.output > :first-child, .output > div:first-child > :first-child:not(.chart) { margin-top: 0; }
 .code, pre.diff, .cmp-code { border: 1px solid var(--line); border-radius: 6px; }
 .field input, .field select, .params input, .params select, .dlg input:not([type=checkbox]), .dlg select, .move input, .move select, .audit-filter select, .audit-filter input { border-color: var(--line-2); border-radius: 6px; }
 .params input:focus, .params select:focus, .dlg input:not([type=checkbox]):focus, .dlg select:focus, .move input:focus, .move select:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
