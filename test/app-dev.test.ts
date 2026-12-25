@@ -154,6 +154,7 @@ test('开发版: an app with nothing live works for its creator alone, in chat, 
     const b = await t.save('新应用', 'print("新 v2")', { network: true });
     assert.equal(store.getCommand(b.id)!.line, store.getCommand(a.id)!.line);
     // Taken offline, its 开发版 goes too.
+    for (const p of store.listPages()) env.amber.bot.pages.remove(p.id, bob.unionId, false);   // an app goes offline after the pages that use it
     await env.amber.bot.retire(a.id, { unionId: bob.unionId }, 'bob');
     assert.deepEqual([st(a.id), st(b.id)], ['retired', 'rejected']);
   } finally { await env.close(); }

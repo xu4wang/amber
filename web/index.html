@@ -212,6 +212,7 @@ details.node > .empty-leaf { padding: 6px 8px 6px 20px; }
 .leaf.root svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; }
 .leaf.root .count { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 12px; }
 .tbl { overflow-x: auto; }
+.dlg .in > .pg-apps { margin: 0 0 12px; }
 table.trash { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.trash th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; }
 table.trash th, table.trash td { padding: 12px 12px 12px 0; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
@@ -943,11 +944,14 @@ async function appDo(key, op) {
     const url = `${location.origin}/#${encodeURIComponent(key)}`;
     return await copyText(url) ? toast(tr`链接已复制`) : prompt(tr`复制这个链接`, url);
   }
+  const pagesOf = () => fetch(`${api}/pages?scope=${encodeURIComponent(scope)}`).then(r => r.json()).then(r => r.ok ? r.pages : null).catch(() => null);
+  const pageList = l => `<ul class="pg-apps">${l.map(p => `<li>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : esc(p.title)}${p.owner ? ` <span class="note">${tr`创建人 ${esc(p.owner)}`}</span>` : ''}</li>`).join('')}</ul>`;
   if (op === 'info') {
     const store = [c.listed ? (c.listed.status === 'delisted' ? tr`已从 Amber Store 下架` : tr`已上架，以后审核通过的新版本会成为 Store 里的新版本`) : '', c.installed ? tr`从 Amber Store 安装：「${esc(c.installed.name)}」第 ${esc(c.installed.version)} 版` : '', c.listing ? tr`上架申请正在审核中` : ''].filter(Boolean);
     const d = dialog(tr`应用信息`, `<dl class="kv"><dt>${tr`名称`}</dt><dd>${esc(c.name)}</dd><dt>${tr`说明`}</dt><dd style="white-space:pre-wrap">${esc(c.description) || '—'}</dd><dt>${tr`创建人`}</dt><dd data-owner>${c.mine ? tr`你` : '……'}</dd>
-      <dt>${tr`所在位置`}</dt><dd>${esc(scopeName(scope))}${c.folder ? ' / ' + esc(c.folder) : ''}</dd><dt>${tr`当前版本`}</dt><dd>${c.dev ? tr`开发版` : tr`第 ${esc(c.version)} 版`}</dd><dt>${tr`应用编号`}</dt><dd>${esc(c.id)}</dd>${store.length ? `<dt>Amber Store</dt><dd>${store.join('<br>')}</dd>` : ''}</dl>
+      <dt>${tr`所在位置`}</dt><dd>${esc(scopeName(scope))}${c.folder ? ' / ' + esc(c.folder) : ''}</dd><dt>${tr`当前版本`}</dt><dd>${c.dev ? tr`开发版` : tr`第 ${esc(c.version)} 版`}</dd><dt>${tr`应用编号`}</dt><dd>${esc(c.id)}</dd>${c.dev ? '' : `<dt>${tr`使用它的页面`}</dt><dd data-pages>……</dd>`}${store.length ? `<dt>Amber Store</dt><dd>${store.join('<br>')}</dd>` : ''}</dl>
       ${c.canManage && !c.dev ? `<p class="note">${tr`要修改这个应用，跟你的 agent 说改什么，它会提交新版本，审核通过后自动替换。`}</p>` : ''}`);
+    if (!c.dev) pagesOf().then(l => { d.querySelector('[data-pages]').innerHTML = !l ? tr`读取失败` : l.length ? pageList(l) : tr`没有`; });
     if (!c.mine) { const x = await fetch(`${api}/source?scope=${encodeURIComponent(scope)}`).then(r => r.json()).catch(() => ({})); d.querySelector('[data-owner]').textContent = x.owner || '—'; }
     return;
   }
@@ -1018,6 +1022,9 @@ async function appDo(key, op) {
     });
   }
   if (op === 'retire') {
+    const using = await pagesOf();
+    if (!using) return alert(tr`读取使用这个应用的页面失败，请稍后再试`);
+    if (using.length) return dialog(tr`还不能下线「${c.name}」`, `<p>${tr`这些页面还在使用它，下线后页面会查不出数据：`}</p>${pageList(using)}<p class="note">${tr`请先删除这些页面，或让你的 agent 改成不用这个应用，然后再下线。别人的页面请联系它的创建人或管理员。`}</p>`);
     const listed = c.listed && c.listed.status === 'listed';   // an app's original: it can stay in the Store (no more new versions), or go too
     return dialog(tr`下线「${c.name}」？`, `<p>${tr`下线后不能再执行，它的定时任务会暂停，密钥会删除。应用和配置在回收站里保留 30 天，期间可以恢复。`}</p>${listed ? `<label class="tick"><input type="checkbox" data-delist> ${tr`同时从 Amber Store 下架`}</label><p class="note">${tr`不下架时，别人照常可以安装，但不会再有新版本。`}</p>` : ''}`, tr`下线`, async d => {
       const r = await ask(`${api}/retire`, { scope, confirm: true, delist: !!d.querySelector('[data-delist]')?.checked });

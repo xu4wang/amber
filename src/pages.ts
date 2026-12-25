@@ -275,6 +275,11 @@ export class PageService {
     return this.store.listPages().some(p => p.apps.some(a => !a.global && a.chatId === c.chatId && a.line === c.line) && this.inUse(p));
   }
 
+  /** The published pages that call this app now. A 开发版 does not count: nobody else depends on it yet. */
+  usedBy(c: CommandRow): PageRow[] {
+    return this.store.listPages().filter(p => p.status === 'active' && p.apps.some(a => this.liveApp(a)?.id === c.id) && (c.global || c.ownerUnionId === p.ownerUnionId));
+  }
+
   /** The apps a page names, bound as this person: their own apps in the page's chat (their 开发版 when nothing is live), or global ones. */
   private bind(p: PageRow, who: Pick<Caller, 'unionId' | 'openId'>, names: string[]): { bound: PageApp[]; missing: string[] } {
     const caller: Caller = { unionId: who.unionId, openId: who.openId, chatId: p.chatId, chatType: p.chatType, channel: 'web' };

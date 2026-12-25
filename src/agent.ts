@@ -29,6 +29,8 @@ export interface Deps {
   signer: Signer;
   /** Take a command offline (checks creator/admin, pauses its schedules). */
   retire(cmdId: string, actor: { unionId: string }, byLabel: string): Promise<{ name: string; schedules: number }>;
+  /** How many published pages call this app: it cannot go offline before them. */
+  pagesUsing?(c: CommandRow): number;
   nameOf(unionId: string): Promise<string | undefined>;
   /** Group members a real run's result may @ (#1); undefined in private chats, without `@` in the output, or when unknown. */
   mentionsFor(chatId: string, chatType: ScopeType, blocks: Block[]): Promise<Mentions | undefined>;
@@ -240,6 +242,8 @@ export class AgentGate {
     if (kind === 'scope_global' && cmd.global) throw new AmberError('not_needed', `「${cmd.name}」已经是全局应用`);
     if (kind === 'scope_local' && !cmd.global) throw new AmberError('not_needed', `「${cmd.name}」本来就只在创建处可用`);
     if (kind === 'scope_global' && this.store.listActiveGlobal().some(g => g.name === cmd.name && g.id !== cmd.id)) throw new AmberError('conflict', `已经有一个全局应用叫「${cmd.name}」，不能重名`);
+    const using = kind === 'retire' ? this.deps.pagesUsing?.(cmd) ?? 0 : 0;
+    if (using) throw new AmberError('in_use', `不能下线「${cmd.name}」：有 ${using} 个页面还在使用它。请先删除这些页面，或让页面不再使用它。是哪些页面，创建人可以在网站的「应用信息」里看`);
     const schedules = kind === 'retire' ? this.store.schedulesOfCommand(cmd.id).length : 0;
     const req = await this.post(ctx, kind, cmd, {}, { schedules });
     const who = kind === 'retire' ? '应用的创建人（或管理员）' : '管理员';

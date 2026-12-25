@@ -4,7 +4,7 @@ import { PageRequests, requestFormUrl } from './page-requests.ts';
 import { TriggerService } from './triggers.ts';
 import { emitEvent, appEvent } from './events.ts';
 import { randomUUID } from 'node:crypto';
-import type { Store, CommandRow, ScopeType } from './db.ts';
+import type { Store, CommandRow, PageRow, ScopeType } from './db.ts';
 import type { Caller, Block } from './engine.ts';
 import { ENV_NOT_GLOBAL, SELF_USE_ONLY, visibleCommands, findVisible, findManageable, findUsable, devOnly, devRunnable, shownName, runCommand, AmberError, secretVault, lineOf, dropOrphanSettings, runParams } from './engine.ts';
 import { TrashService, binApp } from './trash.ts';
@@ -120,6 +120,7 @@ export class AmberBot {
       isMember: (chatId, u) => this.isMember(chatId, u),
       signer: this.signer,
       retire: (id, actor, by) => this.retire(id, actor, by),
+      pagesUsing: c => this.pages.usedBy(c).length,
       nameOf: u => this.nameOf(u),
       mentionsFor: (chatId, chatType, blocks) => this.mentionsFor(chatId, chatType, blocks),
       chatName: chatId => this.chatName(chatId),
@@ -170,6 +171,9 @@ export class AmberBot {
     const c = this.store.getCommand(cmdId);
     if (!c || c.status !== 'active') throw new AmberError('not_found', '应用不存在或已下线');
     if (c.ownerUnionId !== actor.unionId && !this.isAdmin(actor.unionId)) throw new AmberError('forbidden', '只有应用的创建人或管理员可以下线');
+    // An app that pages call stays, whoever asks: they would stop working.
+    const pages = this.pages.usedBy(c);
+    if (pages.length) throw new AmberError('in_use', this.inUseText(c, pages));
     // Check before anything changes: delisting is for the app's maintainer or an admin (#4).
     const app = this.apps.appOfOriginal(c);
     const delist = !!opts.delist && app?.status === 'listed';
@@ -184,6 +188,11 @@ export class AmberBot {
     // An app's original (#4): by default the app stays in the Store (no more new versions); or it goes too.
     if (delist) { this.apps.delist(app!.id, actor.unionId); return { name: c.name, schedules, delisted: true }; }
     return { name: c.name, schedules };
+  }
+
+  private inUseText(c: CommandRow, pages: PageRow[]): string {
+    const names = pages.slice(0, 5).map(p => `「${this.pages.label(p)}」`).join('、');
+    return `不能下线「${c.name}」：${names}${pages.length > 5 ? `等 ${pages.length} 个页面` : `这 ${pages.length} 个页面`}还在使用它。请先删除这些页面，或让页面不再使用它`;
   }
 
   isAdminPublic(unionId: string): boolean { return this.isAdmin(unionId); }
@@ -789,6 +798,9 @@ export class AmberBot {
         const cmd = findManageable(this.store, caller, parts[1], this.isAdmin(caller.unionId));
         // Check the permission now so nobody gets a confirmation they cannot use (D44).
         if (cmd.ownerUnionId !== caller.unionId && !this.isAdmin(caller.unionId)) throw new AmberError('forbidden', '只有应用的创建人或管理员可以下线');
+        const pages = this.pages.usedBy(cmd);
+        // The whole chat reads this card: which pages they are is on the website.
+        if (pages.length) throw new AmberError('in_use', `不能下线「${cmd.name}」：有 ${pages.length} 个页面还在使用它。请先删除这些页面，或让页面不再使用它。是哪些页面，在网站的「应用信息」里看`);
         const schedules = this.store.schedulesOfCommand(cmd.id).length;
         await this.replyCard(msg.message_id, inThread, retireConfirmCard(cmd, schedules, caller.unionId, Date.now(), this.apps.appOfOriginal(cmd)?.status === 'listed'));
       } catch (e) {
