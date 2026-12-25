@@ -354,7 +354,7 @@ export function requestCard(o: {
   } else if (o.kind === 'retire') {
     title = `请确认下线应用：${o.cmd.name}`;
     ok = '确认下线';
-    els.push({ tag: 'markdown', content: `**${by}** 请求下线应用「**${name}**」（${o.cmd.id}）。下线后任何人都不能再执行它，不需要审核，也不能撤销。${o.schedules ? `\n它的 **${o.schedules}** 个定时任务会暂停，并私聊通知各自的创建人。` : ''}` });
+    els.push({ tag: 'markdown', content: `**${by}** 请求下线应用「**${name}**」（${o.cmd.id}）。下线后任何人都不能再执行它，不需要审核；密钥会删除，应用和配置在网站的「回收站」里保留 30 天，期间可以恢复。${o.schedules ? `\n它的 **${o.schedules}** 个定时任务会暂停，并私聊通知各自的创建人。` : ''}` });
     els.push({ tag: 'markdown', content: '<font color="grey">只有应用的创建人或管理员可以确认。</font>' });
   } else if (o.kind === 'scope_global' || o.kind === 'scope_local') {
     const g = o.kind === 'scope_global';
@@ -438,7 +438,7 @@ export function agentReadDoneCard(o: { name: string; clickerOpenId?: string; mac
 export function retireConfirmCard(c: CommandRow, schedules: number, requester: string, issuedAt: number, listed = false): object {
   const v = { c: c.id, h: c.specHash, u: requester, t: String(issuedAt) };
   return shell('Amber · 确认下线', 'red', [
-    { tag: 'markdown', content: `确定下线「${sanitizeMarkdown(c.name, 80)}」？\n\n下线后这个应用不能再执行${schedules ? `，它的 **${schedules} 个定时任务**会暂停并通知创建人` : ''}。下线不能撤销，需要时只能重新提交、审核。${listed ? '\n\n它已上架到 Amber Store：下线后应用仍留在 Store（别人照常可以安装，但不会再有新版本）。要同时下架，请到网站上下线。' : ''}\n<font color="grey">只有发起下线的人能确认，5 分钟内有效。</font>` },
+    { tag: 'markdown', content: `确定下线「${sanitizeMarkdown(c.name, 80)}」？\n\n下线后这个应用不能再执行${schedules ? `，它的 **${schedules} 个定时任务**会暂停并通知创建人` : ''}。它的密钥会删除，应用和配置在网站的「回收站」里保留 30 天，期间可以恢复。${listed ? '\n\n它已上架到 Amber Store：下线后应用仍留在 Store（别人照常可以安装，但不会再有新版本）。要同时下架，请到网站上下线。' : ''}\n<font color="grey">只有发起下线的人能确认，5 分钟内有效。</font>` },
     { tag: 'column_set', columns: [
       { tag: 'column', width: 'auto', elements: [btn('确认下线', { a: 'retire_ok', ...v }, 'danger')] },
       { tag: 'column', width: 'auto', elements: [btn('取消', { a: 'retire_no', ...v })] },

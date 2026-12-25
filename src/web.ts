@@ -25,6 +25,7 @@ import { showFingerprint } from './exec-proto.ts';
 import { describeRule, formatAt, defaultTz, timezones } from './schedule-rule.ts';
 import { CARD_FOOTER_KEY, CARD_FOOTER_MAX, DEFAULT_CARD_FOOTER, cleanFooter } from './cards.ts';
 import { getLimits, saveLimits, timeoutLabel, DEFAULT_LIMITS, TIMEOUT_BOUNDS, CONCURRENCY_BOUNDS, getLocalAllowHosts, getGlobalAllowHosts, saveAllowHosts, checkAllowHosts, FEISHU_HOSTS, SLOTS } from './limits.ts';
+import { TRASH_KEEP_MS, type TrashService } from './trash.ts';
 import { normFolder, movedPath, appFolderKey, pageFolderKey, CENTER, p2pDirs, allDirs, moveTree, mayRemove } from './folder.ts';
 
 export const LOGIN_TTL_MS = 5 * 60_000;
@@ -70,6 +71,8 @@ export interface WebDeps {
   runWaitMs?: number;
   /** Triggers (triggers.ts): the logged-in person's own. */
   triggers?: TriggerService;
+  /** The recycle bin (trash.ts). */
+  trash?: TrashService;
   chatBots?(chatId: string): Promise<{ openId: string; name: string }[]>;
   /** Page apps (pages.ts) and the separate origin their files are served from. */
   pages?: PageService;
@@ -564,6 +567,11 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           deps.triggers.change(m[1], who.unionId, m[2] as 'pause' | 'resume' | 'delete');
           return json(res, 200, { ok: true });
         }
+        if (deps.trash && (m = /^\/web\/api\/trash\/(app|page)\/([A-Za-z0-9-]{1,40})\/(restore|purge)$/.exec(url.pathname))) {
+          if (m[3] === 'restore') return json(res, 200, { ok: true, ...await deps.trash.restore(m[1], m[2], who.unionId) });
+          if (body.confirm !== true) throw new AmberError('needs_confirm', '请确认后再彻底删除');
+          return json(res, 200, { ok: true, ...deps.trash.purge(m[1], m[2], who.unionId) });
+        }
         if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|review|delete|folder|center|publish|rollback|edit)$/.exec(url.pathname))) {
           const id = m[1];
           if (m[2] === 'access') { const { page: p, submitted } = await deps.pages.setAccess(id, { unionId: who.unionId, openId: who.openId ?? undefined }, body.access, body.members, body.submit === true); return json(res, 200, { ok: true, access: p.access, members: p.members, submitted }); }
@@ -1049,6 +1057,9 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
     },
     groups,
     global: store.listActiveGlobal().map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps, deps.flow)),
+    trash: await Promise.all((deps.trash?.list(unionId) ?? []).map(async t => ({ kind: t.kind, id: t.id, name: t.name, at: t.at, until: t.at + TRASH_KEEP_MS, may: deps.trash!.may(t, unionId),
+      place: t.chatType === 'p2p' ? null : (await deps.chatName(t.chatId)) ?? t.chatId, folder: t.data.center || t.data.folder || '', center: !!t.data.center,
+      owner: t.ownerUnionId === unionId ? null : (await deps.nameOf(t.ownerUnionId).catch(() => undefined)) ?? t.ownerUnionId, by: t.by === unionId ? null : (await deps.nameOf(t.by).catch(() => undefined)) ?? t.by }))),
     membershipUnknown,
     me: unionId,
     isAdmin: deps.isAdmin(unionId),

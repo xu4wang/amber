@@ -27,6 +27,7 @@
 //     them as themselves; apps that use secrets run only for the owner (a viewer would otherwise use the owner's
 //     credentials).
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { binPage } from './trash.ts';
 import { mkdirSync, writeFileSync, renameSync, rmSync, readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, extname, relative } from 'node:path';
 import type { Store, PageRow, PageApp, PageAccess, PagePending, PageRelease, PageVersion, PageDev, CommandRow, ScopeType } from './db.ts';
@@ -1014,11 +1015,19 @@ export class PageService {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
     if (!this.canManage(p, actor, isAdmin)) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以删除' : '只有页面的创建人或管理员可以删除');
+    const bin = p.status === 'active';   // one never published has nothing to come back to
+    if (bin) binPage(this.store, p, this.label(p), actor);
     this.store.updatePage(id, { status: 'deleted', pending: null, dev: null, history: [], release: null });
     this.store.setFolder(p.chatId, pageFolderKey(id), '');
     this.store.setFolder(CENTER, pageFolderKey(id), '');
-    rmSync(join(this.root, id), { recursive: true, force: true });
+    if (!bin) rmSync(join(this.root, id), { recursive: true, force: true });
     this.store.audit(actor, 'page.delete', { id, name: p.name });
+  }
+  /** Out of the recycle bin (trash.ts): back on the website, or gone for good. */
+  restored(id: string): void { this.prune(id); }
+  erase(id: string): void {
+    if (this.store.getPage(id)?.status !== 'deleted') return;
+    rmSync(join(this.root, id), { recursive: true, force: true });
   }
 
   // ---------- content links: the shell (Amber's origin) frames the page from the page origin
