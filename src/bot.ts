@@ -557,14 +557,15 @@ export class AmberBot {
 
   private async fetchRoster(chatId: string): Promise<Roster | undefined> {
     const ids = new Set<string>();
-    let pageToken: string | undefined, whole = false;
+    let pageToken: string | undefined, whole = false, missing = false;
     try {
       for (let i = 0; i < 50; i++) {
         const r = await this.client.request({ method: 'GET', url: `/open-apis/im/v1/chats/${chatId}/members`, params: { member_id_type: 'union_id', page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) } }) as any;
         // An error, or no list at all, is not an empty group.
         if (r?.code || !r?.data || (i === 0 && !Array.isArray(r.data.items))) { log('member check unavailable', chatId, r?.code ?? 'no list'); return undefined; }
+        if (!Array.isArray(r.data.items)) missing = true;
         for (const m of r.data.items ?? []) if (m.member_id) ids.add(m.member_id);
-        if (!r.data.has_more) { whole = Array.isArray(r.data.items); break; }
+        if (!r.data.has_more) { whole = !missing; break; }
         pageToken = r.data.page_token;
       }
     } catch (e: any) {

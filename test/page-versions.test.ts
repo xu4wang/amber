@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { diffFile, diffLines } from '../src/textdiff.ts';
-import { activate, script, GROUP } from './env.ts';
+import { activate, script, GROUP, listVersion } from './env.ts';
 import { setup } from './page-env.ts';
 
 test('page versions: a shared page is updated through a 开发版', async () => {
@@ -26,7 +26,7 @@ test('page versions: a shared page is updated through a 开发版', async () => 
     assert.equal((await open(bobC, url)).data.draft, null);
 
     // Shared: an upload changes nothing for the others, not even with a new app, and sends no card.
-    assert.equal((await post(bobC, `${api}/access`, { access: 'group' })).body.ok, true);
+    assert.equal((await post(bobC, `${api}/access`, { version: listVersion(env, `${api}/access`), access: 'group' })).body.ok, true);
     const cards = fake.sent.length, updatedAt = p().updatedAt;
     let r = await publish('v3', { title: '新看板', apps: ['查数', '新应用', '写数'] });
     assert.equal(r.status, 'dev_saved');
@@ -156,7 +156,7 @@ test('page info: the display name and description are edited on the website', as
     await confirm();
     const id = env.amber.store.pageByName(GROUP, 'report')!.id, api = `/web/api/pages/${id}`;
     const bobC = await login(bob), carolC = await login(carol);
-    await post(bobC, `${api}/access`, { access: 'group' });
+    await post(bobC, `${api}/access`, { version: listVersion(env, `${api}/access`), access: 'group' });
     const row = async (c: string) => JSON.parse((await get(c, '/web/api/overview')).text).groups.find((g: any) => g.chatId === GROUP).pages[0];
     assert.equal((await post(carolC, `${api}/edit`, { title: '我来改' })).status, 403);
     assert.equal((await post(bobC, `${api}/edit`, { title: '长'.repeat(41) })).status, 400);

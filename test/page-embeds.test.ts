@@ -2,7 +2,7 @@
 // and each open checks the viewer may open every embedded page (others get a notice); embedded pages call their own apps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeEnv, activate, script, urlButton, button, GROUP } from './env.ts';
+import { makeEnv, activate, script, urlButton, button, GROUP, listVersion } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
 import { checkFiles, embedsOf, embeddableOf } from '../src/pages.ts';
 
@@ -90,7 +90,7 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     assert.deepEqual(await inside(bobC), [['trade', `/p/${trade.id}/`, ['订单数']]]);
     assert.equal(await inside(carolC), 404, 'not for people who cannot open the host');
 
-    assert.equal((await post(bobC, `/web/api/pages/${host.id}/access`, { access: 'group' })).body.ok, true);
+    assert.equal((await post(bobC, `/web/api/pages/${host.id}/access`, { version: listVersion(env, `/web/api/pages/${host.id}/access`), access: 'group' })).body.ok, true);
     assert.deepEqual(await inside(carolC), [['trade', null, []]], 'only the name of an embedded page they may not open');
     const theirs = await shellData(carolC, host.id);
     assert.equal(theirs.embeds.orders.denied, 'forbidden');
@@ -99,14 +99,14 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     assert.equal((await post(carolC, `/web/api/pages/${trade.id}/run`, { app: '订单数', args: {} })).status, 403);
 
     // Shared with carol: the embedded page runs its own apps as her.
-    assert.equal((await post(bobC, `/web/api/pages/${trade.id}/access`, { access: 'group' })).body.ok, true);
+    assert.equal((await post(bobC, `/web/api/pages/${trade.id}/access`, { version: listVersion(env, `/web/api/pages/${trade.id}/access`), access: 'group' })).body.ok, true);
     assert.ok((await shellData(carolC, host.id)).embeds.orders.src);
     assert.deepEqual(await inside(carolC), [['trade', `/p/${trade.id}/`, ['订单数']]]);
     const run = await post(carolC, `/web/api/pages/${trade.id}/run`, { app: '订单数', args: {} });
     assert.deepEqual(run.body.json, { who: carol.unionId });
 
     // Taking people off the host: they may still open the embedded page, which is said before anything changes.
-    const off = (body: object) => post(bobC, `/web/api/pages/${host.id}/access`, body).then(r => r.body), hostNow = () => env.amber.store.getPage(host.id)!;
+    const off = (body: object) => post(bobC, `/web/api/pages/${host.id}/access`, { version: listVersion(env, `${host.id}/access`), ...body }).then(r => r.body), hostNow = () => env.amber.store.getPage(host.id)!;
     const first = await off({ access: 'owner' });
     assert.equal(first.error, 'still_open');
     assert.deepEqual(first.pages.map((x: any) => [x.title, x.people.sort()]), [['trade', [alice.name, carol.name]]], 'the whole group had it (its creator is not listed)');
@@ -115,7 +115,7 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     env.amber.store.updatePage(trade.id, { access: 'people', members: [carol.unionId] });
     assert.equal((await off({ access: 'people', members: [carol.unionId] })).ok, true, 'alice cannot open the embedded page: nothing to say');
     assert.deepEqual((await off({ access: 'owner' })).pages.map((x: any) => x.people), [[carol.name]]);
-    assert.equal((await post(carolC, `/web/api/pages/${host.id}/access`, { access: 'owner' })).status, 403, 'others learn nothing');
+    assert.equal((await post(carolC, `/web/api/pages/${host.id}/access`, { version: listVersion(env, `/web/api/pages/${host.id}/access`), access: 'owner' })).status, 403, 'others learn nothing');
     const set = (p: { id: string }, x: object) => env.amber.store.updatePage(p.id, x), P = (...u: any[]) => ({ access: 'people' as const, members: u.map(x => x.unionId) });
     const ownedBy = (u: any) => (env.amber.store as any).db.prepare('UPDATE pages SET owner_union_id = ? WHERE id = ?').run(u.unionId, trade.id);
     const shown = await off({ access: 'owner' });
@@ -165,9 +165,11 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     }
     // Feishu answering with an error instead of a list: not an empty group.
     const client = (env.amber.bot as any).client, request = client.request;
-    for (const answer of [{ code: 99991400, msg: 'busy' }, { code: 0, data: {} }]) {
+    const some = [{ member_id: bob.unionId }], gap = [{ code: 0, data: { items: some, has_more: true, page_token: '2' } }, { code: 0, data: { has_more: true, page_token: '3' } }, { code: 0, data: { items: some, has_more: false } }];
+    for (const answer of [[{ code: 99991400, msg: 'busy' }], [{ code: 0, data: {} }], gap]) {
+      let at = 0;
       set(host, { access: 'group', members: [] }); cache.clear();
-      client.request = async (o: any) => /\/members$/.test(o.url) ? answer : request.call(client, o);
+      client.request = async (o: any) => /\/members$/.test(o.url) ? answer[Math.min(at++, answer.length - 1)] : request.call(client, o);
       const u = await off({ access: 'owner' });
       client.request = request; cache.clear();
       assert.deepEqual([u.error, u.unchecked, hostNow().access], ['still_open', true, 'group'], JSON.stringify(answer));
@@ -212,6 +214,7 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     set(host, P(carol, alice));
     assert.equal((await off({ access: 'owner', version: seenAt })).error, 'conflict');
     assert.equal(hostNow().members.length, 2);
+    assert.equal((await off({ access: 'owner', version: undefined })).error, 'conflict', 'open since before lists had versions');
     assert.equal((await off({ access: 'people', members: [alice.unionId], version: env.amber.bot.pages.accessVersion(hostNow()) })).ok, true);
     env.amber.store.updatePage(host.id, { access: 'people', members: [carol.unionId] });
     env.amber.store.updatePage(trade.id, { access: 'owner', members: [] });
@@ -224,7 +227,7 @@ test('page embeds: confirm, per-viewer access, embedded pages call their own app
     assert.deepEqual((await viaHost(carolC, host.id)).back, { url: `/p/${host.id}/`, name: 'overview' });
     assert.equal((await viaHost(carolC, trade.id)).back, null, 'not back to itself');
     assert.equal((await viaHost(carolC, 'zzzz')).back, null);
-    assert.equal((await post(bobC, `/web/api/pages/${host.id}/access`, { access: 'owner', confirmed: (await off({ access: 'owner' })).confirm })).body.ok, true);
+    assert.equal((await post(bobC, `/web/api/pages/${host.id}/access`, { version: listVersion(env, `/web/api/pages/${host.id}/access`), access: 'owner', confirmed: (await off({ access: 'owner' })).confirm })).body.ok, true);
     assert.equal((await viaHost(carolC, host.id)).back, null, 'no way back to a page they may not open');
 
     // The embedded page withdraws: the host shows a notice instead.

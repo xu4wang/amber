@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { activate, button, script, GROUP } from './env.ts';
+import { activate, button, script, GROUP, listVersion } from './env.ts';
 import { setup } from './page-env.ts';
 
 const scope = `group:${GROUP}`;
@@ -17,7 +17,7 @@ test('page: 开发版s are kept, compared and gone back to; others see nothing o
     await publish('v1'); await confirm();
     const id = env.amber.store.pageByName(GROUP, 'report')!.id, url = `/p/${id}/`, api = `/web/api/pages/${id}`;
     const bobC = await login(bob), carolC = await login(carol);
-    await post(bobC, `${api}/access`, { access: 'group' });
+    await post(bobC, `${api}/access`, { version: listVersion(env, `${api}/access`), access: 'group' });
     const vers = async () => JSON.parse((await get(bobC, `${api}/versions`)).text);
     const devs = async () => (await vers()).devs.map((d: any) => [d.no, d.current, d.published ?? null]);
     assert.deepEqual(await devs(), []);
@@ -63,7 +63,7 @@ test('page: a 开发版 from before they were numbered is the first', async () =
   try {
     await publish('v1'); await confirm();
     const id = env.amber.store.pageByName(GROUP, 'report')!.id, api = `/web/api/pages/${id}`, bobC = await login(bob);
-    await post(bobC, `${api}/access`, { access: 'group' });
+    await post(bobC, `${api}/access`, { version: listVersion(env, `${api}/access`), access: 'group' });
     await publish('a');
     const { n, hash, ...old } = env.amber.store.getPage(id)!.dev!;
     (env.amber.store as any).db.prepare('UPDATE pages SET dev_json = ?, devs_json = NULL WHERE id = ?').run(JSON.stringify(old), id);
@@ -85,7 +85,7 @@ async function app() {
   const v1 = await activate(env, { chatId: GROUP, chatType: 'group', name: '数', params: [], script: script('print("一")'), options: {} }, bob);
   await s.publish('p', { apps: ['数'] }); await s.confirm();
   const pg = `/web/api/pages/${store.pageByName(GROUP, 'report')!.id}`, bobC = await s.login(bob), carolC = await s.login(s.carol);
-  await s.post(bobC, `${pg}/access`, { access: 'group' });   // others use it now
+  await s.post(bobC, `${pg}/access`, { version: listVersion(env, `${pg}/access`), access: 'group' });   // others use it now
   const vers = async (id = v1) => JSON.parse((await s.get(bobC, `/web/api/commands/${id}/versions?scope=${scope}`)).text);
   const back = (dev: number, id = v1, c = bobC) => s.post(c, `/web/api/commands/${id}/rollback`, { scope, dev });
   const run = async (dev: boolean, c = bobC) => (await s.post(c, `${pg}/run`, { app: '数', dev })).body.markdown;

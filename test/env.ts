@@ -73,6 +73,8 @@ export function urlButton(card: any): string | undefined {
   return m?.[1];
 }
 
+/** What the website sends along when it saves who may open a page: the version of the list it shows. */
+export const listVersion = (env: Env, path: string) => env.amber.bot.pages.accessVersion(env.amber.store.getPage(/([0-9a-f]{8})\/access$/.exec(path)![1])!);
 export async function makeEnv(over: Partial<AmberConfig> = {}, extra: { larkOAuth?: LarkOAuth } = {}): Promise<Env> {
   const dir = mkdtempSync(join(tmpdir(), 'amber-test-'));
   const fake = new FakeFeishu();

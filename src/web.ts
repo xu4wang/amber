@@ -599,7 +599,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           const id = m[1];
           if (m[2] === 'access') {
             const { page: p, submitted, still } = await deps.pages.setAccess(id, { unionId: who.unionId, openId: who.openId ?? undefined }, body.access, body.members,
-              { submit: body.submit === true, confirmed: typeof body.confirmed === 'string' ? body.confirmed : undefined, version: typeof body.version === 'string' ? body.version : undefined });
+              { submit: body.submit === true, confirmed: typeof body.confirmed === 'string' ? body.confirmed : undefined, version: String(body.version ?? '') });   // none: a page open since before there was one
             if (!still) return json(res, 200, { ok: true, access: p.access, members: p.members, submitted });
             // Not saved yet: people taken off may still open pages shown inside. Sent again with the token, it is.
             const SHOWN = 20;

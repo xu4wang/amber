@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { makeEnv, activate, script, urlButton, button, GROUP, claimsService, callForClaims } from './env.ts';
+import { makeEnv, activate, script, urlButton, button, GROUP, claimsService, callForClaims, listVersion } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
 import { checkFiles, appsOf, outputBlocks, pageTitleOf } from '../src/pages.ts';
 import { markdownWithCharts } from '../src/cards.ts';
@@ -123,9 +123,9 @@ test('pages: publish with confirmation, access, calls as the viewer, signed file
     assert.match(own.csp ?? '', /frame-ancestors 'self'/, 'the website opens it in its right-hand pane; nobody else frames it');
     assert.match((await shell(carolC)).text, /打不开这个页面/);
     assert.match((await (await fetch(`${web}/p/${id}/`)).text()), /请先登录/);
-    assert.equal((await post(carolC, `/web/api/pages/${id}/access`, { access: 'group' })).status, 403, 'only the owner sets access');
-    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'members', members: [] })).body.ok, false, 'members needs someone');
-    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'members', members: [carol.unionId] })).body.ok, true);
+    assert.equal((await post(carolC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'group' })).status, 403, 'only the owner sets access');
+    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'members', members: [] })).body.ok, false, 'members needs someone');
+    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'members', members: [carol.unionId] })).body.ok, true);
     assert.match((await shell(carolC)).text, /\/c\//, 'a chosen member opens it');
     assert.match((await shell(aliceC)).text, /打不开这个页面/, 'others still cannot');
     // 「私聊我免登录链接」: a one-time link in the clicker's private chat that logs them in and opens the page.
@@ -147,14 +147,14 @@ test('pages: publish with confirmation, access, calls as the viewer, signed file
     assert.ok(env.amber.store.listAudit({ prefixes: ['web.'], limit: 20 }).some(a => a.action === 'web.login_link' && a.actor === carol.unionId && JSON.parse(a.detail).page === id));
     // An admin is held to the page's access like anyone else: listed to manage it, but not opened unless shared.
     bot.adminUnionIds.add(alice.unionId);
-    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'owner' })).body.ok, true);
+    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'owner' })).body.ok, true);
     assert.match((await shell(carolC)).text, /打不开这个页面/);
     assert.match((await shell(aliceC)).text, /打不开这个页面/, 'an admin cannot open a page not shared with them');
     const denied = await fetch(`${web}/p/${id}/`, { headers: { cookie: aliceC } });
     assert.equal(denied.headers.get('x-frame-options'), 'SAMEORIGIN', 'the notice shows in the website\'s pane, not "refused to connect"');
     assert.equal((await post(aliceC, `/web/api/pages/${id}/run`, { app: '查数', args: {} })).body.ok, false, 'nor call its apps');
-    assert.equal((await post(aliceC, `/web/api/pages/${id}/access`, { access: 'group' })).status, 403, 'nor change who it is shared with');
-    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'group' })).body.ok, true);
+    assert.equal((await post(aliceC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'group' })).status, 403, 'nor change who it is shared with');
+    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'group' })).body.ok, true);
     assert.match((await shell(aliceC)).text, /\/c\//, 'shared with the group: the admin opens it as a member');
     const asAdmin = await post(aliceC, `/web/api/pages/${id}/run`, { app: '查数', args: {} });
     assert.deepEqual(asAdmin.body.json, { who: alice.unionId, channel: 'page' }, 'runs as the admin');
@@ -211,10 +211,10 @@ test('pages: publish with confirmation, access, calls as the viewer, signed file
     // A link handed to someone stops working as soon as they may no longer open the page.
     const carolSrc = /"src":"([^"]+)"/.exec((await shell(carolC)).text)![1];
     assert.equal((await fetch(carolSrc + 'index.html')).status, 200);
-    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'owner' })).body.ok, true);
+    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'owner' })).body.ok, true);
     assert.equal((await fetch(carolSrc + 'index.html')).status, 404, 'access taken back');
     assert.equal((await fetch(src + 'index.html')).status, 200, 'the owner\'s link still works');
-    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { access: 'group' })).body.ok, true);
+    assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'group' })).body.ok, true);
     assert.equal((await fetch(`${pages}/web/api/me`, { headers: { cookie: bobC } })).status, 404, 'no Amber API on the page origin');
     const sdk = await (await fetch(`${pages}/sdk/amber-page.js`)).text();
     assert.ok(sdk.includes(JSON.stringify(web)), 'the SDK only talks to Amber');

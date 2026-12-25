@@ -2,7 +2,7 @@
 // runs it, by hand, while everyone else keeps the live version. A page and the apps it needs are published together.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activate, button, script, GROUP } from './env.ts';
+import { activate, button, script, GROUP, listVersion } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
 import { setup } from './page-env.ts';
 import { runCommand } from '../src/engine.ts';
@@ -44,7 +44,7 @@ test('开发版: the creator runs the new version, everyone and everything else 
   try {
     const v1 = await t.say('查数', undefined, { schedulable: true });
     const p = await t.page(['查数']);
-    assert.equal((await t.post(bobC, `${p.api}/access`, { access: 'group' })).body.ok, true);
+    assert.equal((await t.post(bobC, `${p.api}/access`, { version: listVersion(env, `${p.api}/access`), access: 'group' })).body.ok, true);
     const sch = await env.amber.bot.scheduler.create({ cmd: store.getCommand(v1)!, chatId: GROUP, chatType: 'group', replyTo: null, inThread: false,
       creator: { unionId: bob.unionId, openId: bob.openId, chatId: GROUP, chatType: 'group', channel: 'web' }, args: {}, rule: { kind: 'daily', time: '09:00', tz: 'Asia/Shanghai' }, requestedBy: 'test', via: {} } as any);
 
@@ -140,10 +140,10 @@ test('开发版: an app with nothing live works for its creator alone, in chat, 
     const run = (await t.post(bobC, `${p.api}/run`, { app: '新应用' })).body;
     assert.deepEqual([run.ok, run.dev], [true, true]);
     assert.deepEqual((await t.open(bobC, p.url)).data.draft.only, ['新应用']);
-    let s = (await t.post(bobC, `${p.api}/access`, { access: 'group' })).body;
+    let s = (await t.post(bobC, `${p.api}/access`, { version: listVersion(env, `${p.api}/access`), access: 'group' })).body;
     assert.equal(s.error, 'needs_review');
     assert.equal(store.getPage(p.id)!.access, 'owner');
-    s = (await t.post(bobC, `${p.api}/access`, { access: 'group', submit: true })).body;
+    s = (await t.post(bobC, `${p.api}/access`, { version: listVersion(env, `${p.api}/access`), access: 'group', submit: true })).body;
     assert.deepEqual([s.ok, s.access, s.submitted], [true, 'owner', ['新应用']]);
     assert.equal((await t.open(carolC, p.url)).data, null, 'not shared before the review');
     await t.decide(a.id, 'APPROVED');
@@ -166,7 +166,7 @@ test('publishing: the page and its apps go live together, once every app has pas
   try {
     const x1 = await t.say('甲'), y1 = await t.say('乙');
     const p = await t.page(['甲', '乙']);
-    await t.post(bobC, `${p.api}/access`, { access: 'group' });
+    await t.post(bobC, `${p.api}/access`, { version: listVersion(env, `${p.api}/access`), access: 'group' });
     const x2 = await t.save('甲', 'print("甲 v2")'), y2 = await t.save('乙', 'print("乙 v2")');
     await t.publish('p2', { apps: ['甲', '乙'] });
     const draft = async () => (await t.open(bobC, p.url + 'dev/')).data.draft;
@@ -222,8 +222,8 @@ test('sharing a page that calls a self-use app: it is reviewed as it is, its sch
     const s = await env.amber.bot.scheduler.create({ cmd: store.getCommand(a.id)!, chatId: GROUP, chatType: 'group', replyTo: null, inThread: false,
       creator: { unionId: bob.unionId, openId: bob.openId, chatId: GROUP, chatType: 'group', channel: 'web' }, args: {}, rule: { kind: 'daily', time: '09:00', tz: 'Asia/Shanghai' }, requestedBy: 'test', via: {} } as any);
     const p = await t.page(['自用']);
-    assert.equal((await t.post(bobC, `${p.api}/access`, { access: 'group' })).body.error, 'needs_review');
-    assert.equal((await t.post(bobC, `${p.api}/access`, { access: 'group', submit: true })).body.ok, true);
+    assert.equal((await t.post(bobC, `${p.api}/access`, { version: listVersion(env, `${p.api}/access`), access: 'group' })).body.error, 'needs_review');
+    assert.equal((await t.post(bobC, `${p.api}/access`, { version: listVersion(env, `${p.api}/access`), access: 'group', submit: true })).body.ok, true);
     assert.equal(st(a.id), 'active', 'bob keeps using it meanwhile');
     const copy = store.listAll().find(c => c.name === '自用' && c.status === 'pending')!;
     await t.decide(copy.id, 'APPROVED');
@@ -249,7 +249,7 @@ test('app versions: the creator goes back to a version that was live; in use, on
     assert.equal((await t.get(carolC, `/web/api/commands/${v3}/versions?scope=${scope}`)).status, 404);
     assert.equal((await t.post(carolC, `/web/api/commands/${v3}/rollback`, { scope, version: 2 })).status, 404);
 
-    await t.post(bobC, `${p.api}/access`, { access: 'group' });
+    await t.post(bobC, `${p.api}/access`, { version: listVersion(env, `${p.api}/access`), access: 'group' });
     assert.equal((await list(v3)).history.find((h: any) => h.version === 1).review, true);
     assert.equal((await t.post(bobC, `/web/api/commands/${v3}/rollback`, { scope, version: 1 })).body.error, 'review_required');
     const r = (await t.post(bobC, `/web/api/commands/${v3}/rollback`, { scope, version: 2 })).body;
@@ -283,7 +283,7 @@ test('rollback: a version from before a service asked for `requires` does not go
     assert.equal(st(v1.id), 'active');
     const v2 = await t.say('旧', 'print("二")');
     const p = await t.page(['旧']);
-    await t.post(bobC, `${p.api}/access`, { access: 'group' });
+    await t.post(bobC, `${p.api}/access`, { version: listVersion(t.env, `${p.api}/access`), access: 'group' });
     services.stock.requires = '用到的表';
     const r = (await t.post(bobC, `/web/api/commands/${v2}/rollback`, { scope, version: 1, submit: true })).body;
     assert.equal(r.error, 'requires_missing', JSON.stringify(r));
