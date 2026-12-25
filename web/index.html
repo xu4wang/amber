@@ -936,7 +936,7 @@ function stillOpenDialog(r) {
     let go = false;
     const who = [...new Set(r.pages.flatMap(p => p.people))].map(esc).join(tr`、`) + (r.pages.some(p => p.count > p.people.length) ? tr` 等` : '');
     const d = dialog(tr`是否移除子报表的权限`, `${r.pages.length ? `<p>${tr`你本次要移除的人员为 ${`<b>${who}</b>`}，还能查看本报表引用的以下报表，请确认是否需移除。`}</p>
-      ${tbl([tr`子报表`, tr`还能打开的人`, ''], r.pages.map(p => `<td>${esc(p.title)}</td><td>${p.people.map(esc).join(tr`、`)}${p.count > p.people.length ? tr` 等 ${p.count} 人` : ''}</td><td style="white-space:nowrap"><a href="/#access:${esc(p.id)}" target="_blank" rel="noopener">${tr`去移除`}</a></td>`))}` : ''}
+      ${tbl([tr`引用的子报表`, tr`还能打开的人`, ''], r.pages.map(p => `<td>${esc(p.title)}</td><td>${p.people.map(esc).join(tr`、`)}${p.count > p.people.length ? tr` 等 ${p.count} 人` : ''}</td><td style="white-space:nowrap"><a href="/#access:${esc(p.id)}" target="_blank" rel="noopener">${tr`去移除`}</a></td>`))}` : ''}
       ${r.unchecked ? `<p>${tr`群成员名单没有读全，没法核对所有人。请到子报表的授权里自己看一下。`}</p>` : ''}
       ${r.others ? `<p>${tr`有的子报表不归你授权，去掉的人可能还能打开，请联系子报表的创建人。`}</p>` : ''}`,
       tr`不移除，直接保存`, () => { go = true; }, true);
