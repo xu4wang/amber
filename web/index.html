@@ -363,7 +363,11 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .gtbl th { font-weight: 600; white-space: nowrap; background: var(--card); }
 .gtbl .num { text-align: right; font-variant-numeric: tabular-nums; }
 .gtbl.kv th { width: 1%; }
+.gtbl .pg-apps { counter-reset: n; }
 .gtbl .pg-apps li { padding: 0; border: 0; }
+.gtbl .pg-apps li + li { margin-top: 6px; }
+.gtbl .pg-apps li:not(:only-child) { position: relative; padding-left: 22px; counter-increment: n; }
+.gtbl .pg-apps li:not(:only-child)::before { content: counter(n) "."; position: absolute; left: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
 #pg-usage h4 { margin: 0 0 8px; font-size: 13px; }
 .app-ver { display: flex; align-items: center; gap: 12px; padding: 5px 12px; margin: 0 0 14px; background: var(--bg); font-size: 13px; }
 .app-ver span { flex: 1; min-width: 0; }
