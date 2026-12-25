@@ -1519,7 +1519,7 @@ function pagePane({ pg, scope }, part = 'info') {
     return;
   }
   const ACC = { owner: tr`仅我`, group: tr`群里所有人`, members: tr`指定的群成员`, people: tr`指定的人` };
-  const ACC_DESC = { owner: tr`只有你自己能打开`, group: tr`这个群里的人都能打开`, people: tr`公司里你选的人能打开，不用在这个群里` };
+  const ACC_DESC = { owner: tr`只有你自己能打开`, group: tr`这个群里的人都能打开`, people: tr`公司里你选的人能打开` };
   const envApps = pg.apps.filter(a => a.env && !a.secrets);
   const group = pg.group;
   const chosen = pg.access === 'members' || pg.access === 'people';   // the older 'members' is edited as 指定的人
