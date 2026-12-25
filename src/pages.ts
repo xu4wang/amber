@@ -873,6 +873,10 @@ export class PageService {
     return this.liveEmbeds(p).map(e => { const t = this.embedTarget(p, e.page); return { ref: e.title ?? (t ? this.label(t) : e.page), page: t && this.embeddableIn(t) ? t : undefined }; });
   }
 
+  /** The published pages this one is shown inside: a part of each goes empty without it. */
+  shownIn(p: PageRow): PageRow[] {
+    return this.store.listPages().filter(h => h.id !== p.id && this.embedded(h).some(e => e.page?.id === p.id));
+  }
   /** What the shell tells a page about its embeds, for one viewer: a content link for each page they may open,
    *  a reason for the others. The page SDK draws the frames, title bars and switches from this. */
   async embedsFor(p: PageRow, viewer: string, origin: string, nameOf: (u: string) => Promise<string | undefined>): Promise<Record<string, object>> {
@@ -1119,6 +1123,8 @@ export class PageService {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
     if (!this.canManage(p, actor, isAdmin)) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以删除' : '只有页面的创建人或管理员可以删除');
+    const used = this.shownIn(p).length;   // admins too: a part of each would go empty
+    if (used) throw new AmberError('in_use', `不能删除「${this.label(p)}」：有 ${used} 张报表还在引用它，请先处理`);
     const bin = p.status === 'active';   // one never published has nothing to come back to
     if (bin) binPage(this.store, p, this.label(p), actor);
     this.store.updatePage(id, { status: 'deleted', pending: null, dev: null, history: [], release: null });

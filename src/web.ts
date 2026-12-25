@@ -442,6 +442,14 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
             runs: await Promise.all(runs.map(async r => ({ ...r, caller: await nameOf(r.callerUnionId), error: r.error ? r.error.split('\n')[0].slice(0, 200) : null }))),
             openers: await Promise.all(openers.map(async o => ({ ...o, name: await nameOf(o.unionId) }))) });
         }
+        const pi = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/shown-in$/.exec(url.pathname) : null;
+        if (pi) {
+          // Which pages show this one, for whoever may delete it: all of them, also those they may not open.
+          const p = store.getPage(pi[1]);
+          if (!p || p.status === 'deleted' || !deps.pages!.canManage(p, who.unionId, deps.isAdmin(who.unionId))) return json(res, 404, { ok: false, error: 'not_found' });
+          return json(res, 200, { ok: true, pages: await Promise.all(deps.pages!.shownIn(p).map(async h => ({ id: h.id, title: deps.pages!.label(h),
+            owner: h.ownerUnionId === who.unionId ? null : (await deps.nameOf(h.ownerUnionId).catch(() => undefined)) ?? '' }))) });
+        }
         const pe = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/embedded$/.exec(url.pathname) : null;
         if (pe) {
           // The pages shown inside this one and the apps they call. A viewer opening the page sees the names of those they may

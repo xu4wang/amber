@@ -943,6 +943,10 @@ function stillOpenDialog(r) {
     d.addEventListener('close', () => done(go));
   });
 }
+// The pages that use an app or show a page: one this person may delete is a link to it here; for anyone else's, whom to ask.
+const mayDelete = id => [...ITEMS.values()].some(x => x.kind === 'page' && x.pg.id === id && x.pg.canDelete);
+const usedIn = l => tbl([tr`引用它的报表`, tr`创建人`, ''], l.map(p => `<td>${esc(p.title)}</td><td>${p.owner === null ? tr`你` : esc(p.owner) || '—'}</td><td style="white-space:nowrap">${mayDelete(p.id) ? `<a href="/#page:${esc(p.id)}" target="_blank" rel="noopener">${tr`去处理`}</a>` : p.owner ? tr`请联系创建人` : tr`请联系管理员`}</td>`));
+const steps = (head, l) => `<p style="margin-bottom:4px">${head}</p><ol style="margin:0 0 14px;padding-left:20px">${l.map(x => `<li>${x}</li>`).join('')}</ol>`;
 // Something an app's window asks of the server: its message is shown in that window.
 async function ask(path, body) {
   const r = await post(path, body);
@@ -1047,13 +1051,11 @@ async function appDo(key, op) {
   if (op === 'retire') {
     const using = await pagesOf();
     if (!using) return alert(tr`读取使用这个应用的页面失败，请稍后再试`);
-    // A page this person may delete is a link to it here; for anyone else's, whom to ask.
-    const canDo = id => [...ITEMS.values()].some(x => x.kind === 'page' && x.pg.id === id && x.pg.canDelete);
-    if (using.length) return dialog(tr`还不能下线「${c.name}」`, `<p>${tr`以下报表还在引用该应用，下线后会查不出数据，请先处理。`}</p>
-      ${tbl([tr`引用它的报表`, tr`创建人`, ''], using.map(p => `<td>${esc(p.title)}</td><td>${p.owner === null ? tr`你` : esc(p.owner) || '—'}</td><td style="white-space:nowrap">${canDo(p.id) ? `<a href="/#page:${esc(p.id)}" target="_blank" rel="noopener">${tr`去处理`}</a>` : p.owner ? tr`请联系创建人` : tr`请联系管理员`}</td>`))}
-      ${using.some(p => canDo(p.id)) ? `<p style="margin-bottom:4px">${tr`处理方式（任选一种）：`}</p><ol style="margin:0;padding-left:20px"><li>${tr`不再需要这张报表：点「去处理」，在左侧报表的 ⋮ 菜单里删除`}</li><li>${tr`还需要这张报表：让你的 agent 修改报表，不再引用该应用`}</li></ol>` : ''}`);
+    if (using.length) return dialog(tr`还不能下线应用「${c.name}」`, `<p>${tr`以下报表还在引用该应用，下线后会查不出数据，请先处理。`}</p>
+      ${usedIn(using)}
+      ${using.some(p => mayDelete(p.id)) ? steps(tr`处理方式（任选一种）：`, [tr`不再需要这张报表：点「去处理」，在左侧报表的 ⋮ 菜单里删除`, tr`还需要这张报表：让你的 agent 修改报表，不再引用该应用`]) : ''}`);
     const listed = c.listed && c.listed.status === 'listed';   // an app's original: it can stay in the Store (no more new versions), or go too
-    return dialog(tr`下线「${c.name}」？`, `<p>${tr`下线后不能再执行，它的定时任务会暂停，密钥会删除。应用和配置在回收站里保留 30 天，期间可以恢复。`}</p>${listed ? `<label class="tick"><input type="checkbox" data-delist> ${tr`同时从 Amber Store 下架`}</label><p class="note">${tr`不下架时，别人照常可以安装，但不会再有新版本。`}</p>` : ''}`, tr`下线`, async d => {
+    return dialog(tr`下线应用「${c.name}」？`, `<p>${tr`下线后不能再执行，它的定时任务会暂停，密钥会删除。应用和配置在回收站里保留 30 天，期间可以恢复。`}</p>${listed ? `<label class="tick"><input type="checkbox" data-delist> ${tr`同时从 Amber Store 下架`}</label><p class="note">${tr`不下架时，别人照常可以安装，但不会再有新版本。`}</p>` : ''}`, tr`下线`, async d => {
       const r = await ask(`${api}/retire`, { scope, confirm: true, delist: !!d.querySelector('[data-delist]')?.checked });
       const gone = SEL === key;
       if (gone) history.replaceState(null, '', '#');
@@ -2356,11 +2358,17 @@ async function pageMenuDo(key, op) {
     return await copyText(url) ? toast(tr`链接已复制`) : prompt(tr`复制这个链接`, url);
   }
   if (op === 'delete') {
-    if (!confirm(tr`删除页面「${it.pg.title}」？链接立即失效，应用不受影响。页面在回收站里保留 30 天，期间可以恢复。`)) return;
-    const r = await post(`/web/api/pages/${it.pg.id}/delete`, {}).catch(e => ({ ok: false, message: e.message }));
-    if (!r.ok) return alert(r.message || tr`删除失败`);
-    if (SEL === key) { SEL = null; await reload(null); return welcome(); }
-    return reload(SEL);
+    const api = `/web/api/pages/${it.pg.id}`;
+    const used = await fetch(`${api}/shown-in`).then(r => r.json()).then(r => r.ok ? r.pages : null).catch(() => null);
+    if (!used) return alert(tr`读取引用这张报表的报表失败，请稍后再试`);
+    if (used.length) return dialog(tr`还不能删除报表「${it.pg.title}」`, `<p>${tr`以下报表还在引用它，删除后这些报表里对应的部分会显示不出来，请先处理。`}</p>
+      ${usedIn(used)}
+      ${used.some(p => mayDelete(p.id)) ? steps(tr`处理方式（任选一种）：`, [tr`不再需要上面的报表：点「去处理」，在左侧报表的 ⋮ 菜单里删除`, tr`还需要上面的报表：让你的 agent 修改报表，不再引用该报表`]) : ''}`);
+    return dialog(tr`删除报表「${it.pg.title}」？`, `<p>${tr`删除后链接立即失效，应用不受影响。报表在回收站里保留 30 天，期间可以恢复。`}</p>`, tr`删除`, async () => {
+      await ask(`${api}/delete`, {});
+      if (SEL !== key) return void await reload(SEL);
+      SEL = null; await reload(null); welcome();
+    }, true);
   }
   PGSEC = op;
   select(key);
