@@ -164,9 +164,15 @@ test('page info: the display name and description are edited on the website', as
     assert.equal((await post(bobC, `${api}/titles`, { key: '', title: 'x' })).status, 400);
     assert.deepEqual((await post(bobC, `${api}/titles`, { key: ' 每日\n笔数', title: ' 成功  笔数 ' })).body.titles, { '每日 笔数': '成功 笔数' });
     assert.deepEqual((await post(bobC, `${api}/titles`, { key: '__proto__', title: 'x' })).body.ok, true);
-    const renamed = JSON.parse((await get(carolC, `${api}/titles`)).text);
-    assert.deepEqual([renamed.titles['每日 笔数'], renamed.mine], ['成功 笔数', false]);
-    assert.equal(JSON.parse((await get(bobC, `${api}/titles`)).text).mine, true);
+    const renamed = JSON.parse((await get(carolC, `${api}/custom`)).text);
+    assert.deepEqual(renamed.titles['每日 笔数'], '成功 笔数');
+    // Places of cards: the same, each card with one seat.
+    const two = { 'BODY>DIV:1': 'BODY>DIV:2', 'BODY>DIV:2': 'BODY>DIV:1' };
+    assert.equal((await post(carolC, `${api}/places`, { places: two })).status, 403);
+    for (const places of [null, [], { 'BODY>DIV:1': 'BODY>DIV:2' }, { 'BODY>DIV:1': 'BODY>DIV:1', 'BODY>DIV:2': 'BODY>DIV:1' }, { x: 'x' }]) assert.equal((await post(bobC, `${api}/places`, { places })).status, 400);
+    assert.deepEqual((await post(bobC, `${api}/places`, { places: two })).body.places, two);
+    assert.deepEqual(JSON.parse((await get(carolC, `${api}/custom`)).text).places, two);
+    assert.deepEqual((await post(bobC, `${api}/places`, { places: {} })).body.places, {});
     await post(bobC, `${api}/titles`, { key: '__proto__', title: '' });
     assert.deepEqual((await post(bobC, `${api}/titles`, { key: '每日 笔数', title: '' })).body.titles, {});
     assert.equal((await post(carolC, `${api}/edit`, { title: '我来改' })).status, 403);

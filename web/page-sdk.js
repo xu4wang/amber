@@ -28,7 +28,8 @@
 //   Amber.kpis(el, [{ label, value, format, delta, trend, icon }])           KPI cards
 //   Amber.chart(el, { type, title, data, x, y, labels, format, link, option })  line/area/bar/stack/hbar/pie/combo/funnel/heatmap/gauge/scatter
 //   Amber.table(el, { title, columns: [{ name, label, format, bar }], rows, pageSize, link })  sorting, pages, 跳至
-// Titles: the page's creator double-clicks a card's title to change it for everyone (no new version needed).
+// Titles and places: the page's creator double-clicks a card's title to change it, and drags a card onto another one to change
+// places, for everyone (no new version needed).
 // Widths: whoever looks at the page can drag the right or bottom edge or a corner of a card (kept in their browser; a double click resets it).
 // Calls go through Amber (the window around the page); the page itself cannot reach the network.
 (function () {
@@ -57,6 +58,8 @@
     SHELL.postMessage(Object.assign({ amber: 1, id, page: PAGE_ID }, msg), AMBER);
   });
 
+  // What the page's creator changed on the open page: card titles and places; `edit`: it is them looking.
+  const custom = SHELL !== window ? ask({ type: 'custom' }) : Promise.resolve({});
   // On a 开发版 exported files say so, not to be taken for the published page's.
   let isDev = false;
   if (!EMBEDDED && SHELL !== window) ask({ type: 'me' }).then(m => { isDev = !!m.dev; }, () => {});
@@ -534,10 +537,9 @@
     const s = getComputedStyle(el), p = getComputedStyle(el.parentElement);
     setStyle(el, key, { 'max-width': w ? w + 'px' : 'none', width: /flex|grid/.test(p.display) || /^(inline|table)/.test(s.display) ? '100%' : 'auto', 'box-sizing': 'border-box' }, wide);
   });
-  // ---------- places: the viewer drags a card onto another one and the two change places. The page's own elements stay
+  // ---------- places: the page's creator drags a card onto another one and the two change places, for everyone. The page's own elements stay
   // where they are in the document, its scripts and styles go on as before: a card is only shown in the other's seat. It
   // takes the size of that seat, and its margins make up the difference, so that around it nothing notices.
-  const MOVE_KEY = `amber-place:${PAGE_ID}`;
   let moves = {}, seats = [], lastMoves = '';   // { path of a seat: path of the card shown there }; [[card, seat]]
   const shifted = new Map();
   const seatOf = card => (seats.find(s => s[0] === card) || [0, card])[1];
@@ -884,7 +886,9 @@
       } };
     }
     // ---------- a card is held anywhere but on what is used by itself: a table, a link, a field, a chart that is dragged
-    moves = store(MOVE_KEY) || {};
+    // Whoever made the page; the others see the cards where they were put.
+    let mayMove = false;
+    custom.then(r => { moves = r.places || {}; mayMove = !!r.edit; if (!Object.keys(moves).length) return; if (document.body) applySizes(); soon(); }, () => {});
     const HANDS_OFF = 'table,a,button,input,select,textarea,label,summary,iframe,video,audio,[contenteditable],[draggable=true],[role=button],[role=slider],.amber-edge,.amber-tools,.amber-filter,.amber-filters,.amber-focus';
     const inside = n => [...n.children].flatMap(c => /^(TABLE|IFRAME|CANVAS|svg|SCRIPT|STYLE)$/.test(c.tagName) ? [] : isCard(c) && !isPlain(c) ? [c] : inside(c));
     const full = c => c.classList.contains('amber-kpi') || plainIn(c).length > 0 || !!c.querySelector('iframe');
@@ -909,7 +913,7 @@
     };
     const holdable = ev => {
       const el = ev.target;
-      if (!el || !el.closest || ev.pointerType === 'touch' || window.innerWidth <= NARROW || focused || el.closest(HANDS_OFF)) return null;
+      if (!mayMove || !el || !el.closest || ev.pointerType === 'touch' || window.innerWidth <= NARROW || focused || el.closest(HANDS_OFF)) return null;
       const q = el.getBoundingClientRect();
       if (el.clientWidth && (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth) && (ev.clientX > q.left + el.clientLeft + el.clientWidth || ev.clientY > q.top + el.clientTop + el.clientHeight)) return null;   // its scroll bar
       const card = cardAt(el);
@@ -962,9 +966,12 @@
         const stop = e => { e.stopPropagation(); e.preventDefault(); };
         document.addEventListener('click', stop, true); setTimeout(() => document.removeEventListener('click', stop, true));
         if (!ok || !to || !to.isConnected || !card.isConnected) return soon();
-        const a = seatOf(card), b = seatOf(to), [pa, pb, ca, cb] = [a, b, card, to].map(pathOf);
+        const before = Object.assign({}, moves), a = seatOf(card), b = seatOf(to), [pa, pb, ca, cb] = [a, b, card, to].map(pathOf);
         for (const [seat, it] of [[pb, ca], [pa, cb]]) if (seat === it) delete moves[seat]; else moves[seat] = it;
-        store(MOVE_KEY, moves);
+        ask({ type: 'setPlaces', places: moves }).catch(e => {
+          moves = before; atHome(() => unsize('', tall)); applySizes();
+          status('卡片位置没有保存成功：' + e.message, true); setTimeout(() => status(''), 5000);
+        });
         // A height set by hand belongs to the seat.
         atHome(() => unsize('', tall));
         applySizes(); watch();
@@ -1036,7 +1043,7 @@
     box.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.isComposing) return; if (ev.key === 'Enter') { ev.preventDefault(); end(true); } else if (ev.key === 'Escape') end(false); });
     for (const k of ['click', 'dblclick']) box.addEventListener(k, ev => ev.stopPropagation());
   };
-  if (SHELL !== window) ask({ type: 'titles' }).then(r => {
+  custom.then(r => {
     titles = r.titles || {}; mayTitle = !!r.edit;
     if (!mayTitle && !Object.keys(titles).length) return;
     const start = () => { if (mayTitle) css(); applyTitles(); new MutationObserver(applyTitles).observe(document.body, { childList: true, subtree: true, characterData: true }); };

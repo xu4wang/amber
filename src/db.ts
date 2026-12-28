@@ -135,6 +135,8 @@ export interface PageRow {
   title: string | null; description: string;
   /** Titles its owner changed on the open page: the title in the files (with `|2` for the second one of the same text) -> shown. */
   cardTitles: Record<string, string>;
+  /** Cards its owner changed places of: where a card stands in the page's document -> the card shown there (page-sdk.js). */
+  places: Record<string, string>;
   createdAt: number; updatedAt: number;
 }
 /** `version`: publish that 开发版 (or, without one, the page as it is) together with `commands`; `access`: share the page.
@@ -490,6 +492,7 @@ export class Store {
     if (!pageCols.includes('title')) this.db.exec('ALTER TABLE pages ADD COLUMN title TEXT');
     if (!pageCols.includes('description')) this.db.exec(`ALTER TABLE pages ADD COLUMN description TEXT NOT NULL DEFAULT ''`);
     if (!pageCols.includes('card_titles_json')) this.db.exec(`ALTER TABLE pages ADD COLUMN card_titles_json TEXT NOT NULL DEFAULT '{}'`);
+    if (!pageCols.includes('places_json')) this.db.exec(`ALTER TABLE pages ADD COLUMN places_json TEXT NOT NULL DEFAULT '{}'`);
     this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS pages_chat_name ON pages(chat_id, name) WHERE status != 'deleted'`);
     // Requests to open pages (page-requests.ts), as they were when Amber first read them; only the approval's status changes.
     this.db.exec(`CREATE TABLE IF NOT EXISTS page_requests (
@@ -1250,7 +1253,7 @@ export class Store {
       pending: r.pending_json ? JSON.parse(String(r.pending_json)) : null,
       ...pageDevs(r), history: r.history_json ? JSON.parse(String(r.history_json)) : [],
       release: r.release_json ? JSON.parse(String(r.release_json)) : null,
-      title: (r.title as string) ?? null, description: String(r.description ?? ''), cardTitles: JSON.parse(String(r.card_titles_json ?? '{}')),
+      title: (r.title as string) ?? null, description: String(r.description ?? ''), cardTitles: JSON.parse(String(r.card_titles_json ?? '{}')), places: JSON.parse(String(r.places_json ?? '{}')),
       createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
     };
   }
@@ -1347,7 +1350,7 @@ export class Store {
     this.db.prepare(`INSERT INTO pages (id, name, chat_id, chat_type, owner_union_id, owner_open_id, status, pending_json, created_at, updated_at) VALUES (?,?,?,?,?,?,'pending',?,?,?)`)
       .run(p.id, p.name, p.chatId, p.chatType, p.ownerUnionId, p.ownerOpenId, p.pending ? JSON.stringify(p.pending) : null, now, now);
   }
-  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'direct' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'release' | 'title' | 'description' | 'cardTitles' | 'ownerOpenId'>>): void {
+  updatePage(id: string, f: Partial<Pick<PageRow, 'access' | 'members' | 'direct' | 'apps' | 'version' | 'status' | 'pending' | 'dev' | 'history' | 'release' | 'title' | 'description' | 'cardTitles' | 'places' | 'ownerOpenId'>>): void {
     const cols: string[] = [], args: (string | number | null)[] = [];
     const set = (c: string, v: string | number | null) => { cols.push(`${c} = ?`); args.push(v); };
     if (f.access !== undefined) set('access', f.access);
@@ -1363,6 +1366,7 @@ export class Store {
     if (f.title !== undefined) set('title', f.title);
     if (f.description !== undefined) set('description', f.description);
     if (f.cardTitles !== undefined) set('card_titles_json', JSON.stringify(f.cardTitles));
+    if (f.places !== undefined) set('places_json', JSON.stringify(f.places));
     if (f.ownerOpenId !== undefined) set('owner_open_id', f.ownerOpenId);
     // Saving a 开发版 changes nothing for the people using the page.
     if (Object.keys(f).some(k => k !== 'dev' && k !== 'pending' && k !== 'release')) set('updated_at', Date.now());
