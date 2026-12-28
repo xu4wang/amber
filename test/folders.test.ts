@@ -113,6 +113,22 @@ test('folders: 目录管理 admins make, rename, move and remove folders in a gr
   } finally { await env.close?.(); }
 });
 
+test('the list shows pages by name, whichever was changed last', async () => {
+  const env = await makeEnv(), web = `http://127.0.0.1:${env.webPort}`;
+  try {
+    await env.dm(env.bob, '登录');
+    const cookie = (await fetch(urlButton(env.fake.sent.at(-1)!.card)!, { redirect: 'manual' })).headers.get('set-cookie')!.split(';')[0];
+    for (const [i, title] of ['周报10', '周报2', '安全', '月报'].entries()) {
+      env.amber.store.insertPage({ id: `aaaaaaa${i}`, chatId: GROUP, chatType: 'group', ownerUnionId: env.bob.unionId, ownerOpenId: env.bob.openId, name: `p${i}`, pending: null });
+      env.amber.store.updatePage(`aaaaaaa${i}`, { title, status: 'active', version: 1, access: 'group' });
+    }
+    const titles = async () => ((await (await fetch(`${web}/web/api/overview`, { headers: { cookie } })).json()) as any).groups.find((g: any) => g.chatId === GROUP).pages.map((p: any) => p.title);
+    assert.deepEqual(await titles(), ['安全', '月报', '周报2', '周报10']);
+    env.amber.store.updatePage('aaaaaaa0', { access: 'owner' });
+    assert.deepEqual(await titles(), ['安全', '月报', '周报2', '周报10']);
+  } finally { await env.close?.(); }
+});
+
 test('folders: members make and rename them, whoever made one removes it; private ones are one\'s own', async () => {
   const env = await makeEnv();
   const { fake, alice, bob, carol } = env, store = env.amber.store;   // alice is an admin
