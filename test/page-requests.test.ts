@@ -65,9 +65,9 @@ test('page requests: someone asks for colleagues; the tables come from what the 
     const [c, ...more] = env.fake.comments;
     assert.equal(more.length, 0);
     assert.deepEqual([c.instance, c.as], [id, 'ou_alice']);
-    assert.match(c.text, /「交易日报」\n用到的表：库\.商户、库\.交易、库\.汇率/);
+    assert.match(c.text, /\n\n1\. 报表一：交易日报\n- 用到的表：库\.商户、库\.交易、库\.汇率/);
     assert.match(c.text, /^【Amber 检查】暂时不能办理：.*\n[^]*没有声明的应用：老/);
-    assert.match(c.text, /「plain」\n打开时不查数据库/);
+    assert.match(c.text, /\n\n3\. 报表三：plain\n- 用到的表：无，打开时不查数据库/);
     // Nobody gets anything from asking, whatever becomes of the approval.
     env.fake.approvals.get(id)!.status = 'APPROVED';
     await poll(env);
@@ -84,7 +84,9 @@ test('page requests: what the request says is checked, and every problem is told
     page(env, 'p5', 'broken', ['没了']);
     env.amber.store.insertPage({ id: 'p6', name: 'unconfirmed', chatId: GROUP, chatType: 'group', ownerUnionId: 'on_bob', ownerOpenId: 'ou_bob', pending: null });
     const problems = async (...a: [any, string, any[]]) => { const id = ask(env, ...a); await poll(env); return got(env, id).data.problems.join('|'); };
-    assert.match(await problems(env.bob, '同名，没有的\nunconfirmed，broken', [env.carol]), /有 2 张报表都叫「同名」.*\|没有找到报表「没有的」.*\|没有找到报表「unconfirmed」.*\|报表「broken」用到的应用「没了」已经不可用/);
+    assert.match(await problems(env.bob, '同名，没有的\nunconfirmed，broken', [env.carol]), /报表名称有误.*\|没有找到报表「没有的」\|没有找到报表「unconfirmed」\|有 2 张报表都叫「同名」.*\|报表「broken」用到的应用「没了」已经不可用/);
+    assert.match(await problems(env.bob, 'mine、theirs', [env.carol]), /^报表名称有误.*用中文逗号「，」分开\|没有找到报表「mine、theirs」$/);
+    assert.ok(env.fake.comments.at(-1)!.text.indexOf('中文逗号') < 80, 'in what Feishu shows of a comment');
     assert.equal(await problems(env.carol, 'mine，theirs', [env.carol]), '', 'for themselves');
     assert.equal(await problems(env.carol, 'mine，theirs', [env.alice, env.bob]), '', 'for others, whoever made the pages');
     assert.match(await problems(env.bob, ' ', []), /人员.*\|.*报表名称/);
@@ -263,8 +265,11 @@ test('page requests: pages shown inside a requested page are part of the request
     // Once each; by name in the same chat too; not what an embedded page embeds, which is never shown there.
     assert.deepEqual(d.pages.map(p => [p.id, p.embeddedIn]), [['aaaaaaa4', ['aaaaaaa1']], ['aaaaaaa1', []], ['aaaaaaa2', ['aaaaaaa1']], ['aaaaaaa3', ['aaaaaaa1']]]);
     assert.deepEqual(d.pages[2].requires, { stock: ['库.甲'] });
-    assert.match(env.fake.comments[0].text, /^【Amber 检查】报表和人员都已核对。\n注意：直接写在网页里的数据，能打开报表就能看到/);
-    assert.match(env.fake.comments[0].text, /报表「inner」（嵌在「总览」里，会一起开通）\n用到的表：库\.甲/);
+    assert.match(env.fake.comments[0].text, /^【Amber 检查】报表和人员都已核对，共 2 张报表。\n注意：直接写在网页里的数据，能打开报表就能看到/);
+    // What was named, then under each page those inside it; one that is both stands in both places.
+    assert.equal(env.fake.comments[0].text.split('\n').slice(3).join('\n'), ['1. 报表一：named', '- 用到的表：无，打开时不查数据库', '',
+      '2. 报表二：总览', '- 用到的表：无，打开时不查数据库',
+      '2.1 嵌套子报表一：named', '- 用到的表：无，打开时不查数据库', '2.2 嵌套子报表二：inner', '- 用到的表：库.甲', '2.3 嵌套子报表三：part', '- 用到的表：无，打开时不查数据库'].join('\n'));
     // One that cannot be shown any more, or is gone, stops the request.
     page(env, 'aaaaaaa6', 'closed');
     page(env, 'aaaaaaa7', 'broken', [], { embeds: ['aaaaaaa6', 'aaaaaaa9'] });
