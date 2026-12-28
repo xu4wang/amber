@@ -365,6 +365,16 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           const failed = a?.outcome && !a.outcome.ok ? AUTH_FAILED[a.outcome.reason] ?? AUTH_FAILED.error : null;
           return json(res, 200, { ok: true, enabled: true, authorized: st.authorized, scopes: st.scopes.length, updatedAt: st.updatedAt ?? null, pending, failed });
         }
+        if (req.method === 'GET' && url.pathname === '/web/api/messages') {
+          // Someone's own only. A page they may open again by now is linked; otherwise where to ask for it.
+          const rows = store.listMessages(who.unionId), names = new Map<string, string>(), out = [];
+          for (const u of new Set(rows.map(r => r.actor))) names.set(u, (await deps.nameOf(u).catch(() => undefined)) ?? '');
+          for (const r of rows) {
+            const p = store.getPage(r.pageId), live = p?.status === 'active';
+            out.push({ id: r.id, kind: r.kind, title: r.title, by: names.get(r.actor)!, at: r.at, read: r.read, url: live && deps.pages && await deps.pages.canView(p, who.unionId) ? `/p/${p.id}/` : null, gone: !live });
+          }
+          return json(res, 200, { ok: true, messages: out, unread: store.unreadMessages(who.unionId), requestUrl: deps.pages?.requestUrl ?? null });
+        }
         if (req.method === 'GET' && url.pathname === '/web/api/overview') return json(res, 200, { ok: true, ...(await overview(store, deps, who.unionId)), timezones: timezones() });
         if (req.method === 'GET' && url.pathname === '/web/api/audit') {
           // The audit log (admins only): newest first, filtered by category, text or person; 50 at a time.
@@ -613,9 +623,9 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|review|delete|folder|center|publish|rollback|edit|titles|places)$/.exec(url.pathname))) {
           const id = m[1];
           if (m[2] === 'access') {
-            const { page: p, submitted, still } = await deps.pages.setAccess(id, { unionId: who.unionId, openId: who.openId ?? undefined }, body.access, body.members,
+            const { page: p, submitted, still, told } = await deps.pages.setAccess(id, { unionId: who.unionId, openId: who.openId ?? undefined }, body.access, body.members,
               { submit: body.submit === true, confirmed: typeof body.confirmed === 'string' ? body.confirmed : undefined, version: String(body.version ?? '') });   // none: a page open since before there was one
-            if (!still) return json(res, 200, { ok: true, access: p.access, members: p.members, submitted });
+            if (!still) return json(res, 200, { ok: true, access: p.access, members: p.members, submitted, told: told ?? [] });
             // Not saved yet: people taken off may still open pages shown inside. Sent again with the token, it is.
             const SHOWN = 20;
             const names = new Map(await Promise.all([...new Set(still.pages.flatMap(x => x.people.slice(0, SHOWN)))].map(async u => [u, (await deps.nameOf(u).catch(() => undefined)) ?? u] as const)));
@@ -658,6 +668,12 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           const sch = await deps.scheduler.create({ cmd: t.cmd, chatId: t.chatId, chatType: t.chatType, replyTo: null, inThread: false, creator: { ...person, chatId: t.chatId, chatType: t.chatType },
             args, rule: parseRule(String(body.at ?? ''), String(body.tz || defaultTz())), requestedBy: 'web', via: { via: 'web' } });
           return json(res, 200, { ok: true, scheduleId: sch.id, rule: describeRule(sch.rule), next: formatAt(sch.nextRunAt, sch.rule.tz) });
+        }
+        if (url.pathname === '/web/api/messages/read') {
+          const all = body.all === true, id = Number(body.id);
+          if (!all && (!Number.isSafeInteger(id) || id < 1)) throw new AmberError('bad_request', '参数不对');
+          store.readMessages(who.unionId, all ? undefined : id);
+          return json(res, 200, { ok: true, unread: store.unreadMessages(who.unionId) });
         }
         // People to share a page with: names for union_ids, or a company email to the person.
         if (url.pathname === '/web/api/users') {

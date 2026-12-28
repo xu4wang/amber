@@ -553,10 +553,39 @@ dialog.dlg { background: var(--panel); border-radius: 12px; }
 .btn[data-pg-review] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn[data-pg-review]:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 
+/* Message box: under the bell; on phones a screen of its own. */
+#bell { position: relative; }
+#bell[hidden], #bell-n[hidden], #msgs[hidden], #pg-will[hidden] { display: none; }
+#bell-n { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #c4281c; color: #fff; font-size: 11px; line-height: 16px; font-weight: 600; text-align: center; box-sizing: border-box; }
+#msgs { position: fixed; z-index: 50; width: 400px; max-height: min(600px, calc(100vh - 90px)); display: flex; flex-direction: column; background: var(--panel); color: var(--ink); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 12px 36px rgba(0, 0, 0, .18); overflow: hidden; }
+#msgs button, #msgs .act a { background: none; border: 0; border-radius: 0; color: var(--accent-ink); font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; padding: 6px 0; min-height: 0; text-decoration: none; }
+#msgs button:disabled { color: var(--muted); cursor: default; opacity: 1; }
+#msgs .act a:hover, #msgs .act button:hover { text-decoration: underline; }
+#msgs .top { display: flex; align-items: center; padding: 12px 16px 6px; }
+#msgs h2 { margin: 0 auto 0 0; font-size: 16px; }
+#msgs .top .close { display: none; }
+#msgs .by-read { display: flex; gap: 20px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+#msgs .by-read button { color: var(--muted); border-bottom: 2px solid transparent; }
+#msgs .by-read button.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
+#msg-list { overflow-y: auto; flex: 1; }
+.msg { position: relative; padding: 14px 16px 10px 32px; border-bottom: 1px solid var(--line); }
+.msg:last-child { border-bottom: 0; }
+.msg.new { background: var(--accent-soft); cursor: pointer; }
+.msg.new::before { content: ''; position: absolute; left: 15px; top: 21px; width: 7px; height: 7px; border-radius: 50%; background: #c4281c; }
+.msg b { display: block; font-size: 14px; line-height: 21px; font-weight: 500; overflow-wrap: anywhere; } .msg.new b { font-weight: 600; }
+.msg .by { margin-top: 2px; font-size: 13px; line-height: 20px; color: var(--muted); }
+.msg .act { display: flex; gap: 18px; }
+#msg-list .none { margin: 0; padding: 56px 16px; text-align: center; color: var(--muted); font-size: 14px; }
+
 /* Phones: the list and what is opened from it each fill the screen (above); here, sizes for a finger. */
 @media (max-width: 860px) {
-  header { height: 56px; padding: 0 16px; }
-  header .who { gap: 8px; }
+  header { height: 56px; padding: 0 12px; gap: 8px; }
+  header .who { gap: 2px; } header .doclink, #logout { white-space: nowrap; } #logout { height: 36px; padding: 0 10px; margin-left: 8px; }
+  header .themebtn { height: 40px; }
+  #msgs { inset: 0 !important; width: auto; max-height: none; border: 0; border-radius: 0; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  #msgs h2 { font-size: 18px; } #msgs button, #msgs .act a { font-size: 15px; min-height: 44px; display: inline-flex; align-items: center; }
+  #msgs .top .close { display: inline-flex; justify-content: center; width: 44px; margin: 0 -12px 0 8px; font-size: 24px; color: var(--ink); }
+  .msg b { font-size: 16px; line-height: 24px; } .msg .by { font-size: 14px; }
   #tree { padding: 14px 12px calc(32px + env(safe-area-inset-bottom)); }
   #tree .leaf, #tree details.node > summary { min-height: 44px; }
   #app.split #pane { padding: 16px 16px calc(48px + env(safe-area-inset-bottom)); }
@@ -602,7 +631,7 @@ dialog.dlg { background: var(--panel); border-radius: 12px; }
 <header>
   <img src="/logo.svg" alt="">
   <span class="brand">Amber</span>
-  <span class="who"><button class="themebtn" id="themebtn" type="button" title="切换浅色 / 深色"><svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9z"/></svg><svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6 16 16M4 16l1.4-1.4M14.6 5.4 16 4"/></svg></button><button class="themebtn langbtn" id="langbtn" type="button"></button><a class="doclink" href="/docs" target="_blank" rel="noopener">文档</a><span id="who" class="who-inner"></span></span>
+  <span class="who"><button class="themebtn" id="bell" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a5 5 0 0 0-5 5v3.2l-1.5 2.9h13L15 10.7V7.5a5 5 0 0 0-5-5zM8.2 16.2a2 2 0 0 0 3.6 0"/></svg><span id="bell-n" hidden></span></button><button class="themebtn" id="themebtn" type="button" title="切换浅色 / 深色"><svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9z"/></svg><svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6 16 16M4 16l1.4-1.4M14.6 5.4 16 4"/></svg></button><button class="themebtn langbtn" id="langbtn" type="button"></button><a class="doclink" href="/docs" target="_blank" rel="noopener">文档</a><span id="who" class="who-inner"></span></span>
 </header>
 <main id="app"><p class="note" style="padding:16px">加载中……</p></main>
 <template id="landing">__LANDING__</template>
@@ -639,6 +668,7 @@ const CH = { bot: tr`飞书`, web: tr`网站`, agent: 'agent', schedule: tr`定�
 
 // Logged out: the landing page (web/landing.html, filled in by the server), with the way in (log in from Feishu) up top.
 function loginView() {
+  document.getElementById('bell').hidden = true; msgsOpen(false);
   whoEl.innerHTML = '';
   app.className = 'center';
   app.innerHTML = document.getElementById('landing').innerHTML;
@@ -1545,6 +1575,7 @@ function pagePane({ pg, scope }, part = 'info') {
         ${group && !pg.requestUrl ? '<div id="pg-group" class="pg-quick"></div>' : ''}
       </div>
       ${envApps.length ? `<p class="pg-warn">${tr`访问的人会在执行端环境里运行 ${envApps.map(a => tr`「${esc(a.name)}」（${esc(a.env)}）`).join(tr`、`)}，能读到那个环境里的数据。`}</p>` : ''}
+      <p class="pg-warn" id="pg-will" hidden></p>
       <div class="pg-foot"><p class="note" style="margin:0">${tr`每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。`}</p>
         <button class="btn primary${pg.requestUrl ? ' pg-act' : ''}" data-pg="access">${tr`保存`}</button></div>`
       : `<p>${ACC[pg.access]}${chosen ? tr`（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
@@ -1561,6 +1592,7 @@ function pagePane({ pg, scope }, part = 'info') {
       PEOPLE = new Map();
       const r = pg.members.length ? await post('/web/api/users', { ids: pg.members }).catch(() => ({ ok: false })) : { ok: true, users: [] };
       for (const u of r.users || pg.members.map(u => ({ unionId: u, name: u }))) PEOPLE.set(u.unionId, u.name);
+      SAVED = new Map(PEOPLE);
       drawPeople();
       if (group && pg.chatId && !pg.requestUrl) {
         const g = await fetch(`/web/api/groups/${encodeURIComponent(pg.chatId)}/members`).then(x => x.json()).catch(() => ({ ok: false }));
@@ -1572,8 +1604,9 @@ function pagePane({ pg, scope }, part = 'info') {
       const to = document.querySelector('input[name=pg-access]:checked').value, on = to === 'people' || (to === 'group' && pg.access === 'group' && pg.members.length > 0);
       document.getElementById('pg-members').style.display = on ? '' : 'none';
       if (on) show();
+      drawWill();
     }));
-    GROUPMATES = [];
+    GROUPMATES = []; PEOPLE = new Map(); SAVED = new Map();
     if (chosen || (pg.access === 'group' && pg.members.length)) show();
     document.getElementById('pg-email')?.addEventListener('keydown', e => { if (e.key === 'Enter') document.querySelector('[data-pg-add]').click(); });
   }
@@ -1600,12 +1633,24 @@ function requestBox(pg) {
     <p class="note">${tr`加人走飞书审批，通过后自动加上。去掉人：取消上面的勾选，再点保存。`}</p></div>`;
 }
 
-// 指定的人: who is chosen (union_id → name), and the page's group members as quick picks.
-let PEOPLE = new Map(), GROUPMATES = [];
+// 指定的人: who is chosen (union_id → name), and the page's group members as quick picks. SAVED: who is on the list now; taken
+// off, they stay in sight until it is saved.
+let PEOPLE = new Map(), SAVED = new Map(), GROUPMATES = [];
+/** Says who will be told: those who could open it by name and cannot once this is saved. */
+function drawWill() {
+  const box = document.getElementById('pg-will');
+  if (!box) return;
+  const to = document.querySelector('input[name=pg-access]:checked')?.value;
+  const off = to === 'group' ? [] : [...SAVED].filter(([u]) => to === 'owner' || !PEOPLE.has(u)).map(x => x[1]);
+  box.hidden = !off.length;
+  const who = off.slice(0, 5).map(esc).join(tr`、`);
+  box.innerHTML = off.length > 5 ? tr`保存后，${who}等 ${off.length} 人将不能查看这张报表，会在 Amber 的消息里收到通知。` : tr`保存后，${who}将不能查看这张报表，会在 Amber 的消息里收到通知。`;
+}
 function drawPeople() {
   const box = document.getElementById('pg-chosen');
   if (!box) return;
-  box.innerHTML = [...PEOPLE].map(([u, n]) => `<label><input type="checkbox" name="pg-member" value="${esc(u)}" checked data-pg-drop="1">${esc(n)}</label>`).join('') || '<p class="note">' + (document.querySelector('.pg-request') ? tr`还没有加人。` : tr`还没有选人。输入邮箱添加，或者从下面的群成员里点选。`) + '</p>';
+  drawWill();
+  box.innerHTML = [...new Map([...SAVED, ...PEOPLE])].map(([u, n]) => `<label><input type="checkbox" name="pg-member" value="${esc(u)}"${PEOPLE.has(u) ? ' checked' : ''} data-pg-drop="1">${esc(n)}</label>`).join('') || '<p class="note">' + (document.querySelector('.pg-request') ? tr`还没有加人。` : tr`还没有选人。输入邮箱添加，或者从下面的群成员里点选。`) + '</p>';
   const quick = document.getElementById('pg-group');
   if (quick) {
     const rest = GROUPMATES.filter(u => !PEOPLE.has(u.unionId));
@@ -2108,6 +2153,70 @@ async function refreshRuns() {
   if (r && r.ok) RUNS = r.runs;
 }
 
+// ---- message box: under the bell, on phones a screen of its own
+let MSGS = { messages: [], unread: 0 }, MSG_NEW = false;
+async function loadMsgs() {
+  const r = await fetch('/web/api/messages').then(x => x.json()).catch(() => null);
+  if (!r || !r.ok || !document.getElementById('logout')) return;   // logged out meanwhile
+  MSGS = r;
+  drawMsgs();
+}
+function drawMsgs() {
+  const bell = document.getElementById('bell'), n = document.getElementById('bell-n');
+  bell.hidden = false;
+  n.hidden = !MSGS.unread; n.textContent = MSGS.unread > 99 ? '99+' : MSGS.unread;
+  bell.title = tr`消息`; bell.setAttribute('aria-label', MSGS.unread ? tr`消息，${MSGS.unread} 条未读` : tr`消息`);
+  const box = document.getElementById('msgs');
+  if (!box) return;
+  const list = MSG_NEW ? MSGS.messages.filter(m => !m.read) : MSGS.messages, top = document.getElementById('msg-list')?.scrollTop ?? 0;
+  box.innerHTML = `<div class="top"><h2>${tr`消息`}</h2><button type="button" data-msg="all"${MSGS.unread ? '' : ' disabled'}>${tr`全部已读`}</button><button type="button" class="close" data-msg="close" aria-label="${tr`关闭`}">×</button></div>
+    <div class="by-read"><button type="button" data-msg="any" class="${MSG_NEW ? '' : 'on'}">${tr`全部`}</button><button type="button" data-msg="new" class="${MSG_NEW ? 'on' : ''}">${MSGS.unread ? tr`未读 ${MSGS.unread}` : tr`未读`}</button></div>
+    <div id="msg-list">${list.map(m => `<div class="msg${m.read ? '' : ' new'}" data-msg-id="${m.id}"><b>${m.url ? tr`你曾被移出报表「${esc(m.title)}」的名单` : tr`你已不能查看报表「${esc(m.title)}」`}</b>
+      <div class="by">${m.by ? tr`${esc(m.by)} 把你移出了名单` + ' · ' : ''}${fmtTime(m.at)}${m.gone ? tr` · 报表已删除` : m.url ? tr` · 现在可以查看` : ''}</div>
+      <div class="act">${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${tr`打开报表`}</a>` : MSGS.requestUrl && !m.gone ? `<a href="${esc(MSGS.requestUrl)}" target="_blank" rel="noopener noreferrer">${tr`去飞书提审批`}</a>` : ''}${m.read ? '' : `<button type="button">${tr`标为已读`}</button>`}</div></div>`).join('') || `<p class="none">${MSG_NEW ? tr`没有未读消息` : tr`还没有消息`}</p>`}</div>`;
+  document.getElementById('msg-list').scrollTop = top;
+}
+function msgsPlace() {
+  const box = document.getElementById('msgs');
+  if (!box) return;
+  const r = document.getElementById('bell').getBoundingClientRect();
+  box.style.top = r.bottom + 8 + 'px'; box.style.right = Math.max(12, innerWidth - r.right - 60) + 'px';
+}
+function msgsOpen(on) {
+  document.getElementById('msgs')?.remove();
+  document.getElementById('bell').setAttribute('aria-expanded', String(on));
+  if (!on) return;
+  MSG_NEW = false;
+  document.body.insertAdjacentHTML('beforeend', `<section id="msgs" role="dialog" aria-label="${tr`消息`}"></section>`);
+  msgsPlace(); drawMsgs(); loadMsgs();
+}
+/** One, or all without an id. */
+async function msgsRead(id) {
+  for (const m of MSGS.messages) if (id === undefined || m.id === id) m.read = true;
+  MSGS.unread = MSGS.messages.filter(m => !m.read).length; drawMsgs();
+  const r = await post('/web/api/messages/read', id === undefined ? { all: true } : { id }).catch(() => null);
+  if (!r || !r.ok) toast(tr`没有保存成功，请再试一次`);
+  loadMsgs();
+}
+document.addEventListener('click', ev => {
+  if (ev.target.closest('#bell')) return msgsOpen(!document.getElementById('msgs'));
+  const box = ev.target.closest('#msgs');
+  if (!box) { if (document.getElementById('msgs')) msgsOpen(false); return; }
+  // Anywhere on a message, its links too; not at the end of selecting its text.
+  const row = ev.target.closest('[data-msg-id]');
+  if (row) { const id = Number(row.dataset.msgId); if (getSelection().isCollapsed && MSGS.messages.some(m => m.id === id && !m.read)) msgsRead(id); return; }
+  const op = ev.target.closest('[data-msg]')?.dataset.msg;
+  if (op === 'close') msgsOpen(false);
+  else if (op === 'all') msgsRead();
+  else if (op === 'any' || op === 'new') { MSG_NEW = op === 'new'; drawMsgs(); }
+}, true);   // before the buttons below are drawn anew by it
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && document.getElementById('msgs')) { msgsOpen(false); document.getElementById('bell').focus(); } });
+addEventListener('resize', msgsPlace);
+// While the website is in view, and when one comes back to it.
+const msgsLook = () => { if (DATA && !document.hidden && document.getElementById('logout')) loadMsgs(); };
+setInterval(msgsLook, 60_000);
+document.addEventListener('visibilitychange', msgsLook);
+
 async function reload(keepKey) {
   // All at once: the slowest decides how long the page waits, not their sum.
   const get = u => fetch(u).then(r => r.json()).catch(() => null);
@@ -2152,7 +2261,11 @@ document.addEventListener('click', async ev => {
   const mi = ev.target.closest('[data-menu]');
   if (mi) { const key = document.getElementById('pg-menu').dataset.key; closeMenu(); return pageMenuDo(key, mi.dataset.menu); }
   if (!ev.target.closest('#pg-menu')) closeMenu();
-  if (ev.target.closest('[data-pg-drop]')) { PEOPLE.delete(ev.target.closest('[data-pg-drop]').value); return drawPeople(); }
+  if (ev.target.closest('[data-pg-drop]')) {
+    const u = ev.target.closest('[data-pg-drop]').value;
+    if (!PEOPLE.delete(u) && SAVED.has(u)) PEOPLE.set(u, SAVED.get(u));
+    return drawPeople();
+  }
   const pick = ev.target.closest('[data-pg-pick]');
   if (pick) { PEOPLE.set(pick.dataset.pgPick, pick.dataset.name); return drawPeople(); }
   if (ev.target.closest('[data-pg-add]')) {
@@ -2267,6 +2380,7 @@ document.addEventListener('click', async ev => {
     if (!r.ok) { alert(r.message || tr`保存失败`); if (r.error === 'conflict') await reload(SEL); return; }
     await reload(SEL);
     if (r.submitted.length) toast(tr`已提交审核，通过后分享生效`);
+    else if (r.told?.length) toast(tr`已保存，已通知 ${r.told.length} 人`);
     return;
   }
   const limBtn = ev.target.closest('[data-exe-limit]');
@@ -2612,6 +2726,7 @@ async function main() {
   app.className = 'split';
   app.innerHTML = '<nav id="tree"></nav><section id="pane"></section><div id="tree-edge"></div>';
   treeEdge(document.getElementById('tree-edge'));
+  loadMsgs();
   await reload(null);
   const want = decodeURIComponent(location.hash.slice(1));
   // A link to a page wherever it is on the left: its access, or its information.
