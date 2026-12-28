@@ -30,7 +30,7 @@ test('publishing: a page with its own chart library gets a note; the SDK and ECh
     assert.match(own.body.message, /自己引入了图表库.*Amber\.chart/);
 
     const sdk = await (await fetch(`${pages}/sdk/amber-page.js`)).text();
-    for (const k of ['Amber.chart =', 'Amber.table =', 'Amber.kpis =', 'Amber.filters =', 'amber-edge']) assert.ok(sdk.includes(k), k);
+    for (const k of ['Amber.chart =', 'Amber.table =', 'Amber.kpis =', 'Amber.filters =', 'amber-edge', 'amber-drop']) assert.ok(sdk.includes(k), k);
     const ec = await fetch(`${pages}/vendor/echarts.min.js`);
     assert.equal(ec.status, 200);
     assert.match(ec.headers.get('cache-control') ?? '', /max-age=86400/);
