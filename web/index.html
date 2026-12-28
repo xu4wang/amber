@@ -66,7 +66,12 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 
 /* two panes */
 #app { flex: 1; min-height: 0; }
-#app.split { display: grid; grid-template-columns: 300px 1fr; }
+#app.split { display: grid; grid-template-columns: min(var(--tree, 300px), 50vw) minmax(0, 1fr); position: relative; }
+/* The list's right edge: dragged to change its width (kept in this browser), double-clicked for the usual one. */
+#tree-edge { position: absolute; top: 0; bottom: 0; left: calc(min(var(--tree, 300px), 50vw) - 2px); width: 9px; z-index: 5; cursor: col-resize; touch-action: none; }
+#tree-edge::after { content: ''; position: absolute; top: 0; bottom: 0; left: 1px; width: 3px; }
+#tree-edge:hover::after, #tree-edge.on::after { background: var(--accent); }
+.edge-drag, .edge-drag * { cursor: col-resize !important; user-select: none; } .edge-drag iframe { pointer-events: none; }
 #tree { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 10px 8px 24px; }
 #pane { overflow: auto; padding: 24px 32px 48px; }
 #pane.viewing { padding: 0 !important; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
@@ -160,6 +165,7 @@ ul.paths li { padding: 1px 0; word-break: break-all; }
 @media (max-width: 860px) {
   #app.split { grid-template-columns: 1fr; }
   #app.split #pane { display: none; padding: 16px; }
+  #tree-edge { display: none; }
   #app.split.detail #tree { display: none; }
   #app.split.detail #pane { display: block; }
   #tree { border-right: none; }
@@ -2583,13 +2589,29 @@ addEventListener('blur', () => setTimeout(() => { if (document.activeElement?.ta
 document.addEventListener('scroll', closeMenu, true);
 addEventListener('resize', closeMenu);
 
+function treeEdge(edge) {
+  const root = document.documentElement, set = w => { if (w) root.style.setProperty('--tree', w + 'px'); else root.style.removeProperty('--tree'); };
+  const keep = w => { try { if (w) localStorage.setItem('amber-tree', w); else localStorage.removeItem('amber-tree'); } catch {} };
+  try { const w = Number(localStorage.getItem('amber-tree')); if (w >= 220 && w <= 600) set(w); } catch {}
+  edge.onpointerdown = ev => {
+    if (ev.button) return;
+    ev.preventDefault();
+    const x0 = ev.clientX, from = document.getElementById('tree').offsetWidth;
+    let w = 0;
+    edge.setPointerCapture(ev.pointerId); edge.classList.add('on'); root.classList.add('edge-drag');
+    edge.onpointermove = m => { if (m.clientX !== x0 || w) set(w = Math.round(Math.max(220, Math.min(600, innerWidth / 2, from + m.clientX - x0)))); };
+    edge.onpointerup = edge.onpointercancel = () => { edge.onpointermove = edge.onpointerup = edge.onpointercancel = null; edge.classList.remove('on'); root.classList.remove('edge-drag'); if (w) keep(w); };
+  };
+  edge.ondblclick = () => { set(0); keep(0); };
+}
 async function main() {
   const me = await fetch('/web/api/me').then(r => r.json()).catch(() => null);
   if (!me || !me.ok) return loginView();
   whoEl.innerHTML = `<span class="name">${esc(me.name)}</span><button id="logout">${tr`退出`}</button>`;
   document.getElementById('logout').onclick = async () => { await post('/web/api/logout', {}).catch(() => {}); loginView(); };
   app.className = 'split';
-  app.innerHTML = '<nav id="tree"></nav><section id="pane"></section>';
+  app.innerHTML = '<nav id="tree"></nav><section id="pane"></section><div id="tree-edge"></div>';
+  treeEdge(document.getElementById('tree-edge'));
   await reload(null);
   const want = decodeURIComponent(location.hash.slice(1));
   // A link to a page wherever it is on the left: its access, or its information.
