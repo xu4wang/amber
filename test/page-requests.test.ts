@@ -84,8 +84,9 @@ test('page requests: what the request says is checked, and every problem is told
     page(env, 'p5', 'broken', ['没了']);
     env.amber.store.insertPage({ id: 'p6', name: 'unconfirmed', chatId: GROUP, chatType: 'group', ownerUnionId: 'on_bob', ownerOpenId: 'ou_bob', pending: null });
     const problems = async (...a: [any, string, any[]]) => { const id = ask(env, ...a); await poll(env); return got(env, id).data.problems.join('|'); };
-    assert.match(await problems(env.bob, '同名，没有的\nunconfirmed，broken', [env.carol]), /有 2 张报表都叫「同名」.*\|没有找到报表「没有的」.*\|没有找到报表「unconfirmed」.*\|报表「broken」用到的应用「没了」已经不可用/);
-    assert.match(await problems(env.bob, 'mine、theirs', [env.carol]), /^没有找到报表「mine、theirs」\|.*用中文逗号「，」分开$/);
+    assert.match(await problems(env.bob, '同名，没有的\nunconfirmed，broken', [env.carol]), /报表名称有误.*\|没有找到报表「没有的」\|没有找到报表「unconfirmed」\|有 2 张报表都叫「同名」.*\|报表「broken」用到的应用「没了」已经不可用/);
+    assert.match(await problems(env.bob, 'mine、theirs', [env.carol]), /^报表名称有误.*用中文逗号「，」分开\|没有找到报表「mine、theirs」$/);
+    assert.ok(env.fake.comments.at(-1)!.text.indexOf('中文逗号') < 80, 'in what Feishu shows of a comment');
     assert.equal(await problems(env.carol, 'mine，theirs', [env.carol]), '', 'for themselves');
     assert.equal(await problems(env.carol, 'mine，theirs', [env.alice, env.bob]), '', 'for others, whoever made the pages');
     assert.match(await problems(env.bob, ' ', []), /人员.*\|.*报表名称/);

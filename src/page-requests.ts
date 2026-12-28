@@ -266,8 +266,6 @@ export class PageRequests {
     if (progress.stopped) return this.tell(instance, 'stopped', [data.initiator], async () => this.card(row, serial, '管理员停止了这张单', 'red', '不会把人加进报表名单。需要的话，请核对后重新提交。'));
 
     if (row.status === PAGE_REQUEST_OPEN) {
-      // Whoever asked need not wait for the approvers to find out: only they can take it back and ask again.
-      if (data.problems.length) await this.tell(instance, `problems ${list}`, [data.initiator], async () => this.card(row, serial, '审批单要修改', 'red', `${data.problems.map(p => `- ${clean(p)}`).join('\n')}\n\n请撤回这张单，改好后重新提交。`));
       const turn = tasks.filter(t => t.status === 'PENDING').map(t => String(t.open_id));
       if (!turn.length) return true;
       const to = this.cfg.notifyTo ?? turn;
@@ -373,7 +371,7 @@ export class PageRequests {
     const { data } = row, ok = !data.problems.length && ready(data);
     const items = listItems(data), list = await this.listText(data);
     const md = [...await this.lines(row, serial), `**发起人**：${data.initiator ? (await this.names([data.initiator]))[0] : '（没有读到）'}`];
-    if (!ok) md.push('', '**先不要办理**：', ...(data.problems.length ? data.problems.map(p => `- ${clean(p)}`) : ['- 有应用没有声明用到的表，要等创建人补上']));
+    if (!ok) md.push('', '**先不要办理**：', ...(data.problems.length ? data.problems.map(p => `- ${clean(p)}`) : ['- 有应用没有声明用到的表，要等创建人补上']), '');
     else if (!items.length) md.push('', `这些报表打开时不查数据库，不用开通数据权限。核对后${why === 'confirm' ? '点下面的按钮' : '在审批单里点「已办理」'}，Amber 就把人加进报表名单。`);
     else md.push('', ...(this.cfg.handleNote ? [this.cfg.handleNote] : []), '```', ...list, '```', why === 'confirm' ? '审批已经办理，但办理前没有收到这份清单。**确认每个人的权限都开通后，再点下面的按钮**，Amber 就把人加进报表名单。' : '**确认每个人的权限都开通后，再点「已办理」**：Amber 不会再核对，会直接把人加进报表名单。');
     md.push(`[打开审批单](${requestUrl(row.instance)})`);
@@ -471,14 +469,15 @@ export class PageRequests {
     else if (names.length > MAX_PAGES) problems.push(`一张单最多填 ${MAX_PAGES} 张报表`);
     else {
       const live = this.store.listPages().filter(p => p.status === 'active');
-      let missing = false;
+      const missing: string[] = [];
       for (const n of names) {
         const byId = live.filter(p => p.id === n), hits = byId.length ? byId : live.filter(p => p.name === n || this.deps.label(p) === n);
-        if (!hits.length) { problems.push(`没有找到报表「${short(n)}」`); missing = true; }
+        if (!hits.length) missing.push(`没有找到报表「${short(n)}」`);
         else if (hits.length > 1) problems.push(`有 ${hits.length} 张报表都叫「${short(n)}」，分不出是哪一张`);
         else this.include(hits[0], null, pages, problems);
       }
-      if (missing) problems.push('请核对报表名称。填了多张报表时，用中文逗号「，」分开');
+      // First what to do: Feishu tells whoever asked about the comment, and shows only how it begins.
+      if (missing.length) problems.unshift('报表名称有误，请核对。多张报表用中文逗号「，」分开', ...missing);
       for (const host of [...pages]) {
         for (const e of this.deps.embedded(this.store.getPage(host.id)!)) {
           if (e.page) this.include(e.page, host.id, pages, problems);
