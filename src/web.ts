@@ -1067,7 +1067,9 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
   const groups: { chatId: string; name: string; commands: unknown[]; schedules: unknown[]; pages: unknown[]; dirs: string[]; keepDirs: string[] }[] = [];
   const admin = deps.isAdmin(unionId);
   let membershipUnknown = false;
-  const allPages = deps.pages ? store.listPages().filter(p => p.status === 'active') : [];
+  // By what they are called, as folders are: changing a page does not move it.
+  const allPages = (deps.pages ? store.listPages() : []).filter(p => p.status === 'active').map(p => ({ p, name: deps.pages!.label(p) }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh', { numeric: true }) || a.p.id.localeCompare(b.p.id)).map(x => x.p);
   // A page is listed for its owner, for the people it is shared with, and for admins (to manage; opening still needs access).
   const inCenter = store.filedIn(CENTER);
   const pagesIn = (chatId: string) => allPages.filter(p => p.chatId === chatId && !inCenter.has(pageFolderKey(p.id)) && (admin || p.ownerUnionId === unionId || p.access === 'group' || ((p.access === 'members' || p.access === 'people') && p.members.includes(unionId))))
