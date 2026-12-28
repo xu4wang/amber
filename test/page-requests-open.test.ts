@@ -287,6 +287,19 @@ test('page requests: people chosen from the group lose the page with the group, 
   } finally { await env.close(); }
 });
 
+test('page requests: with something wrong in it, the one who asked is told at once, and only once', async () => {
+  const env = await setup();
+  try {
+    await daily(env);
+    ask(env, 'daily、plain', [env.carol]); await poll(env); await poll(env);
+    const told = heard(env, env.bob, /审批单要修改/);
+    assert.equal(told.length, 1);
+    assert.match(FakeFeishu.text(told[0].card), /没有找到报表「daily、plain」.*用中文逗号「，」分开.*撤回这张单/s);
+    ask(env, 'daily', [env.carol]); await poll(env);
+    assert.equal(heard(env, env.bob, /审批单要修改/).length, 1, 'nothing wrong, nothing said');
+  } finally { await env.close(); }
+});
+
 test('page requests: turned down, the one who asked hears why', async () => {
   const env = await setup();
   try {

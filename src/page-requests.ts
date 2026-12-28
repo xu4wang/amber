@@ -266,6 +266,8 @@ export class PageRequests {
     if (progress.stopped) return this.tell(instance, 'stopped', [data.initiator], async () => this.card(row, serial, '管理员停止了这张单', 'red', '不会把人加进报表名单。需要的话，请核对后重新提交。'));
 
     if (row.status === PAGE_REQUEST_OPEN) {
+      // Whoever asked need not wait for the approvers to find out: only they can take it back and ask again.
+      if (data.problems.length) await this.tell(instance, `problems ${list}`, [data.initiator], async () => this.card(row, serial, '审批单要修改', 'red', `${data.problems.map(p => `- ${clean(p)}`).join('\n')}\n\n请撤回这张单，改好后重新提交。`));
       const turn = tasks.filter(t => t.status === 'PENDING').map(t => String(t.open_id));
       if (!turn.length) return true;
       const to = this.cfg.notifyTo ?? turn;
@@ -469,12 +471,14 @@ export class PageRequests {
     else if (names.length > MAX_PAGES) problems.push(`一张单最多填 ${MAX_PAGES} 张报表`);
     else {
       const live = this.store.listPages().filter(p => p.status === 'active');
+      let missing = false;
       for (const n of names) {
         const byId = live.filter(p => p.id === n), hits = byId.length ? byId : live.filter(p => p.name === n || this.deps.label(p) === n);
-        if (!hits.length) problems.push(`没有找到报表「${short(n)}」，请核对名称`);
+        if (!hits.length) { problems.push(`没有找到报表「${short(n)}」`); missing = true; }
         else if (hits.length > 1) problems.push(`有 ${hits.length} 张报表都叫「${short(n)}」，分不出是哪一张`);
         else this.include(hits[0], null, pages, problems);
       }
+      if (missing) problems.push('请核对报表名称。填了多张报表时，用中文逗号「，」分开');
       for (const host of [...pages]) {
         for (const e of this.deps.embedded(this.store.getPage(host.id)!)) {
           if (e.page) this.include(e.page, host.id, pages, problems);
