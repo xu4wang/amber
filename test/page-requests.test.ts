@@ -65,9 +65,9 @@ test('page requests: someone asks for colleagues; the tables come from what the 
     const [c, ...more] = env.fake.comments;
     assert.equal(more.length, 0);
     assert.deepEqual([c.instance, c.as], [id, 'ou_alice']);
-    assert.match(c.text, /「交易日报」\n用到的表：库\.商户、库\.交易、库\.汇率/);
+    assert.match(c.text, /\n\n1\. 交易日报\n　用到的表：库\.商户、库\.交易、库\.汇率/);
     assert.match(c.text, /^【Amber 检查】暂时不能办理：.*\n[^]*没有声明的应用：老/);
-    assert.match(c.text, /「plain」\n打开时不查数据库/);
+    assert.match(c.text, /\n\n2\. plain\n　用到的表：无，打开时不查数据库/);
     // Nobody gets anything from asking, whatever becomes of the approval.
     env.fake.approvals.get(id)!.status = 'APPROVED';
     await poll(env);
@@ -265,8 +265,8 @@ test('page requests: pages shown inside a requested page are part of the request
     // Once each; by name in the same chat too; not what an embedded page embeds, which is never shown there.
     assert.deepEqual(d.pages.map(p => [p.id, p.embeddedIn]), [['aaaaaaa4', ['aaaaaaa1']], ['aaaaaaa1', []], ['aaaaaaa2', ['aaaaaaa1']], ['aaaaaaa3', ['aaaaaaa1']]]);
     assert.deepEqual(d.pages[2].requires, { stock: ['库.甲'] });
-    assert.match(env.fake.comments[0].text, /^【Amber 检查】报表和人员都已核对。\n注意：直接写在网页里的数据，能打开报表就能看到/);
-    assert.match(env.fake.comments[0].text, /报表「inner」（嵌在「总览」里，会一起开通）\n用到的表：库\.甲/);
+    assert.match(env.fake.comments[0].text, /^【Amber 检查】报表和人员都已核对，共 2 张报表。\n注意：直接写在网页里的数据，能打开报表就能看到/);
+    assert.match(env.fake.comments[0].text, /\n2\. inner（嵌在「总览」里，会一起开通）\n　用到的表：库\.甲/);
     // One that cannot be shown any more, or is gone, stops the request.
     page(env, 'aaaaaaa6', 'closed');
     page(env, 'aaaaaaa7', 'broken', [], { embeds: ['aaaaaaa6', 'aaaaaaa9'] });
