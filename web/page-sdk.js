@@ -1364,6 +1364,8 @@
     let chart = null;
     const fmt = v => numFmt(v, s.format);
     const axisFmt = v => numFmt(v, s.format === 'pct' ? 'pct' : 'short');
+    // The first and last point lie on the chart's edges: their labels go inwards, or they would be cut off.
+    const ENDS = { showMinLabel: true, showMaxLabel: true, alignMinLabel: 'left', alignMaxLabel: 'right' };
     const build = () => {
       const data = asList(s.data), t = s.type || 'bar', ys = fieldsOf(s), sel = s.link ? selected(m, s.x) : null;
       const dim = (v, i) => sel == null || String(v) === sel ? i : Object.assign({}, typeof i === 'object' ? i : { value: i }, { itemStyle: { opacity: .35 } });
@@ -1374,7 +1376,7 @@
       // Long lines are thinned (LTTB) instead of drawing every point.
       const big = data.length > 2000 ? { sampling: 'lttb' } : {};
       let o;
-      if (t === 'line' || t === 'area') o = { tooltip: tip, legend, xAxis: { type: 'category', data: cats, boundaryGap: false }, yAxis: { type: 'value', axisLabel: { formatter: axisFmt } }, series: series('line', Object.assign({}, big, t === 'area' ? { areaStyle: { opacity: .15 } } : {})) };
+      if (t === 'line' || t === 'area') o = { tooltip: tip, legend, xAxis: { type: 'category', data: cats, boundaryGap: false, axisLabel: ENDS }, yAxis: { type: 'value', axisLabel: { formatter: axisFmt } }, series: series('line', Object.assign({}, big, t === 'area' ? { areaStyle: { opacity: .15 } } : {})) };
       else if (t === 'bar' || t === 'stack') o = { tooltip: Object.assign({ axisPointer: { type: 'shadow' } }, tip), legend, xAxis: { type: 'category', data: cats }, yAxis: { type: 'value', axisLabel: { formatter: axisFmt } },
         series: series('bar', k => Object.assign(t === 'stack' ? { stack: 'all' } : {}, { itemStyle: { borderRadius: t === 'stack' && k < ys.length - 1 ? 0 : [3, 3, 0, 0] } })) };
       else if (t === 'hbar') { const rows = data.slice().reverse(); o = { tooltip: Object.assign({ axisPointer: { type: 'shadow' } }, tip), legend, grid: { left: 8, right: 24, top: ys.length > 1 ? 32 : 8, bottom: 8, containLabel: true },
