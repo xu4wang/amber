@@ -251,6 +251,8 @@ export class PageService {
   flow!: Pick<Flow, 'submit' | 'reviewCopy' | 'goLiveTogether' | 'refreshClaimCard'>;
   /** Set when people are added to pages only through a request (page-requests.ts): where its form is. */
   requestUrl?: string;
+  /** Told when people were taken off a page and can no longer open it. */
+  onTakenOff?: (p: PageRow, people: string[], by: string) => Promise<void>;
   /** Takes a screenshot of a content path (/c/<link>/) on the page origin; set when a browser is configured. */
   shoot?: (path: string) => Promise<Buffer | undefined>;
 
@@ -1001,6 +1003,7 @@ export class PageService {
       if (inside(now) !== seen || !rosters.current()) continue;   // worked out from what is no longer so
       if (still && still.token !== confirmed) return { page: now, submitted: [], still };
       this.grant(now, actor.unionId, plan.access, plan.members, {}, plan.direct);
+      if (now.status === 'active') void this.tellTakenOff(now, plan, actor.unionId);
       return { page: this.store.getPage(id)!, submitted: [] };
     }
     throw changed();
@@ -1043,6 +1046,19 @@ export class PageService {
     }
     if (!pages.length && !others && !unchecked) return null;
     return { pages, others, unchecked, token: `${accessVersion(p)}.${digest([plan, pages.map(x => [x.page.id, x.people]), unchecked, others ? lost.sort() : null])}` };
+  }
+  /** People on the list before and not after, unless the page still opens for them as members of the group. Never holds up
+   *  the change itself, which is saved by now. */
+  private async tellTakenOff(before: PageRow, plan: AccessPlan, by: string): Promise<void> {
+    if (!this.onTakenOff) return;
+    try {
+      const people: string[] = [];
+      for (const u of before.members) {
+        if (plan.members.includes(u)) continue;
+        if (await opens({ ...before, ...plan }, u, v => this.deps.isMember(before.chatId, v)) !== true) people.push(u);
+      }
+      if (people.length) await this.onTakenOff(before, people, by);
+    } catch (e: any) { console.log(new Date().toISOString(), 'taken off: not told', before.id, e?.message); }
   }
   private insidePages(p: PageRow): PageRow[] { return [...new Map(this.embedded(p).flatMap(e => e.page ? [[e.page.id, e.page] as const] : [])).values()]; }
 

@@ -138,6 +138,7 @@ export class AmberBot {
       declaring: () => Object.entries(cfg.services).filter(([, d]) => d.requires).map(([n]) => n),
       open: (ids, people, by) => this.pages.open(ids, people, by), url: p => this.pages.url(p as any), nameOf: u => this.nameOf(u), send: (to, card, once) => this.flow.send(to, card, once),
     });
+    if (cfg.pageRequests?.required && cfg.pageRequests.handleChat) this.pages.onTakenOff = (p, people, by) => this.pageRequests!.takenOff(p, people, by);
     if (cfg.pageRequests?.required) this.pages.requestUrl = requestFormUrl(cfg.pageRequests.formId);
     this.trash = new TrashService(store, { isAdmin: deps.isAdmin, isMember: deps.isMember, pages: this.pages });
     this.scheduler = new Scheduler(store, deps);

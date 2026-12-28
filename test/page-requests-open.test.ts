@@ -344,3 +344,42 @@ test('page requests: the website takes people off but adds nobody', async () => 
     assert.deepEqual(env.amber.store.getPageRequest(by)!.data.pages.map(p => p.name), ['daily']);
   } finally { await env.close(); }
 });
+
+test('page requests: people taken off a page are named to the group that checks access to data', async () => {
+  const env = await setup({ handleChat: 'oc_data' });
+  try {
+    env.fake.chats.set('oc_data', { ...env.fake.chats.get(GROUP)! });
+    await daily(env); page(env, 'aaaaaaa2', 'plain', [], { access: 'people', members: ['on_carol'] });
+    const { store, bot } = env.amber, by = { unionId: 'on_bob' };
+    const told = () => env.fake.sent.filter(s => (s.to as any).chatId === 'oc_data').map(s => FakeFeishu.text(s.card));
+    const settle = async (n: number) => { for (let i = 0; i < 50 && told().length < n; i++) await new Promise(r => setTimeout(r, 10)); await new Promise(r => setTimeout(r, 50)); assert.equal(told().length, n); };
+    store.updatePage('aaaaaaa1', { access: 'people', members: ['on_alice', 'on_carol'] });
+    await bot.pages.setAccess('aaaaaaa1', by, 'people', ['on_alice']);
+    await settle(1);
+    assert.match(told()[0], /移出报表名单.*on_carol.*库\.商户.*库\.交易/s);
+    assert.doesNotMatch(told()[0], /on_alice/);
+    // Nothing changes for anyone: nothing is said.
+    await bot.pages.setAccess('aaaaaaa1', by, 'people', ['on_alice']);
+    // It asks for no data.
+    await bot.pages.setAccess('aaaaaaa2', by, 'owner', []);
+    await settle(1);
+    await bot.pages.setAccess('aaaaaaa1', by, 'owner', []);
+    await settle(2);
+    assert.match(told()[1], /on_alice/);
+    // Off the list, but in the group that may open it.
+    store.updatePage('aaaaaaa1', { access: 'people', members: ['on_carol'] });
+    const isMember = (bot.pages as any).deps.isMember;
+    (bot.pages as any).deps.isMember = async () => true;
+    await bot.pages.setAccess('aaaaaaa1', by, 'group', []);
+    await settle(2);
+    (bot.pages as any).deps.isMember = isMember;
+    // Feishu does not answer at first.
+    store.updatePage('aaaaaaa1', { access: 'people', members: ['on_carol'] });
+    const pr = (bot as any).pageRequests, send = pr.deps.send;
+    pr.retryMs = 1; let failed = 0; const uuids = new Set<string>();
+    pr.deps.send = async (...a: any[]) => { uuids.add(a[2].uuid); if (failed++ < 2) throw new Error('timeout'); return send(...a); };
+    await bot.pages.setAccess('aaaaaaa1', by, 'owner', []);
+    await settle(3);
+    assert.equal(uuids.size, 1);
+  } finally { await env.close(); }
+});

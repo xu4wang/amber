@@ -6,7 +6,7 @@
 // access to the data, Amber adds them. It does not check that access; without it the page opens and its queries are refused.
 import type * as lark from '@larksuiteoapi/node-sdk';
 import type { CommandRow, PageRow, Store } from './db.ts';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { declaredFor } from './late-declarations.ts';
 import { closedCard, pageRequestCard, sanitizeMarkdown } from './cards.ts';
 import { AmberError } from './engine.ts';
@@ -120,7 +120,7 @@ export interface PageRequestDeps {
 const APPROVAL_APP = 'https://applink.feishu.cn/client/mini_program/open?appId=cli_9cb844403dbb9108';
 export const requestFormUrl = (formId?: string): string => `${APPROVAL_APP}&mode=appCenter&width=1136&height=750&path=${encodeURIComponent(formId ? `pc/pages/create-form/index?id=${formId}` : 'pc/pages/create/index')}`;
 const requestUrl = (instance: string): string => `${APPROVAL_APP}&mode=sidebar-semi&path=${encodeURIComponent(`pages/detail/index?instanceId=${instance}`)}`;
-const MAX_TRIES = 5;
+const MAX_TRIES = 5, TAKEN_OFF_TRIES = 4;
 /** Feishu drops a repeat (same uuid) for an hour: a send still under way when this is over must land within that. */
 const CHAT_RETRY_MS = 50 * 60_000, CHAT_TIMEOUT_MS = 20_000;
 
@@ -135,6 +135,8 @@ export class PageRequests {
   private cfg: PageRequestConfig;
   private deps: PageRequestDeps;
   private busy = new Map<string, Promise<void>>();
+  /** Between tries of a notice nothing comes back to later. */
+  retryMs = 10_000;
 
   constructor(client: lark.Client, store: Store, cfg: PageRequestConfig, deps: PageRequestDeps) {
     this.client = client; this.store = store; this.cfg = cfg; this.deps = deps;
@@ -365,6 +367,30 @@ export class PageRequests {
   private async chatCard(row: PageRequestRow, serial: string): Promise<object> {
     const text = [...(this.cfg.handleChatNote ? [this.cfg.handleChatNote] : []), '```', ...await this.listText(row.data), '```'].join('\n');
     return this.card(row, serial, '有一张报表审批要核对数据权限', 'blue', text);
+  }
+  /** People were taken off a page on the website: the group that checks access to data hears of it, as they may still have
+   *  that access. Not sent for pages that ask for no data. Whether to take the access back is theirs to decide. */
+  async takenOff(p: PageRow, people: string[], by: string): Promise<void> {
+    const d = this.describe(p, []), tables = [...new Set(Object.values(d.requires).flat())];
+    if (!tables.length && !d.undeclared.length) return;
+    const names = await this.names(people), [who] = await this.names([by]);
+    const card = closedCard('有人被移出报表名单', 'orange', [
+      `**报表**：[${clean(d.label)}](${this.deps.url(p)})`, `**操作人**：${who}`, '',
+      '他们已经打不开这张报表，但数据权限还在。请管理员决定要不要收回；收回前先确认他们没有别的报表或工作还要用这些表。',
+      '```', '移出的人：', ...people.map((u, i) => `${names[i]} ${u}`), '用到的表：', ...tables,
+      ...(d.undeclared.length ? [`（应用${[...new Set(d.undeclared.map(u => `「${clean(u.app)}」`))].join('、')}没有声明用到的表）`] : []), '```',
+    ].join('\n'));
+    // Tried again with the same uuid: Feishu posts it once, also when an answer got lost.
+    const uuid = randomUUID();
+    let why = '';
+    for (let i = 0; i < TAKEN_OFF_TRIES; i++) {
+      if (i) await new Promise(r => setTimeout(r, this.retryMs * i));
+      try {
+        if (!await this.deps.send({ chatId: this.cfg.handleChat! }, card, { uuid, timeoutMs: CHAT_TIMEOUT_MS })) throw new Error('no message id');
+        return this.store.audit(null, 'page.taken_off_told', { id: p.id, people });
+      } catch (e) { why = (e as Error).message; log('taken off: group not told', p.id, why); }
+    }
+    this.store.audit(null, 'page.taken_off_untold', { id: p.id, people, why });
   }
   /** For the people of the last node: everything they need, with a list to pass on. */
   private async handleCard(row: PageRequestRow, serial: string, why: 'turn' | 'confirm'): Promise<object> {
