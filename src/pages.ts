@@ -1106,6 +1106,40 @@ export class PageService {
     return this.store.getPage(id)!;
   }
 
+  /** The owner names a card on the open page; everyone sees it at once. `key` is its title in the page's files: when a new
+   *  version changes that, the new title shows. An empty one brings the page's own back. */
+  setCardTitle(id: string, actor: string, rawKey: unknown, rawTitle: unknown): Record<string, string> {
+    const p = this.store.getPage(id);
+    if (!p || p.status !== 'active') throw new AmberError('not_found', '页面不存在');
+    if (actor !== p.ownerUnionId) throw new AmberError('forbidden', '只有页面的创建人可以修改卡片标题');
+    const tidy = (v: unknown) => (typeof v === 'string' ? v : '').replace(/\s+/g, ' ').trim(), key = tidy(rawKey), title = tidy(rawTitle);
+    if (!key || key.length > 220) throw new AmberError('bad_request', '这个标题太长，不能修改');
+    if (title.length > 60) throw new AmberError('bad_request', '标题最多 60 个字');
+    const all = new Map(Object.entries(p.cardTitles)), from = all.get(key);
+    if (title && title !== key.replace(/\|\d+$/, '')) all.set(key, title); else all.delete(key);
+    if (all.size > 200) throw new AmberError('bad_request', '一个页面最多修改 200 个标题');
+    if (all.get(key) !== from) {
+      this.store.updatePage(id, { cardTitles: Object.fromEntries(all) });
+      this.store.audit(actor, 'page.card_title', { id, name: p.name, card: key, title: all.get(key) ?? null, ...(from ? { from } : {}) });
+    }
+    return Object.fromEntries(all);
+  }
+
+  /** The owner changed places of cards on the open page: which card each seat shows, for everyone. {} = as in the files. */
+  setPlaces(id: string, actor: string, raw: unknown): Record<string, string> {
+    const p = this.store.getPage(id);
+    if (!p || p.status !== 'active') throw new AmberError('not_found', '页面不存在');
+    if (actor !== p.ownerUnionId) throw new AmberError('forbidden', '只有页面的创建人可以移动卡片');
+    const all = raw && typeof raw === 'object' && !Array.isArray(raw) ? Object.entries(raw as Record<string, unknown>) : null;
+    const isPath = (v: unknown) => typeof v === 'string' && v.length <= 500 && /^BODY(>[A-Za-z][A-Za-z0-9-]*:[1-9]\d{0,4})+$/.test(v);
+    // Every card has exactly one seat, or one would cover another.
+    if (!all || all.length > 200 || !all.every(e => e.every(isPath)) || new Set(all.map(e => e[1])).size !== all.length || !all.every(e => all.some(o => o[1] === e[0]))) throw new AmberError('bad_request', '卡片位置不正确，请刷新后再试');
+    const places = Object.fromEntries(all) as Record<string, string>;
+    this.store.updatePage(id, { places });
+    this.store.audit(actor, 'page.places', { id, name: p.name, moved: all.length });
+    return places;
+  }
+
   /** Files the page under a folder on the website (display only). */
   setFolder(id: string, actor: string, isAdmin: boolean, raw: unknown): string {
     const p = this.store.getPage(id);

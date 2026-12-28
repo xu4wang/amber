@@ -158,6 +158,23 @@ test('page info: the display name and description are edited on the website', as
     const bobC = await login(bob), carolC = await login(carol);
     await post(bobC, `${api}/access`, { version: listVersion(env, `${api}/access`), access: 'group' });
     const row = async (c: string) => JSON.parse((await get(c, '/web/api/overview')).text).groups.find((g: any) => g.chatId === GROUP).pages[0];
+    // Card titles: changed by the owner on the open page, seen by everyone, kept over new versions.
+    assert.equal((await post(carolC, `${api}/titles`, { key: '每日笔数', title: 'x' })).status, 403);
+    assert.equal((await post(bobC, `${api}/titles`, { key: '每日笔数', title: '长'.repeat(61) })).status, 400);
+    assert.equal((await post(bobC, `${api}/titles`, { key: '', title: 'x' })).status, 400);
+    assert.deepEqual((await post(bobC, `${api}/titles`, { key: ' 每日\n笔数', title: ' 成功  笔数 ' })).body.titles, { '每日 笔数': '成功 笔数' });
+    assert.deepEqual((await post(bobC, `${api}/titles`, { key: '__proto__', title: 'x' })).body.ok, true);
+    const renamed = JSON.parse((await get(carolC, `${api}/custom`)).text);
+    assert.deepEqual(renamed.titles['每日 笔数'], '成功 笔数');
+    // Places of cards: the same, each card with one seat.
+    const two = { 'BODY>DIV:1': 'BODY>DIV:2', 'BODY>DIV:2': 'BODY>DIV:1' };
+    assert.equal((await post(carolC, `${api}/places`, { places: two })).status, 403);
+    for (const places of [null, [], { 'BODY>DIV:1': 'BODY>DIV:2' }, { 'BODY>DIV:1': 'BODY>DIV:1', 'BODY>DIV:2': 'BODY>DIV:1' }, { x: 'x' }]) assert.equal((await post(bobC, `${api}/places`, { places })).status, 400);
+    assert.deepEqual((await post(bobC, `${api}/places`, { places: two })).body.places, two);
+    assert.deepEqual(JSON.parse((await get(carolC, `${api}/custom`)).text).places, two);
+    assert.deepEqual((await post(bobC, `${api}/places`, { places: {} })).body.places, {});
+    await post(bobC, `${api}/titles`, { key: '__proto__', title: '' });
+    assert.deepEqual((await post(bobC, `${api}/titles`, { key: '每日 笔数', title: '' })).body.titles, {});
     assert.equal((await post(carolC, `${api}/edit`, { title: '我来改' })).status, 403);
     assert.equal((await post(bobC, `${api}/edit`, { title: '长'.repeat(41) })).status, 400);
     assert.equal((await post(bobC, `${api}/edit`, { title: '好', description: '长'.repeat(1001) })).status, 400);

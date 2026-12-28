@@ -333,7 +333,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         const back = from && from.id !== p.id && (await deps.pages.canView(from, who.unionId)) ? { url: `/p/${from.id}/${url.searchParams.get('dev') === '1' && deps.pages.devOf(from, who.unionId) ? 'dev/' : ''}`, name: deps.pages.label(from) } : null;
         const title = dev ? `【开发版】${deps.pages.label(p, dev.version)}` : deps.pages.label(p);
         const draft = deps.pages.draftOf(p, who.unionId);
-        const data = JSON.stringify({ id: p.id, name: p.name, dev: !!dev, draft, src: `${pagesOrigin}/c/${deps.pages.token(dev ?? p, who.unionId)}/`, pagesOrigin, me: (await deps.nameOf(who.unionId)) ?? '', allowHosts: getGlobalAllowHosts(store), embeds, back }).replace(/</g, '\\u003c');
+        const data = JSON.stringify({ id: p.id, name: p.name, dev: !!dev, draft, src: `${pagesOrigin}/c/${deps.pages.token(dev ?? p, who.unionId)}/`, pagesOrigin, me: (await deps.nameOf(who.unionId)) ?? '', allowHosts: getGlobalAllowHosts(store), embeds, back, custom: { titles: p.cardTitles, places: p.places, edit: !dev && p.ownerUnionId === who.unionId } }).replace(/</g, '\\u003c');
         return send(res, 200, 'text/html; charset=utf-8', shellTpl.replace('__TITLE__', () => escHtml(title)).replace('__PAGE_DATA__', () => data), {
           'content-security-policy': `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-src ${pagesOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
           // Framed only by Amber's own website (clicking a page there opens it in the right-hand pane).
@@ -429,6 +429,12 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         }
         const pv = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/versions$/.exec(url.pathname) : null;
         if (pv) return json(res, 200, { ok: true, ...deps.pages!.versions(pv[1], who.unionId) });
+        const pt = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/custom$/.exec(url.pathname) : null;
+        if (pt) {
+          const p = store.getPage(pt[1]);
+          if (!p || !(await deps.pages!.canView(p, who.unionId))) return json(res, 404, { ok: false, error: 'not_found' });
+          return json(res, 200, { ok: true, titles: p.cardTitles, places: p.places });
+        }
         const pc = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/compare$/.exec(url.pathname) : null;
         if (pc) return json(res, 200, { ok: true, ...deps.pages!.compare(pc[1], who.unionId, String(url.searchParams.get('from')), String(url.searchParams.get('to'))) });
         const pu = req.method === 'GET' && deps.pages ? /^\/web\/api\/pages\/([0-9a-f]{8})\/usage$/.exec(url.pathname) : null;
@@ -604,7 +610,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           if (body.confirm !== true) throw new AmberError('needs_confirm', '请确认后再彻底删除');
           return json(res, 200, { ok: true, ...deps.trash.purge(m[1], m[2], who.unionId) });
         }
-        if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|review|delete|folder|center|publish|rollback|edit)$/.exec(url.pathname))) {
+        if (deps.pages && (m = /^\/web\/api\/pages\/([0-9a-f]{8})\/(run|access|review|delete|folder|center|publish|rollback|edit|titles|places)$/.exec(url.pathname))) {
           const id = m[1];
           if (m[2] === 'access') {
             const { page: p, submitted, still } = await deps.pages.setAccess(id, { unionId: who.unionId, openId: who.openId ?? undefined }, body.access, body.members,
@@ -620,6 +626,8 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           if (m[2] === 'review') return json(res, 200, { ok: true, submitted: await deps.pages.review(id, { unionId: who.unionId, openId: who.openId ?? undefined }) });
           if (m[2] === 'delete') { deps.pages.remove(id, who.unionId, deps.isAdmin(who.unionId)); return json(res, 200, { ok: true }); }
           if (m[2] === 'publish') { const r = await deps.pages.publishDev(id, { unionId: who.unionId, openId: who.openId ?? undefined }, Number(body.version), { submit: body.submit === true, apps: body.apps }); return json(res, 200, { ok: true, version: r.page.version, submitted: r.submitted }); }
+          if (m[2] === 'titles') return json(res, 200, { ok: true, titles: deps.pages.setCardTitle(id, who.unionId, body.key, body.title) });
+          if (m[2] === 'places') return json(res, 200, { ok: true, places: deps.pages.setPlaces(id, who.unionId, body.places) });
           if (m[2] === 'edit') { deps.pages.edit(id, who.unionId, deps.isAdmin(who.unionId), body.title, body.description); return json(res, 200, { ok: true }); }
           if (m[2] === 'rollback' && body.dev !== undefined) return json(res, 200, { ok: true, ...deps.pages.rollbackDev(id, who.unionId, Number(body.dev)) });
           if (m[2] === 'rollback') return json(res, 200, { ok: true, ...deps.pages.rollback(id, who.unionId, Number(body.version)) });
