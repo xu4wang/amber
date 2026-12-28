@@ -670,9 +670,9 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           return json(res, 200, { ok: true, scheduleId: sch.id, rule: describeRule(sch.rule), next: formatAt(sch.nextRunAt, sch.rule.tz) });
         }
         if (url.pathname === '/web/api/messages/read') {
-          const id = Number(body.id);
-          if (!Number.isSafeInteger(id) || id < 1) throw new AmberError('bad_request', '参数不对');
-          store.readMessages(who.unionId, id, body.upTo === true);
+          const all = body.all === true, id = Number(body.id);
+          if (!all && (!Number.isSafeInteger(id) || id < 1)) throw new AmberError('bad_request', '参数不对');
+          store.readMessages(who.unionId, all ? undefined : id);
           return json(res, 200, { ok: true, unread: store.unreadMessages(who.unionId) });
         }
         // People to share a page with: names for union_ids, or a company email to the person.

@@ -1402,9 +1402,9 @@ export class Store {
   unreadMessages(unionId: string): number {
     return Number((this.db.prepare('SELECT count(*) n FROM messages WHERE union_id = ? AND read_at IS NULL').get(unionId) as { n: number }).n);
   }
-  /** One of someone's own, or all up to it: what came after they looked stays unread. */
-  readMessages(unionId: string, id: number, upTo: boolean): void {
-    this.db.prepare(`UPDATE messages SET read_at = ? WHERE union_id = ? AND read_at IS NULL AND id ${upTo ? '<=' : '='} ?`).run(Date.now(), unionId, id);
+  /** One of someone's own, or all of them, those that came a moment ago too. */
+  readMessages(unionId: string, id?: number): void {
+    this.db.prepare(`UPDATE messages SET read_at = ? WHERE union_id = ? AND read_at IS NULL${id === undefined ? '' : ' AND id = ?'}`).run(Date.now(), unionId, ...(id === undefined ? [] : [id]));
   }
 
   // ---------- requests to open pages

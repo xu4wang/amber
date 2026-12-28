@@ -46,7 +46,7 @@ test('messages: people taken off a page are told, once, and only when they lost 
   } finally { await env.close(); }
 });
 
-test('messages: read one by one or all up to the last seen, never someone else\'s', async () => {
+test('messages: read one by one or all at once, never someone else\'s', async () => {
   const x = await setup();
   const { env, carol, login, post, get } = x, { store } = env.amber;
   try {
@@ -58,8 +58,7 @@ test('messages: read one by one or all up to the last seen, never someone else\'
     assert.equal((await read({ id: ids[1] })).body.unread, 2);
     assert.equal((await read({ id: other })).body.unread, 2);
     add(carol.unionId, 'late');
-    assert.equal((await read({ id: ids[0], upTo: true })).body.unread, 1, 'what came since stays unread');
-    assert.equal((await read({ id: other, upTo: true })).body.unread, 1);
+    assert.equal((await read({ all: true })).body.unread, 0, 'one that came a moment ago too');
     assert.equal(store.unreadMessages(env.alice.unionId), 1);
     for (const bad of [{}, { id: 'x' }, { id: 0 }, { id: 1.5 }]) assert.equal((await read(bad)).body.ok, false);
     assert.equal((await get('', '/web/api/messages')).status, 401);

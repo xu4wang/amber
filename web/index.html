@@ -570,7 +570,7 @@ dialog.dlg { background: var(--panel); border-radius: 12px; }
 #msg-list { overflow-y: auto; flex: 1; }
 .msg { position: relative; padding: 14px 16px 10px 32px; border-bottom: 1px solid var(--line); }
 .msg:last-child { border-bottom: 0; }
-.msg.new { background: var(--accent-soft); }
+.msg.new { background: var(--accent-soft); cursor: pointer; }
 .msg.new::before { content: ''; position: absolute; left: 15px; top: 21px; width: 7px; height: 7px; border-radius: 50%; background: #c4281c; }
 .msg b { display: block; font-size: 14px; line-height: 21px; font-weight: 500; overflow-wrap: anywhere; } .msg.new b { font-weight: 600; }
 .msg .by { margin-top: 2px; font-size: 13px; line-height: 20px; color: var(--muted); }
@@ -2171,9 +2171,9 @@ function drawMsgs() {
   const list = MSG_NEW ? MSGS.messages.filter(m => !m.read) : MSGS.messages, top = document.getElementById('msg-list')?.scrollTop ?? 0;
   box.innerHTML = `<div class="top"><h2>${tr`消息`}</h2><button type="button" data-msg="all"${MSGS.unread ? '' : ' disabled'}>${tr`全部已读`}</button><button type="button" class="close" data-msg="close" aria-label="${tr`关闭`}">×</button></div>
     <div class="by-read"><button type="button" data-msg="any" class="${MSG_NEW ? '' : 'on'}">${tr`全部`}</button><button type="button" data-msg="new" class="${MSG_NEW ? 'on' : ''}">${MSGS.unread ? tr`未读 ${MSGS.unread}` : tr`未读`}</button></div>
-    <div id="msg-list">${list.map(m => `<div class="msg${m.read ? '' : ' new'}"><b>${m.url ? tr`你曾被移出报表「${esc(m.title)}」的名单` : tr`你已不能查看报表「${esc(m.title)}」`}</b>
+    <div id="msg-list">${list.map(m => `<div class="msg${m.read ? '' : ' new'}" data-msg-id="${m.id}"><b>${m.url ? tr`你曾被移出报表「${esc(m.title)}」的名单` : tr`你已不能查看报表「${esc(m.title)}」`}</b>
       <div class="by">${m.by ? tr`${esc(m.by)} 把你移出了名单` + ' · ' : ''}${fmtTime(m.at)}${m.gone ? tr` · 报表已删除` : m.url ? tr` · 现在可以查看` : ''}</div>
-      <div class="act">${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener" data-msg-go="${m.id}">${tr`打开报表`}</a>` : MSGS.requestUrl && !m.gone ? `<a href="${esc(MSGS.requestUrl)}" target="_blank" rel="noopener noreferrer" data-msg-go="${m.id}">${tr`去飞书提审批`}</a>` : ''}${m.read ? '' : `<button type="button" data-msg-read="${m.id}">${tr`标为已读`}</button>`}</div></div>`).join('') || `<p class="none">${MSG_NEW ? tr`没有未读消息` : tr`还没有消息`}</p>`}</div>`;
+      <div class="act">${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${tr`打开报表`}</a>` : MSGS.requestUrl && !m.gone ? `<a href="${esc(MSGS.requestUrl)}" target="_blank" rel="noopener noreferrer">${tr`去飞书提审批`}</a>` : ''}${m.read ? '' : `<button type="button">${tr`标为已读`}</button>`}</div></div>`).join('') || `<p class="none">${MSG_NEW ? tr`没有未读消息` : tr`还没有消息`}</p>`}</div>`;
   document.getElementById('msg-list').scrollTop = top;
 }
 function msgsPlace() {
@@ -2190,10 +2190,11 @@ function msgsOpen(on) {
   document.body.insertAdjacentHTML('beforeend', `<section id="msgs" role="dialog" aria-label="${tr`消息`}"></section>`);
   msgsPlace(); drawMsgs(); loadMsgs();
 }
-async function msgsRead(id, upTo) {
-  for (const m of MSGS.messages) if (!m.read && (upTo ? m.id <= id : m.id === id)) m.read = true;
+/** One, or all without an id. */
+async function msgsRead(id) {
+  for (const m of MSGS.messages) if (id === undefined || m.id === id) m.read = true;
   MSGS.unread = MSGS.messages.filter(m => !m.read).length; drawMsgs();
-  const r = await post('/web/api/messages/read', { id, upTo }).catch(() => null);
+  const r = await post('/web/api/messages/read', id === undefined ? { all: true } : { id }).catch(() => null);
   if (!r || !r.ok) toast(tr`没有保存成功，请再试一次`);
   loadMsgs();
 }
@@ -2201,11 +2202,12 @@ document.addEventListener('click', ev => {
   if (ev.target.closest('#bell')) return msgsOpen(!document.getElementById('msgs'));
   const box = ev.target.closest('#msgs');
   if (!box) { if (document.getElementById('msgs')) msgsOpen(false); return; }
-  const go = ev.target.closest('[data-msg-go], [data-msg-read]');
-  if (go) { const id = Number(go.dataset.msgGo || go.dataset.msgRead); if (MSGS.messages.some(m => m.id === id && !m.read)) msgsRead(id, false); return; }
+  // Anywhere on a message, its links too; not at the end of selecting its text.
+  const row = ev.target.closest('[data-msg-id]');
+  if (row) { const id = Number(row.dataset.msgId); if (getSelection().isCollapsed && MSGS.messages.some(m => m.id === id && !m.read)) msgsRead(id); return; }
   const op = ev.target.closest('[data-msg]')?.dataset.msg;
   if (op === 'close') msgsOpen(false);
-  else if (op === 'all' && MSGS.messages.length) msgsRead(MSGS.messages[0].id, true);
+  else if (op === 'all') msgsRead();
   else if (op === 'any' || op === 'new') { MSG_NEW = op === 'new'; drawMsgs(); }
 }, true);   // before the buttons below are drawn anew by it
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && document.getElementById('msgs')) { msgsOpen(false); document.getElementById('bell').focus(); } });
