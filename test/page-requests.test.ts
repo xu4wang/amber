@@ -65,9 +65,9 @@ test('page requests: someone asks for colleagues; the tables come from what the 
     const [c, ...more] = env.fake.comments;
     assert.equal(more.length, 0);
     assert.deepEqual([c.instance, c.as], [id, 'ou_alice']);
-    assert.match(c.text, /\n\n1\. 报表一：交易日报\n　用到的表：库\.商户、库\.交易、库\.汇率/);
+    assert.match(c.text, /\n\n1\. 报表一：交易日报\n- 用到的表：库\.商户、库\.交易、库\.汇率/);
     assert.match(c.text, /^【Amber 检查】暂时不能办理：.*\n[^]*没有声明的应用：老/);
-    assert.match(c.text, /\n\n3\. 报表三：plain\n　用到的表：无，打开时不查数据库/);
+    assert.match(c.text, /\n\n3\. 报表三：plain\n- 用到的表：无，打开时不查数据库/);
     // Nobody gets anything from asking, whatever becomes of the approval.
     env.fake.approvals.get(id)!.status = 'APPROVED';
     await poll(env);
@@ -267,9 +267,9 @@ test('page requests: pages shown inside a requested page are part of the request
     assert.deepEqual(d.pages[2].requires, { stock: ['库.甲'] });
     assert.match(env.fake.comments[0].text, /^【Amber 检查】报表和人员都已核对，共 2 张报表。\n注意：直接写在网页里的数据，能打开报表就能看到/);
     // What was named, then under each page those inside it; one that is both stands in both places.
-    assert.equal(env.fake.comments[0].text.split('\n').slice(3).join('\n'), ['1. 报表一：named', '　用到的表：无，打开时不查数据库', '',
-      '2. 报表二：总览', '　用到的表：无，打开时不查数据库',
-      '　　2.1 嵌套子报表一：named', '　　用到的表：无，打开时不查数据库', '　　2.2 嵌套子报表二：inner', '　　用到的表：库.甲', '　　2.3 嵌套子报表三：part', '　　用到的表：无，打开时不查数据库'].join('\n'));
+    assert.equal(env.fake.comments[0].text.split('\n').slice(3).join('\n'), ['1. 报表一：named', '- 用到的表：无，打开时不查数据库', '',
+      '2. 报表二：总览', '- 用到的表：无，打开时不查数据库',
+      '2.1 嵌套子报表一：named', '- 用到的表：无，打开时不查数据库', '2.2 嵌套子报表二：inner', '- 用到的表：库.甲', '2.3 嵌套子报表三：part', '- 用到的表：无，打开时不查数据库'].join('\n'));
     // One that cannot be shown any more, or is gone, stops the request.
     page(env, 'aaaaaaa6', 'closed');
     page(env, 'aaaaaaa7', 'broken', [], { embeds: ['aaaaaaa6', 'aaaaaaa9'] });

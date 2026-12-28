@@ -534,19 +534,19 @@ export function findings(d: PageRequestData): string {
   // Amber cannot tell what a page carries in its own files, so this is said of every page, where a long comment is not cut.
   if (d.pages.length) lines.push('注意：直接写在网页里的数据，能打开报表就能看到，不受数据权限限制。');
   if (d.problems.length) lines.push('', '问题：', ...d.problems.map(p => `- ${p}`));
-  const needs = (p: RequestedPage, pad: string) => {
+  const needs = (p: RequestedPage) => {
     const names = [...new Set(Object.values(p.requires).flat())];
-    if (names.length) lines.push(`${pad}用到的表：${names.join('、')}`);
-    if (p.undeclared.length) lines.push(`${pad}没有声明的应用：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
-    if (!names.length && !p.undeclared.length) lines.push(`${pad}用到的表：无，打开时不查数据库`);
+    if (names.length) lines.push(`- 用到的表：${names.join('、')}`);
+    if (p.undeclared.length) lines.push(`- 没有声明的应用：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
+    if (!names.length && !p.undeclared.length) lines.push('- 用到的表：无，打开时不查数据库');
   };
   // What was asked for, and under each what is shown inside it (which is opened with it).
   for (const [i, p] of asked.entries()) {
     lines.push('', `${i + 1}. 报表${zhNumber(i + 1)}：${short(p.label)}`);
-    needs(p, '　');
+    needs(p);
     for (const [k, e] of d.pages.filter(e => e.embeddedIn?.includes(p.id)).entries()) {
-      lines.push(`　　${i + 1}.${k + 1} 嵌套子报表${zhNumber(k + 1)}：${short(e.label)}`);
-      needs(e, '　　');
+      lines.push(`${i + 1}.${k + 1} 嵌套子报表${zhNumber(k + 1)}：${short(e.label)}`);
+      needs(e);
     }
   }
   const text = lines.join('\n');
