@@ -465,8 +465,9 @@
   // Its bottom edge changes the height, of the cards beside it too where they end on the same line. A corner changes both.
   // Kept in the viewer's browser, for this page; a double click on the edge brings the page's own width back.
   const SIZE_KEY = `amber-size:${PAGE_ID}`, NARROW = 860, MIN_CARD = 120, MIN_PAGE = 480;
-  let sizes = null;                 // { path: { w } | { n, r: [shares of the row] }, 'path|h': { h } }
+  let sizes = null;                 // { path: { n, r: [shares of the row] }, 'path|w': { w }, 'path|h': { h } }
   const sized = new Map();          // element -> { path, props: the inline styles it had, at: the window width }
+  const wide = new Map();           // the same for the width of the page's content: it may be a row as well
   const tall = new Map();           // the same for heights; on the card also `body`, what grows in it
   const px = v => parseFloat(v) || 0;
   const pathOf = el => { const p = []; for (let n = el; n && n !== document.body; n = n.parentElement) p.unshift(`${n.tagName}:${[...n.parentElement.children].filter(c => c.tagName === n.tagName).indexOf(n) + 1}`); return ['BODY', ...p].join('>'); };
@@ -481,7 +482,7 @@
     s.at = window.innerWidth;
     return s;
   };
-  const unsize = (path, map = path && path.endsWith('|h') ? tall : sized) => { for (const [el, s] of map) if (!path || s.path === path) { for (const [k, [v, p]] of Object.entries(s.props)) if (v) el.style.setProperty(k, v, p); else el.style.removeProperty(k); map.delete(el); } };
+  const unsize = (path, map = !path ? sized : path.endsWith('|h') ? tall : path.endsWith('|w') ? wide : sized) => { for (const [el, s] of map) if (!path || s.path === path) { for (const [k, [v, p]] of Object.entries(s.props)) if (v) el.style.setProperty(k, v, p); else el.style.removeProperty(k); map.delete(el); } };
   const inFlow = el => { const s = getComputedStyle(el); return s.display !== 'none' && s.position !== 'absolute' && s.position !== 'fixed' && el.getClientRects().length > 0; };
   const inner = el => { const s = getComputedStyle(el), r = el.getBoundingClientRect(); return { left: r.left + px(s.borderLeftWidth) + px(s.paddingLeft), width: r.width - px(s.borderLeftWidth) - px(s.borderRightWidth) - px(s.paddingLeft) - px(s.paddingRight) }; };
   /** The row a cell stands in, when its parent lays its children out side by side. */
@@ -490,8 +491,12 @@
     if (!el || !inFlow(cell)) return null;
     if (/^(inline-)?grid$/.test(s.display)) {
       const tracks = s.gridTemplateColumns.split(' ').map(px), gap = px(s.columnGap), left = inner(el).left;
-      if (tracks.length < 2 || !tracks.every(t => t > 0)) return null;
-      return { el, grid: true, gap, sizes: tracks, edges: tracks.map((t, i) => left + tracks.slice(0, i + 1).reduce((a, b) => a + b, 0) + gap * i) };
+      if (!tracks.every(t => t > 0) || tracks.length < 2 && !sized.has(el)) return null;
+      const edges = tracks.map((t, i) => left + tracks.slice(0, i + 1).reduce((a, b) => a + b, 0) + gap * i);
+      // Empty columns at the end that a card has been dragged over are left out of the grid: they count as 0 wide.
+      const was = sized.has(el) && sizes[sized.get(el).path];
+      while (was && was.n > tracks.length) { tracks.push(0); edges.push(edges[edges.length - 1]); }
+      return { el, grid: true, gap, sizes: tracks, edges };
     }
     if (/^(inline-)?flex$/.test(s.display) && s.flexDirection === 'row') {
       const items = [...el.children].filter(c => { const q = c.getBoundingClientRect(); return inFlow(c) && q.top < r.bottom - 2 && q.bottom > r.top + 2; });
@@ -501,7 +506,7 @@
   };
   const rowKey = row => pathOf(row.el) + (row.grid ? '' : `|${row.first}`);
   const setRow = (row, key, shares) => {
-    if (row.grid) return setStyle(row.el, key, { 'grid-template-columns': shares.map(x => `minmax(0,${x.toFixed(3)}fr)`).join(' ') });
+    if (row.grid) return setStyle(row.el, key, { 'grid-template-columns': shares.filter((x, i) => shares.slice(i).some(v => v > 0)).map(x => `minmax(0,${x.toFixed(3)}fr)`).join(' ') });
     const sum = shares.reduce((a, b) => a + b, 0), n = shares.length;
     const margins = row.items.reduce((a, c) => { const s = getComputedStyle(c); return a + px(s.marginLeft) + px(s.marginRight); }, 0);
     // Shares of what the gaps leave: the row stays one row, whatever the width.
@@ -515,13 +520,13 @@
     if (cell > 0) up.length = cell;
     const limited = n => { const s = getComputedStyle(n), p = n.parentElement; return /px$/.test(s.maxWidth) || n.getBoundingClientRect().width + px(s.marginLeft) + px(s.marginRight) < inner(p).width - 2 || px(s.marginLeft) > 40 && Math.abs(px(s.marginLeft) - px(s.marginRight)) < 2; };
     // Once dragged, the same one again: it may have no limit any more.
-    return up.find(n => sized.has(n) && (sizes[sized.get(n).path] || {}).w !== undefined) || up.find(n => limited(n)) || up.find(n => n.tagName === 'MAIN') || up[1] || up[0];
+    return up.find(n => wide.has(n) && sizes[wide.get(n).path]) || up.find(n => limited(n)) || up.find(n => n.tagName === 'MAIN') || up[1] || up[0];
   };
   /** With the boxes beside it in the page that stand exactly as wide, e.g. a header over the main part. */
   const alike = el => { const r = el.getBoundingClientRect(); return el === document.body ? [el] : [...el.parentElement.children].filter(c => { const q = c.getBoundingClientRect(); return c === el || inFlow(c) && Math.abs(q.left - r.left) < 1 && Math.abs(q.width - r.width) < 1; }); };
   const setWidth = (els, key, w) => els.forEach(el => {
     const s = getComputedStyle(el), p = getComputedStyle(el.parentElement);
-    setStyle(el, key, { 'max-width': w ? w + 'px' : 'none', width: /flex|grid/.test(p.display) || /^(inline|table)/.test(s.display) ? '100%' : 'auto', 'box-sizing': 'border-box' });
+    setStyle(el, key, { 'max-width': w ? w + 'px' : 'none', width: /flex|grid/.test(p.display) || /^(inline|table)/.test(s.display) ? '100%' : 'auto', 'box-sizing': 'border-box' }, wide);
   });
   const heightOf = el => el.getBoundingClientRect().height;
   /** What takes a card's extra height: its largest chart, embedded page or scrolling table; null when the card itself scrolls. */
@@ -592,8 +597,8 @@
   const applySizes = () => {
     if (EMBEDDED || !sizes || focused) return;
     let changed = false;
-    for (const map of [sized, tall]) for (const el of [...map.keys()]) if (!el.isConnected) map.delete(el);
-    if (window.innerWidth <= NARROW) { if (sized.size + tall.size) { unsize(); unsize('', tall); echo(); } return; }
+    for (const map of [sized, wide, tall]) for (const el of [...map.keys()]) if (!el.isConnected) map.delete(el);
+    if (window.innerWidth <= NARROW) { if (sized.size + wide.size + tall.size) { [sized, wide, tall].forEach(m => unsize('', m)); echo(); } return; }
     for (const [key, v] of Object.entries(sizes)) {
       const [path, first] = key.split('|'), el = atPath(path);
       if (!el) continue;
@@ -606,7 +611,7 @@
       }
       if (v.w !== undefined) {
         const els = alike(el);
-        if (!sized.has(el)) { setWidth(els, key, v.w); changed = true; }
+        if (!wide.has(el)) { setWidth(els, key, v.w); changed = true; }
         continue;
       }
       const cell = el.children[first || 0], done = first === undefined ? el : cell;
@@ -622,6 +627,7 @@
   };
   if (!EMBEDDED) {
     sizes = store(SIZE_KEY) || {};
+    for (const [k, v] of Object.entries(sizes)) if (v.w !== undefined && !k.endsWith('|w')) { delete sizes[k]; sizes[k + '|w'] = v; }   // as kept on the first day
     let bar = null, frameOf = null, at = null, drag = null, busy = false, width = window.innerWidth;
     const soon = () => { if (busy || drag || !Object.keys(sizes).length) return; busy = true; setTimeout(() => { busy = false; if (!drag) applySizes(); }, 30); };
     const start = () => { soon(); new MutationObserver(soon).observe(document.body, { childList: true, subtree: true }); };
@@ -636,7 +642,7 @@
         if (!row) continue;
         const i = side > 0 ? row.edges.findIndex(v => Math.abs(v - q) < 2) : row.edges.findIndex((v, k) => k + 1 < row.sizes.length && Math.abs(v + (row.grid ? row.gap : row.items[k + 1].getBoundingClientRect().left - v) - q) < 2);
         if (i < 0 || i >= row.sizes.length - 1) continue;
-        return { cell: c, row, i, gap: Math.max(0, row.grid ? row.gap : row.items[i + 1].getBoundingClientRect().left - row.edges[i]) };
+        return { cell: c, row, i, gap: Math.max(0, row.grid ? (row.sizes[i + 1] ? row.gap : 0) : row.items[i + 1].getBoundingClientRect().left - row.edges[i]) };
       }
       return null;
     };
@@ -663,7 +669,8 @@
           const gone = plainAbove(n);
           if (gone && gone !== n) continue;   // inside a table or a chart
           const e = n.getBoundingClientRect().right;
-          if (x - e >= -5 && x - e <= 20 && isCard(n)) card = n;
+          // The outermost one, unless one in it has a neighbour or free columns at its right.
+          if (x - e >= -5 && x - e <= 20 && isCard(n) && !(card && beside(card, 1))) card = n;
         }
         if (!card) continue;
         const e = card.getBoundingClientRect(), n = beside(card, 1);
@@ -718,7 +725,7 @@
           ev.stopPropagation();
           if (!at) return;
           const n = at.corner ? beside(at.card, at.corner[0]) : at.row && at;
-          const wide = [n ? rowKey(n.row) : pathOf(contentOf(at.card))], high = () => level(at.card).map(c => pathOf(c) + '|h');
+          const wide = [n ? rowKey(n.row) : pathOf(contentOf(at.card)) + '|w'], high = () => level(at.card).map(c => pathOf(c) + '|h');
           for (const key of at.corner ? [...wide, ...high()] : at.y !== undefined ? high() : wide) { delete sizes[key]; unsize(key); }
           keepSizes(); hide(); echo();
         });
@@ -776,6 +783,15 @@
     function wider(card, n, side) {
       if (n) {
         const { row, i } = n, from = row.sizes.slice(), both = from[i] + from[i + 1], min = Math.min(MIN_CARD, both / 4), key = rowKey(row);
+        // Nothing in the columns after it: the card may take them all, up to the end of the grid.
+        const start = row.edges[i] - from[i], end = row.edges[row.edges.length - 1];
+        if (row.grid && ![...row.el.children].some(c => inFlow(c) && c.getBoundingClientRect().right > row.edges[i] + 2)) return { keys: [key], undo: () => {}, move: dx => {
+          const w = Math.max(Math.min(MIN_CARD, from[i]), from[i] + dx), left = end - start - w - row.gap, full = left < 24;
+          const now = from.map((v, k) => k < i ? v : k === i ? (full ? end - start : w) : k === i + 1 && !full ? left : 0);
+          setRow(row, key, now);
+          sizes[key] = { n: now.length, r: now.map(v => Math.round(v * 100) / 100) };
+          return now[i] - from[i];
+        } };
         return { keys: [key], undo: () => {}, move: dx => {
           const now = from.slice();
           now[i] = Math.max(min, Math.min(both - min, from[i] + dx)); now[i + 1] = both - now[i];
@@ -784,7 +800,7 @@
           return now[i] - from[i];
         } };
       }
-      const el = contentOf(card), els = alike(el), from = el.getBoundingClientRect().width, key = pathOf(el);
+      const el = contentOf(card), els = alike(el), from = el.getBoundingClientRect().width, key = pathOf(el) + '|w';
       const edge = () => { const q = card.getBoundingClientRect(); return side > 0 ? q.right : -q.left; };
       // How far the edge goes when the width changes by 20: half of it when the content is centred. And how wide it can be.
       setWidth(els, key, 0);
