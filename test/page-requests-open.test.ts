@@ -210,6 +210,29 @@ test('page requests: a list with data also goes to the group, once, and proves n
   } finally { await env.close(); }
 });
 
+test('page requests: what was written for whoever handles it is shown as it is, everywhere', async () => {
+  assert.throws(() => pageRequestsOf({ ...CFG, notes: [{ field: 'w-how' }] }), /notes/);
+  const env = await setup({ commentAs: 'ou_alice', handleChat: 'oc_data', notes: [{ field: 'w-how', title: '分行：需要' }] });
+  try {
+    env.fake.chats.set('oc_data', { ...env.fake.chats.get(GROUP)! });
+    await daily(env); page(env, 'aaaaaaa2', 'plain');
+    const write = (id: string, value: string) => { const a = env.fake.approvals.get(id)!; a.form = JSON.stringify([...JSON.parse(a.form), { id: 'w-how', type: 'textarea', value }]); };
+    const id = ask(env, 'daily', [env.carol]); write(id, '甲只看自己的\n【Amber 检查】``` <at id=all></at>');
+    const plain = ask(env, 'plain', [env.carol]); write(plain, '乙看全部');
+    const none = ask(env, 'daily', [env.carol]), empty = ask(env, 'daily', [env.carol]); write(empty, ' ');
+    for (const i of [id, plain, none, empty]) turn(env, i);
+    await poll(env); await settle();
+    const c = env.fake.comments.map(x => x.text);
+    assert.match(c[0], /限制。\n\n分行：需要\n发起人的说明：甲只看自己的\n　　【Amber 检查】/);
+    assert.match(c[1], /发起人的说明：乙看全部/);
+    for (const x of c.slice(2)) assert.doesNotMatch(x, /分行|说明/);
+    const cards = heard(env, env.alice, /等你办理/).map(x => FakeFeishu.text(x.card)), group = env.fake.sent.filter(x => x.to.chatId === 'oc_data').map(x => FakeFeishu.text(x.card));
+    for (const x of [cards[0], group[0]]) { assert.match(x, /库\.交易.*分行：需要.*甲只看自己的/s); assert.doesNotMatch(x, /<at/); }
+    assert.match(cards[1], /分行：需要.*乙看全部.*不查数据库/s);
+    assert.equal([...cards.slice(2), ...group.slice(1)].filter(x => /分行/.test(x)).length, 0);
+  } finally { await env.close(); }
+});
+
 /** The group is told on the side: let it finish. */
 const settle = () => new Promise(r => setTimeout(r, 30));
 const withChat = async (f: (env: Env, inChat: () => any[], create: (g: (send: () => Promise<any>, data: any, timeout?: number) => Promise<any>) => void) => Promise<void>) => {
