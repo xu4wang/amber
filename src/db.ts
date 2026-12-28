@@ -114,6 +114,9 @@ export interface ExecutorEnv {
 /** An app a page may call, fixed when the owner confirms: a global app by name, or the owner's own by chat + line. */
 export interface PageApp { name: string; commandId: string; chatId: string; line: string; global: boolean }
 /** members = chosen people in the page's group (must still be in it); people = chosen people anywhere in the company. */
+export type MessageKind = 'page_removed';
+/** `title`: what the page was called then. */
+export interface MessageRow { id: number; kind: MessageKind; pageId: string; title: string; actor: string; at: number; read: boolean }
 export type PageAccess = 'owner' | 'group' | 'members' | 'people';
 export interface PageRow {
   id: string; name: string; chatId: string; chatType: ScopeType; ownerUnionId: string; ownerOpenId: string | null;
@@ -518,6 +521,18 @@ export class Store {
       created_at INTEGER NOT NULL,
       PRIMARY KEY (command_id, service)
     )`);
+    // The website's message box: what happened to someone without their doing, e.g. taken off a page.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      union_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      page_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      read_at INTEGER
+    )`);
+    this.db.exec('CREATE INDEX IF NOT EXISTS messages_of ON messages(union_id, id)');
     // Triggers: events are written first, then each matching trigger gets a delivery that is retried until done.
     this.db.exec(`CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL)`);
     this.db.exec(`CREATE TABLE IF NOT EXISTS triggers (
@@ -1371,6 +1386,25 @@ export class Store {
     // Saving a 开发版 changes nothing for the people using the page.
     if (Object.keys(f).some(k => k !== 'dev' && k !== 'pending' && k !== 'release')) set('updated_at', Date.now());
     this.db.prepare(`UPDATE pages SET ${cols.join(', ')} WHERE id = ?`).run(...args, id);
+  }
+
+  // ---------- message box
+
+  addMessage(m: { unionId: string; kind: MessageKind; pageId: string; title: string; actor: string }): void {
+    this.db.prepare('INSERT INTO messages (union_id, kind, page_id, title, actor, at) VALUES (?,?,?,?,?,?)').run(m.unionId, m.kind, m.pageId, m.title, m.actor, Date.now());
+  }
+  /** Someone's own, newest first. */
+  listMessages(unionId: string, limit = 100): MessageRow[] {
+    return (this.db.prepare('SELECT * FROM messages WHERE union_id = ? ORDER BY id DESC LIMIT ?').all(unionId, limit) as Record<string, unknown>[]).map(r => ({
+      id: Number(r.id), kind: r.kind as MessageKind, pageId: String(r.page_id), title: String(r.title), actor: String(r.actor), at: Number(r.at), read: r.read_at !== null,
+    }));
+  }
+  unreadMessages(unionId: string): number {
+    return Number((this.db.prepare('SELECT count(*) n FROM messages WHERE union_id = ? AND read_at IS NULL').get(unionId) as { n: number }).n);
+  }
+  /** One of someone's own, or all up to it: what came after they looked stays unread. */
+  readMessages(unionId: string, id: number, upTo: boolean): void {
+    this.db.prepare(`UPDATE messages SET read_at = ? WHERE union_id = ? AND read_at IS NULL AND id ${upTo ? '<=' : '='} ?`).run(Date.now(), unionId, id);
   }
 
   // ---------- requests to open pages

@@ -959,7 +959,7 @@ export class PageService {
 
   /** Who may open it. Sharing a page that calls apps nobody reviewed: `submit` sends those to review, and the page is
    *  shared once they have passed. */
-  async setAccess(id: string, actor: { unionId: string; openId?: string }, access: unknown, members: unknown, { submit = false, confirmed, version: based }: { submit?: boolean; confirmed?: string; version?: string } = {}): Promise<{ page: PageRow; submitted: string[]; still?: StillOpen }> {
+  async setAccess(id: string, actor: { unionId: string; openId?: string }, access: unknown, members: unknown, { submit = false, confirmed, version: based }: { submit?: boolean; confirmed?: string; version?: string } = {}): Promise<{ page: PageRow; submitted: string[]; still?: StillOpen; told?: string[] }> {
     const p = this.store.getPage(id);
     if (!p || p.status === 'deleted') throw new AmberError('not_found', '页面不存在');
     if (!this.canGrant(p, actor.unionId, !!this.deps.isAdmin?.(actor.unionId))) throw new AmberError('forbidden', this.inCenter(id) ? '报表中心的页面只有管理员可以授权' : '只有页面的创建人可以设置谁能访问');
@@ -995,13 +995,16 @@ export class PageService {
     const inside = (x: PageRow) => digest(this.insidePages(x).map(e => [accessVersion(e), this.canGrant(e, actor.unionId, admin())]));
     for (let i = 0; i < 4; i++) {
       const seen = inside(p), rosters = new Rosters(this.deps);
-      const still = await this.leftOpen(p, actor.unionId, plan, rosters);
+      const still = await this.leftOpen(p, actor.unionId, plan, rosters), off = await this.takenOff(p, plan);
       const now = this.store.getPage(id)!;
       if (now.status !== p.status || accessVersion(now) !== version || !this.canGrant(now, actor.unionId, admin())) throw changed();
       if (inside(now) !== seen || !rosters.current()) continue;   // worked out from what is no longer so
       if (still && still.token !== confirmed) return { page: now, submitted: [], still };
-      this.grant(now, actor.unionId, plan.access, plan.members, {}, plan.direct);
-      return { page: this.store.getPage(id)!, submitted: [] };
+      this.store.atomically(() => {
+        this.grant(now, actor.unionId, plan.access, plan.members, off.length ? { told: off } : {}, plan.direct);
+        for (const u of off) this.store.addMessage({ unionId: u, kind: 'page_removed', pageId: id, title: this.label(now), actor: actor.unionId });
+      });
+      return { page: this.store.getPage(id)!, submitted: [], told: off };
     }
     throw changed();
   }
@@ -1043,6 +1046,14 @@ export class PageService {
     }
     if (!pages.length && !others && !unchecked) return null;
     return { pages, others, unchecked, token: `${accessVersion(p)}.${digest([plan, pages.map(x => [x.page.id, x.people]), unchecked, others ? lost.sort() : null])}` };
+  }
+  /** Named on the page's list, could open it, and cannot after this: they find a message on the website. Members of a group
+   *  that loses it as a whole are not told one by one, nor is anyone whose being in the group cannot be told right now. */
+  private async takenOff(p: PageRow, plan: AccessPlan): Promise<string[]> {
+    if (p.status !== 'active' || p.access === 'owner') return [];
+    const inGroup = (u: string) => this.deps.isMember(p.chatId, u), out: string[] = [];
+    for (const u of p.members) if (u !== p.ownerUnionId && !plan.members.includes(u) && await opens(p, u, inGroup) && await opens({ ...p, ...plan }, u, inGroup) === false) out.push(u);
+    return out;
   }
   private insidePages(p: PageRow): PageRow[] { return [...new Map(this.embedded(p).flatMap(e => e.page ? [[e.page.id, e.page] as const] : [])).values()]; }
 
