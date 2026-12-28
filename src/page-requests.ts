@@ -59,6 +59,8 @@ export interface RequestedPage {
   undeclared: { app: string; commandId: string; service: string }[];
   /** Requested pages showing this one inside them (ids): each page has its own access list, so it is needed as well. */
   embeddedIn: string[];
+  /** Named in the request itself. Not recorded in older ones. */
+  asked?: boolean;
 }
 export interface PageRequestData {
   initiator: string | null;
@@ -492,7 +494,8 @@ export class PageRequests {
   private include(p: PageRow, host: string | null, pages: RequestedPage[], problems: string[]): void {
     let r = pages.find(x => x.id === p.id);
     if (!r) pages.push(r = this.describe(p, problems));
-    if (host && !r.embeddedIn.includes(host)) r.embeddedIn.push(host);
+    if (!host) r.asked = true;
+    else if (!r.embeddedIn.includes(host)) r.embeddedIn.push(host);
   }
 
   private describe(p: PageRow, problems: string[]): RequestedPage {
@@ -520,22 +523,31 @@ const short = (s: string) => { const t = s.replace(/\s+/g, ' ').trim(); return t
 const listOf = (d: PageRequestData) => createHash('sha256').update(JSON.stringify([d.people, d.pages.map(p => [p.id, p.requires, p.undeclared]), d.problems])).digest('hex').slice(0, 12);
 const clean = (s: string) => sanitizeMarkdown(s.replace(/\s+/g, ' ').trim(), 200);
 
+/** 1 to 99 as written in Chinese: 三, 十, 十二, 二十. */
+const zhNumber = (n: number) => { const c = '零一二三四五六七八九', t = Math.floor(n / 10), u = n % 10; return t ? `${t > 1 ? c[t] : ''}十${u ? c[u] : ''}` : c[u]; };
 /** The comment on the approval: what was found, for the people deciding. */
 export function findings(d: PageRequestData): string {
-  const lines: string[] = [];
+  const lines: string[] = [], asked = d.pages.filter(p => p.asked ?? !p.embeddedIn?.length);
   if (d.problems.length) lines.push('【Amber 检查】这张单不能按现在的内容处理，请重新提交。');
   else if (!ready(d)) lines.push('【Amber 检查】暂时不能办理：有应用没有声明用到的表，请报表创建人补上声明。补好后会自动更新检查结果，不用重新提交。');
-  else lines.push(`【Amber 检查】报表和人员都已核对，共 ${d.pages.length} 张报表。`);
+  else lines.push(`【Amber 检查】报表和人员都已核对，共 ${asked.length} 张报表。`);
   // Amber cannot tell what a page carries in its own files, so this is said of every page, where a long comment is not cut.
   if (d.pages.length) lines.push('注意：直接写在网页里的数据，能打开报表就能看到，不受数据权限限制。');
   if (d.problems.length) lines.push('', '问题：', ...d.problems.map(p => `- ${p}`));
-  for (const [i, p] of d.pages.entries()) {
+  const needs = (p: RequestedPage, pad: string) => {
     const names = [...new Set(Object.values(p.requires).flat())];
-    const hosts = d.pages.filter(h => p.embeddedIn?.includes(h.id)).map(h => `「${short(h.label)}」`);
-    lines.push('', `${i + 1}. ${short(p.label)}${hosts.length ? `（嵌在${hosts.join('、')}里，会一起开通）` : ''}`);
-    if (names.length) lines.push(`　用到的表：${names.join('、')}`);
-    if (p.undeclared.length) lines.push(`　没有声明的应用：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
-    if (!names.length && !p.undeclared.length) lines.push('　用到的表：无，打开时不查数据库');
+    if (names.length) lines.push(`${pad}用到的表：${names.join('、')}`);
+    if (p.undeclared.length) lines.push(`${pad}没有声明的应用：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
+    if (!names.length && !p.undeclared.length) lines.push(`${pad}用到的表：无，打开时不查数据库`);
+  };
+  // What was asked for, and under each what is shown inside it (which is opened with it).
+  for (const [i, p] of asked.entries()) {
+    lines.push('', `${i + 1}. 报表${zhNumber(i + 1)}：${short(p.label)}`);
+    needs(p, '　');
+    for (const [k, e] of d.pages.filter(e => e.embeddedIn?.includes(p.id)).entries()) {
+      lines.push(`　　${i + 1}.${k + 1} 嵌套子报表${zhNumber(k + 1)}：${short(e.label)}`);
+      needs(e, '　　');
+    }
   }
   const text = lines.join('\n');
   return text.length > COMMENT_MAX ? `${text.slice(0, COMMENT_MAX)}\n……（内容太长，后面的省略）` : text;
