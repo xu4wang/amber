@@ -1106,6 +1106,25 @@ export class PageService {
     return this.store.getPage(id)!;
   }
 
+  /** The owner names a card on the open page; everyone sees it at once. `key` is its title in the page's files: when a new
+   *  version changes that, the new title shows. An empty one brings the page's own back. */
+  setCardTitle(id: string, actor: string, rawKey: unknown, rawTitle: unknown): Record<string, string> {
+    const p = this.store.getPage(id);
+    if (!p || p.status !== 'active') throw new AmberError('not_found', '页面不存在');
+    if (actor !== p.ownerUnionId) throw new AmberError('forbidden', '只有页面的创建人可以修改卡片标题');
+    const tidy = (v: unknown) => (typeof v === 'string' ? v : '').replace(/\s+/g, ' ').trim(), key = tidy(rawKey), title = tidy(rawTitle);
+    if (!key || key.length > 220) throw new AmberError('bad_request', '这个标题太长，不能修改');
+    if (title.length > 60) throw new AmberError('bad_request', '标题最多 60 个字');
+    const all = new Map(Object.entries(p.cardTitles)), from = all.get(key);
+    if (title && title !== key.replace(/\|\d+$/, '')) all.set(key, title); else all.delete(key);
+    if (all.size > 200) throw new AmberError('bad_request', '一个页面最多修改 200 个标题');
+    if (all.get(key) !== from) {
+      this.store.updatePage(id, { cardTitles: Object.fromEntries(all) });
+      this.store.audit(actor, 'page.card_title', { id, name: p.name, card: key, title: all.get(key) ?? null, ...(from ? { from } : {}) });
+    }
+    return Object.fromEntries(all);
+  }
+
   /** Files the page under a folder on the website (display only). */
   setFolder(id: string, actor: string, isAdmin: boolean, raw: unknown): string {
     const p = this.store.getPage(id);

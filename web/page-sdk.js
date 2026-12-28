@@ -28,6 +28,7 @@
 //   Amber.kpis(el, [{ label, value, format, delta, trend, icon }])           KPI cards
 //   Amber.chart(el, { type, title, data, x, y, labels, format, link, option })  line/area/bar/stack/hbar/pie/combo/funnel/heatmap/gauge/scatter
 //   Amber.table(el, { title, columns: [{ name, label, format, bar }], rows, pageSize, link })  sorting, pages, 跳至
+// Titles: the page's creator double-clicks a card's title to change it for everyone (no new version needed).
 // Widths: whoever looks at the page can drag the right or bottom edge or a corner of a card (kept in their browser; a double click resets it).
 // Calls go through Amber (the window around the page); the page itself cannot reach the network.
 (function () {
@@ -159,7 +160,7 @@
 .amber-embed{border-radius:6px;min-width:0}
 .amber-embed iframe{border:0;width:100%;display:block;min-height:120px;background:transparent}
 .amber-drop{position:fixed;z-index:2147483001;pointer-events:none;box-sizing:border-box;border:3px solid #d49b45;border-radius:10px}.amber-drop[hidden]{display:none}
-.amber-grab body{cursor:grab}.amber-moving,.amber-moving *{cursor:grabbing!important;user-select:none!important}
+.amber-grab body{cursor:grab}[data-amber-title]:hover{background:rgba(128,136,150,.12);border-radius:4px}.amber-title-edit{min-width:2em;padding:0 4px;background:#fff;color:#1f2329;border-radius:3px;outline:2px solid #3370ff;cursor:text;user-select:text}.amber-moving,.amber-moving *{cursor:grabbing!important;user-select:none!important}
 .amber-tools{position:absolute;left:0;top:0;z-index:99;display:none;flex-direction:column;gap:2px;padding:3px;background:#fff;border:1px solid #e5e6eb;border-radius:8px;box-shadow:0 4px 16px rgba(31,35,41,.12)}
 .amber-tools.show{display:flex}.amber-tools.row{flex-direction:row}
 .amber-tools button{all:unset;box-sizing:border-box;position:relative;width:30px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:8px;cursor:pointer;color:#4e5969;transition:background .12s,color .12s}
@@ -281,6 +282,7 @@
   };
   /** Downloads data as an .xlsx file: { columns: [{ name, label }], rows: [...] }, or { sheets: [{ name, columns, rows }] }. */
   Amber.exportExcel = (filename, data) => {
+    filename = titleNow(filename) || filename;   // as it is called on the page
     const sheets = sheetsOf(data);
     if (!sheets.length) throw new Error('没有可导出的数据');
     const used = new Set();
@@ -984,6 +986,63 @@
     window.addEventListener('beforeprint', () => atHome(() => unsize('', tall))); window.addEventListener('afterprint', () => applySizes());
     window.addEventListener('resize', () => { if (window.innerWidth !== width) { width = window.innerWidth; hide(); soon(); } });
   }
+  // ---------- titles: whoever made the page double-clicks a card's title to change it, for everyone who looks at the page.
+  // Kept by the text the page itself gives it: when the page changes that, the page's own title shows again.
+  const TITLES = '.amber-card-h>span,.amber-kpi>.k,h1,h2,h3,h4,h5,h6', tidy = s => s.replace(/\s+/g, ' ').trim();
+  let titles = {}, mayTitle = false, typing = null;
+  const titleNow = k => Object.prototype.hasOwnProperty.call(titles, k) && titles[k] || '';
+  const titleAs = new WeakMap();   // text node -> { own: the page's text, shown }
+  /** The text of a title: the only one in it, beside icons. */
+  const titleText = el => {
+    if (el.closest('table,a,button,.amber-tools,.amber-focus-back')) return null;
+    const texts = [...el.childNodes].filter(n => n.nodeType === 3 && n.data.trim());
+    return texts.length === 1 && [...el.children].every(c => c.tagName === 'BR' || !c.textContent.trim()) ? texts[0] : null;
+  };
+  const applyTitles = () => {
+    const seen = new Map();
+    for (const el of document.querySelectorAll(TITLES)) {
+      if (typing && el.contains(typing)) { const own = typing.amberOwn; seen.set(own, (seen.get(own) || 0) + 1); continue; }
+      const n = titleText(el);
+      if (!n) continue;
+      const was = titleAs.get(n), own = was && was.shown === n.data ? was.own : tidy(n.data), nth = (seen.get(own) || 0) + 1, key = nth > 1 ? `${own}|${nth}` : own;
+      seen.set(own, nth);
+      const to = titleNow(key) || own;
+      if (tidy(n.data) !== to) n.data = to;
+      titleAs.set(n, { own, key, shown: n.data });
+      if (mayTitle) el.setAttribute('data-amber-title', '');
+    }
+  };
+  const editTitle = el => {
+    const n = titleText(el), t = n && titleAs.get(n);
+    if (!t) return;
+    const box = typing = document.createElement('span'), was = n.data;
+    box.amberOwn = t.own;
+    box.className = 'amber-title-edit'; box.textContent = tidy(was); box.contentEditable = 'plaintext-only';
+    n.replaceWith(box); box.focus(); getSelection().selectAllChildren(box);
+    let done = false;
+    const end = async ok => {
+      if (done) return;
+      done = true;
+      const to = tidy(box.textContent).slice(0, 60);
+      typing = null; getSelection().removeAllRanges(); box.replaceWith(n);
+      if (!ok || to === tidy(was)) return;
+      const before = titles;
+      titles = Object.assign({}, titles, { [t.key]: to }); applyTitles();
+      try { titles = (await ask({ type: 'setTitle', key: t.key, title: to })).titles; }
+      catch (e) { titles = before; status('标题没有保存成功：' + e.message, true); setTimeout(() => status(''), 5000); }
+      applyTitles();
+    };
+    box.addEventListener('blur', () => end(true));
+    box.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.isComposing) return; if (ev.key === 'Enter') { ev.preventDefault(); end(true); } else if (ev.key === 'Escape') end(false); });
+    for (const k of ['click', 'dblclick']) box.addEventListener(k, ev => ev.stopPropagation());
+  };
+  if (SHELL !== window) ask({ type: 'titles' }).then(r => {
+    titles = r.titles || {}; mayTitle = !!r.edit;
+    if (!mayTitle && !Object.keys(titles).length) return;
+    const start = () => { if (mayTitle) css(); applyTitles(); new MutationObserver(applyTitles).observe(document.body, { childList: true, subtree: true, characterData: true }); };
+    if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+    if (mayTitle) document.addEventListener('dblclick', ev => { const el = ev.target && ev.target.closest && ev.target.closest(TITLES); if (el && !typing) editTitle(el); });
+  }, () => {});
   // 20px line icons: link (two chain links), open (box with an arrow out), download (arrow into a tray).
   const NO_LINK = '这个报表没有设置', NO_DATA = '没有可导出的数据';
   const ICON = {

@@ -163,6 +163,13 @@ window.addEventListener('message', async ev => {
   const reply = body => ev.source.postMessage({ amber: 1, id: m.id, ...body }, PAGE.pagesOrigin);
   try {
     if (m.type === 'me') return reply({ ok: true, result: { name: PAGE.me, page: host ? PAGE.name : emb.name, embedded: !host, dev: host && PAGE.dev } });
+    // Card titles its owner changed. Set only from the page itself, not where it is shown inside another one.
+    if (m.type === 'titles' || m.type === 'setTitle') {
+      const set = m.type === 'setTitle';
+      if (set && (!host || PAGE.dev)) return reply({ ok: false, message: tr`请打开这个页面的生产版再修改标题` });
+      const r = await fetch(`/web/api/pages/${pageId}/titles`, set ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: String(m.key || ''), title: String(m.title || '') }) } : {}).then(x => x.json());
+      return reply(r.ok ? { ok: true, result: { titles: r.titles, edit: !!r.mine && host && !PAGE.dev } } : { ok: false, error: r.error, message: say(r.message, r.error) || tr`没有保存成功，请稍后再试` });
+    }
     // The page asks what it embeds: links for the pages the viewer may open, a reason for the others.
     if (m.type === 'embeds') return reply(host ? { ok: true, result: PAGE.embeds || {} } : { ok: false, message: tr`嵌入的页面里不能再嵌入页面` });
     if (m.type === 'openEmbed') {
