@@ -28,6 +28,7 @@
 //   Amber.kpis(el, [{ label, value, format, delta, trend, icon }])           KPI cards
 //   Amber.chart(el, { type, title, data, x, y, labels, format, link, option })  line/area/bar/stack/hbar/pie/combo/funnel/heatmap/gauge/scatter
 //   Amber.table(el, { title, columns: [{ name, label, format, bar }], rows, pageSize, link })  sorting, pages, 跳至
+// Widths: whoever looks at the page can drag the right or bottom edge or a corner of a card (kept in their browser; a double click resets it).
 // Calls go through Amber (the window around the page); the page itself cannot reach the network.
 (function () {
   const AMBER = __AMBER_ORIGIN__;
@@ -180,7 +181,15 @@
 .amber-embed-deny::before{content:"🔒";display:block;font-size:22px;margin-bottom:4px}
 .amber-filter{display:none;align-items:center;gap:8px;flex-wrap:wrap;font:13px/1.6 -apple-system,"PingFang SC",system-ui,sans-serif;color:#3370ff}
 .amber-filter.on{display:flex}.amber-filter span{background:#fff;border:1px solid #c6d6ff;border-radius:12px;padding:0 10px}
-.amber-filter a{margin-left:6px;cursor:pointer;color:#d83931}`;
+.amber-filter a{margin-left:6px;cursor:pointer;color:#d83931}
+.amber-edge{position:fixed;z-index:101;width:10px;cursor:col-resize;touch-action:none}
+.amber-edge::after{content:"";position:absolute;top:0;bottom:0;left:3.5px;width:3px;border-radius:2px;background:#d49b45}
+.amber-edge.flat{cursor:row-resize}.amber-edge.flat::after{top:3.5px;bottom:auto;left:0;right:0;width:auto;height:3px}
+.amber-edge-cover{position:fixed;inset:0;z-index:102;cursor:col-resize}.amber-edge-cover.flat{cursor:row-resize}
+.amber-edge.corner,.amber-edge-cover.corner{cursor:nwse-resize}.amber-edge.corner.up,.amber-edge-cover.corner.up{cursor:nesw-resize}
+.amber-edge.corner::after{inset:4px;width:auto;height:auto;background:#fff;border:2px solid #d49b45;border-radius:3px}
+.amber-edge i{position:fixed;box-sizing:border-box;border:2px solid #d49b45;border-radius:8px;pointer-events:none}.amber-edge i[hidden]{display:none}
+@media print{.amber-edge{display:none}}`;
     document.head.appendChild(st);
   };
   const stateFor = x => {
@@ -211,7 +220,10 @@
       if (m.type === 'reply' && x.waiting && x.waiting.has(m.rid)) { x.waiting.get(m.rid)(m.data); x.waiting.delete(m.rid); }
       else if (m.type === 'hello') push(x);
       else if (m.type === 'tap') x.toggleTools && x.toggleTools();
-      else if (m.type === 'height' && !x.fixed) x.frame.style.height = Math.max(120, Math.min(4000, Number(m.h) || 0)) + 'px';
+      else if (m.type === 'height' && !x.fixed) {
+        const h = Math.max(120, Math.min(4000, Number(m.h) || 0)) + 'px', own = tall.get(x.frame);
+        if (own && own.props.height) own.props.height = [h, '']; else x.frame.style.height = h;   // dragged to a height: that one stays
+      }
       else if (m.type === 'emit' && x.link) {
         // Declared fields only; a field set to null clears it.
         const f = {}, got = m.filter || {};
@@ -448,6 +460,357 @@
     window.dispatchEvent(new Event('resize'));
   };
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape') unfocus(); });
+  // ---------- widths: the viewer drags the right edge of a card. A card with others at its right shares the width with
+  // the next one; else the page's content as a whole gets wider or narrower, so that everything stays aligned.
+  // Its bottom edge changes the height, of the cards beside it too where they end on the same line. A corner changes both.
+  // Kept in the viewer's browser, for this page; a double click on the edge brings the page's own width back.
+  const SIZE_KEY = `amber-size:${PAGE_ID}`, NARROW = 860, MIN_CARD = 120, MIN_PAGE = 480;
+  let sizes = null;                 // { path: { w } | { n, r: [shares of the row] }, 'path|h': { h } }
+  const sized = new Map();          // element -> { path, props: the inline styles it had, at: the window width }
+  const tall = new Map();           // the same for heights; on the card also `body`, what grows in it
+  const px = v => parseFloat(v) || 0;
+  const pathOf = el => { const p = []; for (let n = el; n && n !== document.body; n = n.parentElement) p.unshift(`${n.tagName}:${[...n.parentElement.children].filter(c => c.tagName === n.tagName).indexOf(n) + 1}`); return ['BODY', ...p].join('>'); };
+  const atPath = path => { let n = document.body; for (const s of path.split('>').slice(1)) { const [tag, i] = s.split(':'); n = n && [...n.children].filter(c => c.tagName === tag)[i - 1]; } return n || null; };
+  const setStyle = (el, path, css, map = sized) => {
+    let s = map.get(el);
+    if (!s) map.set(el, s = { path, props: {} });
+    for (const [k, v] of Object.entries(css)) {
+      if (!(k in s.props)) s.props[k] = [el.style.getPropertyValue(k), el.style.getPropertyPriority(k)];
+      el.style.setProperty(k, v, 'important');
+    }
+    s.at = window.innerWidth;
+    return s;
+  };
+  const unsize = (path, map = path && path.endsWith('|h') ? tall : sized) => { for (const [el, s] of map) if (!path || s.path === path) { for (const [k, [v, p]] of Object.entries(s.props)) if (v) el.style.setProperty(k, v, p); else el.style.removeProperty(k); map.delete(el); } };
+  const inFlow = el => { const s = getComputedStyle(el); return s.display !== 'none' && s.position !== 'absolute' && s.position !== 'fixed' && el.getClientRects().length > 0; };
+  const inner = el => { const s = getComputedStyle(el), r = el.getBoundingClientRect(); return { left: r.left + px(s.borderLeftWidth) + px(s.paddingLeft), width: r.width - px(s.borderLeftWidth) - px(s.borderRightWidth) - px(s.paddingLeft) - px(s.paddingRight) }; };
+  /** The row a cell stands in, when its parent lays its children out side by side. */
+  const rowOf = cell => {
+    const el = cell.parentElement, s = el && getComputedStyle(el), r = cell.getBoundingClientRect();
+    if (!el || !inFlow(cell)) return null;
+    if (/^(inline-)?grid$/.test(s.display)) {
+      const tracks = s.gridTemplateColumns.split(' ').map(px), gap = px(s.columnGap), left = inner(el).left;
+      if (tracks.length < 2 || !tracks.every(t => t > 0)) return null;
+      return { el, grid: true, gap, sizes: tracks, edges: tracks.map((t, i) => left + tracks.slice(0, i + 1).reduce((a, b) => a + b, 0) + gap * i) };
+    }
+    if (/^(inline-)?flex$/.test(s.display) && s.flexDirection === 'row') {
+      const items = [...el.children].filter(c => { const q = c.getBoundingClientRect(); return inFlow(c) && q.top < r.bottom - 2 && q.bottom > r.top + 2; });
+      return items.length < 2 ? null : { el, items, first: [...el.children].indexOf(items[0]), gap: px(s.columnGap), sizes: items.map(c => c.getBoundingClientRect().width), edges: items.map(c => c.getBoundingClientRect().right) };
+    }
+    return null;
+  };
+  const rowKey = row => pathOf(row.el) + (row.grid ? '' : `|${row.first}`);
+  const setRow = (row, key, shares) => {
+    if (row.grid) return setStyle(row.el, key, { 'grid-template-columns': shares.map(x => `minmax(0,${x.toFixed(3)}fr)`).join(' ') });
+    const sum = shares.reduce((a, b) => a + b, 0), n = shares.length;
+    const margins = row.items.reduce((a, c) => { const s = getComputedStyle(c); return a + px(s.marginLeft) + px(s.marginRight); }, 0);
+    // Shares of what the gaps leave: the row stays one row, whatever the width.
+    row.items.forEach((c, i) => setStyle(c, key, { flex: `0 1 calc((100% - ${row.gap * (n - 1) + margins + 0.5}px) * ${(shares[i] / sum).toFixed(5)})`, width: 'auto', 'min-width': '0', 'max-width': 'none', 'box-sizing': 'border-box' }));
+  };
+  /** What holds the page's content to its width: the outermost box narrower than the space it is in, or with a width limit. */
+  const contentOf = card => {
+    const up = [];
+    for (let n = card; n && n !== document.documentElement; n = n.parentElement) up.unshift(n);
+    const cell = up.findIndex(n => rowOf(n));   // from there on, a column of the page: narrower because of the others
+    if (cell > 0) up.length = cell;
+    const limited = n => { const s = getComputedStyle(n), p = n.parentElement; return /px$/.test(s.maxWidth) || n.getBoundingClientRect().width + px(s.marginLeft) + px(s.marginRight) < inner(p).width - 2 || px(s.marginLeft) > 40 && Math.abs(px(s.marginLeft) - px(s.marginRight)) < 2; };
+    // Once dragged, the same one again: it may have no limit any more.
+    return up.find(n => sized.has(n) && (sizes[sized.get(n).path] || {}).w !== undefined) || up.find(n => limited(n)) || up.find(n => n.tagName === 'MAIN') || up[1] || up[0];
+  };
+  /** With the boxes beside it in the page that stand exactly as wide, e.g. a header over the main part. */
+  const alike = el => { const r = el.getBoundingClientRect(); return el === document.body ? [el] : [...el.parentElement.children].filter(c => { const q = c.getBoundingClientRect(); return c === el || inFlow(c) && Math.abs(q.left - r.left) < 1 && Math.abs(q.width - r.width) < 1; }); };
+  const setWidth = (els, key, w) => els.forEach(el => {
+    const s = getComputedStyle(el), p = getComputedStyle(el.parentElement);
+    setStyle(el, key, { 'max-width': w ? w + 'px' : 'none', width: /flex|grid/.test(p.display) || /^(inline|table)/.test(s.display) ? '100%' : 'auto', 'box-sizing': 'border-box' });
+  });
+  const heightOf = el => el.getBoundingClientRect().height;
+  /** What takes a card's extra height: its largest chart, embedded page or scrolling table; null when the card itself scrolls. */
+  const bodyOf = card => {
+    let best = null;
+    for (const x of [...plainIn(card), ...card.querySelectorAll('iframe')]) {
+      let el = x;
+      if (x.tagName === 'TABLE') { el = x.parentElement; while (el !== card && !/auto|scroll/.test(getComputedStyle(el).overflowY)) el = el.parentElement; if (el === card) el = null; }
+      else if (x.tagName === 'CANVAS' || x.classList.contains('vega-embed') || x.tagName === 'svg' && !x.hasAttribute('viewBox')) el = null;   // would not be drawn anew
+      const h = heightOf(x);
+      if (!best || h > best.h) best = { h, el };
+    }
+    return best && best.el;
+  };
+  const cssHeight = (el, h) => { const s = getComputedStyle(el); return Math.max(0, s.boxSizing === 'border-box' ? h : h - px(s.paddingTop) - px(s.paddingBottom) - px(s.borderTopWidth) - px(s.borderBottomWidth)) + 'px'; };
+  const FIX = h => ({ height: h, 'min-height': '0', 'max-height': 'none' });
+  /** What a card needs besides its body: measured without the room a taller neighbour in the row gives it. */
+  const around = (card, body) => {
+    const was = card.style.cssText;
+    card.style.setProperty('height', 'auto', 'important'); card.style.setProperty('min-height', '0', 'important'); card.style.setProperty('align-self', 'start', 'important');
+    const h = heightOf(card) - heightOf(body);
+    card.style.cssText = was;
+    return h;
+  };
+  /** Gives a card a height, from its own one (measured without what was set before). */
+  const setHeight = (card, key, h) => {
+    unsize(key);
+    const body = card.tagName === 'IFRAME' || isPlain(card) ? null : bodyOf(card);
+    if (body) {
+      const rest = around(card, body);
+      setStyle(body, key, { ...FIX(cssHeight(body, Math.max(40, h - rest))), flex: 'none' }, tall);
+      for (let n = body.parentElement; n && n !== card; n = n.parentElement) setStyle(n, key, FIX('auto'), tall);
+    }
+    setStyle(card, key, { ...FIX(cssHeight(card, h)), ...(body || card.tagName === 'IFRAME' || isPlain(card) ? {} : { overflow: 'auto' }) }, tall).body = body;
+  };
+  const isCard = n => {
+    if (n.tagName === 'IFRAME') return true;
+    if (n.closest('svg,button,a,label,input,select,textarea,.amber-tools,.amber-focus')) return false;
+    const r = n.getBoundingClientRect(), s = getComputedStyle(n);
+    if (r.width < MIN_CARD || r.height < 40 || /^(fixed|sticky|absolute)$/.test(s.position)) return false;
+    if (n.__amberModule || isPlain(n)) return true;
+    return !/^(rgba\(.*, 0\)|transparent)$/.test(s.backgroundColor) || px(s.borderRightWidth) > 0 || s.boxShadow !== 'none';
+  };
+  /** The cards of a row that end on the same line as this one, itself included. */
+  const level = card => {
+    const end = card.getBoundingClientRect().bottom, out = [card];
+    for (let c = card; c && !isPage(c); c = c.parentElement) {
+      if (Math.abs(c.getBoundingClientRect().bottom - end) > 2) break;
+      const row = rowOf(c);
+      if (!row) continue;
+      const top = c.getBoundingClientRect();
+      for (const cell of row.grid ? [...row.el.children] : row.items) {
+        const q = cell.getBoundingClientRect();
+        if (cell === c || !inFlow(cell) || q.top >= top.bottom - 2 || Math.abs(q.bottom - end) > 2) continue;
+        const it = [cell, ...cell.querySelectorAll('*')].find(n => { const e = n.getBoundingClientRect(); return Math.abs(e.bottom - end) < 2 && e.width > q.width * .8 && isCard(n) && n.tagName !== 'TABLE'; });
+        if (it) out.push(it);
+      }
+      break;
+    }
+    return out;
+  };
+  const keepSizes = () => store(SIZE_KEY, sizes);
+  let echoes = [];
+  /** Charts whose page does not redraw them when their box changes. */
+  const fit = () => { if (window.echarts) document.querySelectorAll('[_echarts_instance_]').forEach(el => { const c = window.echarts.getInstanceByDom(el), w = el.clientWidth, h = el.clientHeight; if (c && w && h && (c.getWidth() !== w || c.getHeight() !== h)) c.resize(); }); };
+  const echo = () => { window.dispatchEvent(new Event('resize')); fit(); };
+  /** The saved widths on what is in the page now; a row is left alone where the page itself lays it out in other columns. */
+  const applySizes = () => {
+    if (EMBEDDED || !sizes || focused) return;
+    let changed = false;
+    for (const map of [sized, tall]) for (const el of [...map.keys()]) if (!el.isConnected) map.delete(el);
+    if (window.innerWidth <= NARROW) { if (sized.size + tall.size) { unsize(); unsize('', tall); echo(); } return; }
+    for (const [key, v] of Object.entries(sizes)) {
+      const [path, first] = key.split('|'), el = atPath(path);
+      if (!el) continue;
+      if (first === 'h') {
+        const s = tall.get(el);
+        // Drawn since, or drawn anew: another chart or table takes the height now.
+        if (s && s.path === key && s.body === (el.tagName === 'IFRAME' || isPlain(el) ? null : bodyOf(el))) continue;
+        setHeight(el, key, v.h); changed = true;
+        continue;
+      }
+      if (v.w !== undefined) {
+        const els = alike(el);
+        if (!sized.has(el)) { setWidth(els, key, v.w); changed = true; }
+        continue;
+      }
+      const cell = el.children[first || 0], done = first === undefined ? el : cell;
+      if (!cell || sized.has(done) && sized.get(done).at === window.innerWidth && (first === undefined || [...el.children].slice(+first, +first + v.n).every(c => sized.has(c)))) continue;
+      unsize(key);
+      const row = rowOf(cell);
+      if (row && row.sizes.length === v.n && !row.grid === (first !== undefined)) { setRow(row, key, v.r); changed = true; }
+    }
+    // A page may draw itself anew each time it hears of a new size, which brings us here again: not for ever.
+    const now = Date.now();
+    echoes = echoes.filter(t => now - t < 2000);
+    if (changed && echoes.length < 4) { echoes.push(now); echo(); } else if (changed) fit();
+  };
+  if (!EMBEDDED) {
+    sizes = store(SIZE_KEY) || {};
+    let bar = null, frameOf = null, at = null, drag = null, busy = false, width = window.innerWidth;
+    const soon = () => { if (busy || drag || !Object.keys(sizes).length) return; busy = true; setTimeout(() => { busy = false; if (!drag) applySizes(); }, 30); };
+    const start = () => { soon(); new MutationObserver(soon).observe(document.body, { childList: true, subtree: true }); };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+    /** The boundary with the card's neighbour at its right (1) or left (-1): between the cells i and i + 1 of a row. */
+    const beside = (card, side) => {
+      const at = q => side > 0 ? q.right : q.left, edge = at(card.getBoundingClientRect());
+      for (let c = card; c && !isPage(c); c = c.parentElement) {
+        const q = at(c.getBoundingClientRect());
+        if (Math.abs(q - edge) > 24) break;
+        const row = rowOf(c);
+        if (!row) continue;
+        const i = side > 0 ? row.edges.findIndex(v => Math.abs(v - q) < 2) : row.edges.findIndex((v, k) => k + 1 < row.sizes.length && Math.abs(v + (row.grid ? row.gap : row.items[k + 1].getBoundingClientRect().left - v) - q) < 2);
+        if (i < 0 || i >= row.sizes.length - 1) continue;
+        return { cell: c, row, i, gap: Math.max(0, row.grid ? row.gap : row.items[i + 1].getBoundingClientRect().left - row.edges[i]) };
+      }
+      return null;
+    };
+    const noForm = n => n.tagName === 'IFRAME' || isPlain(n) || plainIn(n).length > 0 || !n.querySelector('input,select,textarea');
+    /** The card with a corner at (x, y): dragged there, width and height change together. */
+    const findCorner = (x, y) => {
+      for (const d of [9, 14]) for (const sx of [1, -1]) for (const sy of [1, -1]) for (let n = document.elementsFromPoint(x - sx * d, y - sy * d).find(q => q !== bar); n && !isPage(n); n = n.parentElement) {
+        if (n.closest('.amber-tools,.amber-focus') || /^(fixed|absolute)$/.test(getComputedStyle(n).position)) break;
+        const top = plainAbove(n), q = n.getBoundingClientRect();
+        if (top && top !== n || n.tagName === 'TABLE') continue;
+        const ox = sx * (x - (sx > 0 ? q.right : q.left)), oy = sy * (y - (sy > 0 ? q.bottom : q.top));   // how far outside
+        if (ox >= -10 && ox <= 8 && oy >= -10 && oy <= 8 && isCard(n) && noForm(n)) return { card: n, corner: [sx, sy] };
+      }
+      return null;
+    };
+    /** The card with its right edge at (x, y), and what dragging it changes. */
+    const find = (x, y) => {
+      const corner = findCorner(x, y);
+      if (corner) return corner;
+      for (const d of [0, 6, 12, 18]) {
+        let card = null;
+        for (let n = document.elementsFromPoint(x - d, y).find(q => q !== bar); n && !isPage(n); n = n.parentElement) {
+          if (n.closest('.amber-tools,.amber-focus') || /^(fixed|absolute)$/.test(getComputedStyle(n).position)) { card = null; break; }
+          const gone = plainAbove(n);
+          if (gone && gone !== n) continue;   // inside a table or a chart
+          const e = n.getBoundingClientRect().right;
+          if (x - e >= -5 && x - e <= 20 && isCard(n)) card = n;
+        }
+        if (!card) continue;
+        const e = card.getBoundingClientRect(), n = beside(card, 1);
+        if (n) return x - e.right > n.gap + 5 ? findBottom(x, y) : { card: n.cell, row: n.row, i: n.i, x: n.row.edges[n.i] + n.gap / 2 };
+        if (x - e.right > 8) return findBottom(x, y);
+        // Its own scroll bar stays free to use.
+        const scrolls = card.scrollHeight > card.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(card).overflowY);
+        return { card, x: e.right + (scrolls ? 5 : 0) };
+      }
+      return findBottom(x, y);
+    };
+    /** The card with its bottom edge at (x, y): one with a report in it, or at least no form. */
+    const findBottom = (x, y) => {
+      for (const d of [0, 6, 12]) for (let n = document.elementsFromPoint(x, y - d).find(q => q !== bar); n && !isPage(n); n = n.parentElement) {
+        if (n.closest('.amber-tools,.amber-focus') || /^(fixed|absolute)$/.test(getComputedStyle(n).position)) break;
+        const top = plainAbove(n), off = y - n.getBoundingClientRect().bottom;
+        if (top && top !== n || n.tagName === 'TABLE' || off < -5 || off > 8 || !isCard(n)) continue;
+        if (!noForm(n)) continue;
+        return { card: n, y: n.getBoundingClientRect().bottom };
+      }
+      return null;
+    };
+    const place = () => {
+      frameOf.hidden = !at.corner;
+      if (at.corner) {
+        const q = at.card.getBoundingClientRect(), [sx, sy] = at.corner;
+        bar.style.cssText = `left:${(sx > 0 ? q.right : q.left) - 9}px;top:${(sy > 0 ? q.bottom : q.top) - 9}px;width:18px;height:18px`;
+        frameOf.style.cssText = `left:${q.left - 1}px;top:${q.top - 1}px;width:${q.width + 2}px;height:${q.height + 2}px`;
+        return;
+      }
+      if (at.y !== undefined) {
+        const r = at.card.getBoundingClientRect(), left = Math.max(0, r.left);
+        bar.style.cssText = `left:${left}px;top:${Math.min(at.y, window.innerHeight - 5) - 5}px;width:${Math.max(0, Math.min(document.documentElement.clientWidth, r.right) - left)}px;height:10px`;
+        return;
+      }
+      const r = at.card.getBoundingClientRect(), top = Math.max(0, r.top), end = Math.min(window.innerHeight, r.bottom);
+      bar.style.cssText = `left:${Math.min(at.x, document.documentElement.clientWidth - 5) - 5}px;top:${top}px;height:${Math.max(0, end - top)}px`;
+    };
+    const hide = () => { if (bar && !drag) { bar.remove(); at = null; } };
+    const show = found => {
+      css();
+      at = found;
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.className = 'amber-edge';
+        frameOf = document.createElement('i');   // the card's outline, while a corner is used
+        bar.appendChild(frameOf);
+        bar.addEventListener('pointerleave', hide);
+        bar.addEventListener('pointerdown', grab);
+        bar.addEventListener('click', ev => ev.stopPropagation());
+        bar.addEventListener('dblclick', ev => {
+          ev.stopPropagation();
+          if (!at) return;
+          const n = at.corner ? beside(at.card, at.corner[0]) : at.row && at;
+          const wide = [n ? rowKey(n.row) : pathOf(contentOf(at.card))], high = () => level(at.card).map(c => pathOf(c) + '|h');
+          for (const key of at.corner ? [...wide, ...high()] : at.y !== undefined ? high() : wide) { delete sizes[key]; unsize(key); }
+          keepSizes(); hide(); echo();
+        });
+      }
+      bar.classList.toggle('flat', at.y !== undefined);
+      bar.classList.toggle('corner', !!at.corner); bar.classList.toggle('up', !!at.corner && at.corner[0] !== at.corner[1]);
+      document.body.appendChild(bar);
+      place();
+    };
+    function grab(ev) {
+      // The page may have drawn its cards again since.
+      if (at && !(at.card.isConnected && (!at.row || at.row.el.isConnected))) at = find(ev.clientX, ev.clientY);
+      if (ev.button || !at) return;
+      ev.preventDefault();
+      hideTools();
+      const g = at, [sx, sy] = g.corner || [1, 1], cardPath = pathOf(g.card), x0 = ev.clientX, y0 = ev.clientY;
+      const flat = g.y !== undefined, n = g.corner ? beside(g.card, sx) : g.row && g, first = flat ? null : wider(g.card, n, sx), second = flat || g.corner ? higher(g.card) : null;
+      const g0 = flat ? g.y : g.x;
+      let frame = 0, last = null;
+      const cover = document.createElement('div');   // the cursor stays the same wherever the pointer goes
+      cover.className = 'amber-edge-cover' + (flat ? ' flat' : g.corner ? ' corner' + (sx !== sy ? ' up' : '') : '');
+      bar.setPointerCapture(ev.pointerId);
+      drag = true; bar.classList.add('on');
+      const move = () => {
+        const dx = first ? first.move(last[0] - x0) : 0, dy = second ? second.move((last[1] - y0) * sy) : 0;
+        if (flat) at.y = g0 + dy; else if (!g.corner) at.x = g0 + dx;
+      };
+      // A page that draws its cards again when its size changes: the new ones take the size, and the edge follows them.
+      const redrawn = () => { if (at.card.isConnected) return; at.card = atPath(cardPath) || at.card; [first, second].forEach(p => p && p.keys.forEach(k => unsize(k))); applySizes(); };
+      const go = m => {
+        if (last === null) { if (flat ? m.clientY === y0 : m.clientX === x0 && (!g.corner || m.clientY === y0)) return; document.body.appendChild(cover); }
+        last = [m.clientX, m.clientY];
+        if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (!drag) return; move(); echo(); redrawn(); place(); });
+      };
+      const end = () => {
+        document.removeEventListener('pointermove', go, true); document.removeEventListener('pointerup', end, true); document.removeEventListener('pointercancel', end, true);
+        cancelAnimationFrame(frame);
+        drag = null; bar.classList.remove('on'); cover.remove();
+        if (last === null) { if (first) first.undo(); return; }   // only a click: the edge stays, the next one may make it a double click
+        move(); keepSizes(); hide(); echo(); applySizes();
+      };
+      document.addEventListener('pointermove', go, true); document.addEventListener('pointerup', end, true); document.addEventListener('pointercancel', end, true);
+    }
+    /** Changing a card's height by dy, with the ones level with it. */
+    function higher(card) {
+      const cards = level(card), from = heightOf(card), keys = cards.map(c => pathOf(c) + '|h');
+      const min = Math.min(from, Math.max(...cards.map(c => { const b = c.tagName === 'IFRAME' || isPlain(c) ? null : bodyOf(c); return b ? around(c, b) + Math.min(80, heightOf(b)) : 60; })));
+      return { keys, move: dy => {
+        const h = Math.round(Math.max(min, Math.min(4000, from + dy)));
+        keys.forEach((k, i) => { sizes[k] = { h }; const c = cards[i].isConnected ? cards[i] : atPath(k.split('|')[0]); if (c) setHeight(c, k, h); });
+        return h - from;
+      } };
+    }
+    /** Moving a card's right (side 1) or left (-1) edge by dx: against its neighbour there (n), or the page's content as a whole. */
+    function wider(card, n, side) {
+      if (n) {
+        const { row, i } = n, from = row.sizes.slice(), both = from[i] + from[i + 1], min = Math.min(MIN_CARD, both / 4), key = rowKey(row);
+        return { keys: [key], undo: () => {}, move: dx => {
+          const now = from.slice();
+          now[i] = Math.max(min, Math.min(both - min, from[i] + dx)); now[i + 1] = both - now[i];
+          setRow(row, key, now);
+          sizes[key] = { n: now.length, r: now.map(v => Math.round(v * 100) / 100) };
+          return now[i] - from[i];
+        } };
+      }
+      const el = contentOf(card), els = alike(el), from = el.getBoundingClientRect().width, key = pathOf(el);
+      const edge = () => { const q = card.getBoundingClientRect(); return side > 0 ? q.right : -q.left; };
+      // How far the edge goes when the width changes by 20: half of it when the content is centred. And how wide it can be.
+      setWidth(els, key, 0);
+      const room = el.getBoundingClientRect().width;
+      setWidth(els, key, room - 20); const a = edge(); setWidth(els, key, room - 40); const b = edge();
+      setWidth(els, key, from);
+      // An edge that stays where it is (the left one of content that is not centred): the width follows the pointer.
+      const goes = (a - b) / 20, rate = goes < .1 ? 1 : Math.max(.25, Math.min(1, goes)), min = Math.min(MIN_PAGE, room);
+      return { keys: [key], undo: () => { if (!sizes[key]) unsize(key); }, move: dx => {
+        const w = Math.round(Math.max(min, Math.min(room, from + side * dx / rate)));
+        setWidth(els, key, w >= room ? 0 : w);
+        sizes[key] = { w: w >= room ? 0 : w };   // 0: all the room there is, also in a wider window
+        return side * (w - from) * rate;
+      } };
+    }
+    let pending = null;
+    document.addEventListener('pointermove', ev => {
+      if (drag || ev.buttons || ev.pointerType === 'touch' || window.innerWidth <= NARROW || focused || (bar && bar.contains(ev.target))) return;
+      if (!pending) requestAnimationFrame(() => { const p = pending; pending = null; if (drag || !document.body) return; const f = find(p.clientX, p.clientY); if (f) show(f); else hide(); });
+      pending = ev;
+    });
+    document.addEventListener('scroll', hide, true);
+    // On paper everything is there, nothing is scrolled away.
+    window.addEventListener('beforeprint', () => unsize('', tall)); window.addEventListener('afterprint', () => applySizes());
+    window.addEventListener('resize', () => { if (window.innerWidth !== width) { width = window.innerWidth; hide(); soon(); } });
+  }
   // 20px line icons: link (two chain links), open (box with an arrow out), download (arrow into a tray).
   const NO_LINK = '这个报表没有设置', NO_DATA = '没有可导出的数据';
   const ICON = {
@@ -910,7 +1273,9 @@
       const ec = await echartsReady();
       cards.forEach(c => c.querySelectorAll('.s').forEach(div => {
         const k = list[Number(div.getAttribute('data-k'))], c = k.delta != null && k.delta < 0 ? '#f53f3f' : '#3370ff';
-        ec.init(div, 'amber', { renderer: 'svg' }).setOption({ grid: { left: 0, right: 0, top: 2, bottom: 2 }, xAxis: { type: 'category', show: false, boundaryGap: false, data: k.trend.map((_, i) => i) }, yAxis: { type: 'value', show: false, scale: true },
+        const chart = ec.init(div, 'amber', { renderer: 'svg' });
+        if (window.ResizeObserver) new ResizeObserver((_, ob) => { if (!div.isConnected) { ob.disconnect(); chart.dispose(); } else if (div.clientWidth) chart.resize(); }).observe(div);
+        chart.setOption({ grid: { left: 0, right: 0, top: 2, bottom: 2 }, xAxis: { type: 'category', show: false, boundaryGap: false, data: k.trend.map((_, i) => i) }, yAxis: { type: 'value', show: false, scale: true },
           series: [{ type: 'line', data: k.trend, showSymbol: false, smooth: true, lineStyle: { width: 1.5, color: c }, areaStyle: { opacity: .08, color: c } }] });
       }));
     };
