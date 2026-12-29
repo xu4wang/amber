@@ -465,11 +465,23 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
   --chip: #28302a; --hover: #2a332c; --code-bg: #181d19; --shade: none;
 }
 /* The list on the left: a shade off the page beside it, light or dark with the rest. */
-#tree { --panel: #fcfbf8; --hover: #f1efe8; --chip: #eceae2; --picked: #f5e8d0; --picked-chip: #e8d5b0; --warn: #b0221a; color: var(--body-ink); border-right: 1px solid var(--line); padding: 18px 12px 32px; }
+#tree { --panel: #ffffff; --hover: #f1efe8; --chip: #eceae2; --picked: #f5e8d0; --picked-chip: #e8d5b0; --warn: #b0221a; color: var(--body-ink); border-right: 1px solid var(--line); padding: 18px 12px 32px; }
 :root[data-theme="dark"] #tree {
   --panel: #101411; --bg: #1f2720; --card: #3a493c; --chip: #28302a; --ink: #ffffff; --body-ink: #cfd6cd; --muted: #a8b2a6; --muted-2: #a8b2a6; --line: #323c34; --line-2: #536055; --hover: #222b24;
   --accent: #d5a14c; --accent-ink: #ecc381; --accent-soft: rgba(213, 161, 76, .18); --warn: #ff9d90; --ok: #5cc98a; --picked: #2d3a30; --picked-chip: #46554a; border-right: 0;
 }
+/* Quiet: no guide lines, one weight and one size of text; what is inside is told by the step to the right, and the icons
+   of a level stand in one column. 应用 and 报表 are small labels over their rows, not another level. */
+#tree details.node details.node, #tree details.node > .leaf, #tree details.node > .empty-leaf, #tree .dir-new-row { border-left: 0; }
+#tree details.node details.node { margin-left: 16px; }
+#tree details.node details.node > summary { font-size: 14px; font-weight: 400; }
+#tree summary .fold { font-weight: 400; }
+#tree details.node > summary::before { content: ''; flex: none; width: 10px; height: 8px; background: var(--muted); clip-path: polygon(20% 0, 80% 50%, 20% 100%); }
+#tree details.node > .leaf { margin-left: 16px; padding-left: 24px; border-radius: 6px; }
+#tree details.node > .leaf.sch.child { padding-left: 44px; }
+#tree summary .count { opacity: .75; }
+#tree details.node details.node[data-node^="kind:"] > summary { font-size: 12px; color: var(--muted); padding-top: 8px; padding-bottom: 3px; }
+#tree details[data-node^="kind:"] > .leaf { margin-left: 0; }
 #pane { background: var(--page); }
 header { border-bottom-color: var(--line); }
 header .brand { font-weight: 700; letter-spacing: 1px; }
