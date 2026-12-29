@@ -29,6 +29,9 @@ export interface PageRequestConfig {
   formId?: string;
   /** chat_id: the list also goes to this group when it asks for data, with a note of its own on what to do there. */
   handleChat?: string; handleChatNote?: string;
+  /** Text fields shown wherever the request is, as filled in: `title` says what it means for whoever handles it. Not shown when
+   *  empty, or when the form left the field out. */
+  notes?: { field: string; title: string }[];
   /** open_ids told instead of the people of that node (to try it out). */
   notifyTo?: string[];
 }
@@ -68,6 +71,8 @@ export interface PageRequestData {
   pages: RequestedPage[];
   /** Why the request cannot go on as filled in; it has to be submitted again. */
   problems: string[];
+  /** What was written in the fields of `notes`. */
+  notes?: { title: string; text: string }[];
   /** When it was handed in, by Feishu's clock. Amber reads it up to a minute later (longer after downtime). */
   submittedAt: number | null;
 }
@@ -81,7 +86,7 @@ const listItems = (d: PageRequestData): string[] => [...new Set(d.pages.flatMap(
 export const ready = (d: PageRequestData): boolean => !d.problems.length && !d.pages.some(p => p.undeclared.length);
 /** How far back requests are looked for: long enough to catch up after Amber was down over a long weekend. */
 const LOOKBACK_MS = 7 * 24 * 3600_000;
-const COMMENT_MAX = 3000;
+const COMMENT_MAX = 3000, NOTE_MAX = 800;
 
 export function pageRequestsOf(v: unknown): PageRequestConfig {
   const o = (v ?? {}) as Record<string, unknown>;
@@ -95,6 +100,7 @@ export function pageRequestsOf(v: unknown): PageRequestConfig {
   if (o.formId !== undefined && !(typeof o.formId === 'string' && /^\d{6,30}$/.test(o.formId))) throw new Error('config.json: pageRequests.formId must be the number in the address of the edit page (id=…), as text');
   if (o.handleChat !== undefined && !(typeof o.handleChat === 'string' && /^oc_[A-Za-z0-9]+$/.test(o.handleChat))) throw new Error('config.json: pageRequests.handleChat must be a chat_id');
   if (o.handleChatNote !== undefined && typeof o.handleChatNote !== 'string') throw new Error('config.json: pageRequests.handleChatNote must be text');
+  if (o.notes !== undefined && !(Array.isArray(o.notes) && o.notes.every(n => n && [n.field, n.title].every(x => typeof x === 'string' && x.trim())))) throw new Error('config.json: pageRequests.notes must be [{ field, title }]');
   if (o.notifyTo !== undefined && !(Array.isArray(o.notifyTo) && o.notifyTo.length && o.notifyTo.every(x => /^ou_[A-Za-z0-9]+$/.test(String(x))))) throw new Error('config.json: pageRequests.notifyTo must be open_ids');
   return o as unknown as PageRequestConfig;
 }
@@ -361,7 +367,7 @@ export class PageRequests {
   }
   private async listText(data: PageRequestData): Promise<string[]> {
     const names = await this.names(data.people);
-    return ['看报表的人：', ...data.people.map((u, i) => `${names[i]} ${u}`), '用到的表：', ...listItems(data)];
+    return ['看报表的人：', ...data.people.map((u, i) => `${names[i]} ${u}`), '用到的表：', ...listItems(data), ...cardNotes(data)];
   }
   /** The list for the group. Nothing to click: the request is handled in Feishu, by the people of the last node. */
   private async chatCard(row: PageRequestRow, serial: string): Promise<object> {
@@ -373,6 +379,7 @@ export class PageRequests {
     const { data } = row, ok = !data.problems.length && ready(data);
     const items = listItems(data), list = await this.listText(data);
     const md = [...await this.lines(row, serial), `**发起人**：${data.initiator ? (await this.names([data.initiator]))[0] : '（没有读到）'}`];
+    if (!ok || !items.length) md.push(...cardNotes(data));   // else they are in the list
     if (!ok) md.push('', '**先不要办理**：', ...(data.problems.length ? data.problems.map(p => `- ${clean(p)}`) : ['- 有应用没有声明用到的表，要等创建人补上']), '');
     else if (!items.length) md.push('', `这些报表打开时不查数据库，不用开通数据权限。核对后${why === 'confirm' ? '点下面的按钮' : '在审批单里点「已办理」'}，Amber 就把人加进报表名单。`);
     else md.push('', ...(this.cfg.handleNote ? [this.cfg.handleNote] : []), '```', ...list, '```', why === 'confirm' ? '审批已经办理，但办理前没有收到这份清单。**确认每个人的权限都开通后，再点下面的按钮**，Amber 就把人加进报表名单。' : '**确认每个人的权限都开通后，再点「已办理」**：Amber 不会再核对，会直接把人加进报表名单。');
@@ -488,7 +495,9 @@ export class PageRequests {
       }
       if (pages.length > MAX_PAGES) problems.push(`一张单最多 ${MAX_PAGES} 张报表，连同嵌入的共有 ${pages.length} 张，请分开提交`);
     }
-    return { initiator, people, pages, problems, submittedAt: Number(d.start_time) || null };
+    // Shown as it is, never interpreted: what people write there is for whoever handles the request.
+    const notes = (this.cfg.notes ?? []).flatMap(n => { const v = field(n.field)?.value, text = typeof v === 'string' ? v.trim() : ''; return text ? [{ title: n.title, text }] : []; });
+    return { initiator, people, pages, problems, ...(notes.length ? { notes } : {}), submittedAt: Number(d.start_time) || null };
   }
 
   private include(p: PageRow, host: string | null, pages: RequestedPage[], problems: string[]): void {
@@ -523,6 +532,9 @@ const short = (s: string) => { const t = s.replace(/\s+/g, ' ').trim(); return t
 const listOf = (d: PageRequestData) => createHash('sha256').update(JSON.stringify([d.people, d.pages.map(p => [p.id, p.requires, p.undeclared]), d.problems])).digest('hex').slice(0, 12);
 const clean = (s: string) => sanitizeMarkdown(s.replace(/\s+/g, ' ').trim(), 200);
 
+/** The lines after the first are set in, so that none passes for a line of Amber's own. */
+const noteLines = (d: PageRequestData): string[] => (d.notes ?? []).flatMap(n => [n.title, `发起人的说明：${(n.text.length > NOTE_MAX ? `${n.text.slice(0, NOTE_MAX)}……（太长，全文见审批单）` : n.text).split(/[\r\n\u2028\u2029]+/).map(l => l.trim()).filter(Boolean).join('\n　　')}`]);
+const cardNotes = (d: PageRequestData): string[] => { const l = noteLines(d); return l.length ? ['', ...l.map(x => sanitizeMarkdown(x).replace(/`/g, "'"))] : []; };
 /** 1 to 99 as written in Chinese: 三, 十, 十二, 二十. */
 const zhNumber = (n: number) => { const c = '零一二三四五六七八九', t = Math.floor(n / 10), u = n % 10; return t ? `${t > 1 ? c[t] : ''}十${u ? c[u] : ''}` : c[u]; };
 /** The comment on the approval: what was found, for the people deciding. */
@@ -533,6 +545,8 @@ export function findings(d: PageRequestData): string {
   else lines.push(`【Amber 检查】报表和人员都已核对，共 ${asked.length} 张报表。`);
   // Amber cannot tell what a page carries in its own files, so this is said of every page, where a long comment is not cut.
   if (d.pages.length) lines.push('注意：直接写在网页里的数据，能打开报表就能看到，不受数据权限限制。');
+  const notes = noteLines(d);
+  if (notes.length) lines.push('', ...notes);
   if (d.problems.length) lines.push('', '问题：', ...d.problems.map(p => `- ${p}`));
   const needs = (p: RequestedPage) => {
     const names = [...new Set(Object.values(p.requires).flat())];
