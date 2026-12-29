@@ -13,9 +13,11 @@ export interface RunLimits {
   /** Per executor (by name), set on its page. */
   executors: Record<string, number>;
   maxConcurrentPerUser: number;
+  /** Due schedule runs going at once, everywhere together. Unlike the limits above, one more waits in line. */
+  maxConcurrentScheduled: number;
 }
 
-export const DEFAULT_LIMITS: RunLimits = { defaultTimeoutSec: 60, maxTimeoutSec: 600, maxConcurrentLocal: 8, maxConcurrentExecutor: 4, executors: {}, maxConcurrentPerUser: 2 };
+export const DEFAULT_LIMITS: RunLimits = { defaultTimeoutSec: 60, maxTimeoutSec: 600, maxConcurrentLocal: 8, maxConcurrentExecutor: 4, executors: {}, maxConcurrentPerUser: 2, maxConcurrentScheduled: 6 };
 /** Bounds for what an admin can set. The time bound is also the most any stored app can ever ask for. */
 export const TIMEOUT_BOUNDS = { min: 5, max: 1800 } as const;
 export const CONCURRENCY_BOUNDS = { min: 1, max: 64 } as const;
@@ -51,6 +53,7 @@ export function checkLimits(x: Record<string, unknown>): RunLimits {
     maxConcurrentExecutor: int('maxConcurrentExecutor', '执行端默认同时运行的上限', CONCURRENCY_BOUNDS),
     executors,
     maxConcurrentPerUser: int('maxConcurrentPerUser', '每人同时运行的上限', CONCURRENCY_BOUNDS),
+    maxConcurrentScheduled: int('maxConcurrentScheduled', '定时任务同时运行的上限', CONCURRENCY_BOUNDS),
   };
   if (l.defaultTimeoutSec > l.maxTimeoutSec) throw new AmberError('bad_request', '默认时限不能比最长时限长');
   return l;
@@ -107,6 +110,12 @@ export class RunSlots {
     bump(this.byUser, unionId, 1); bump(this.byPlace, place.key, 1);
     let done = false;
     return () => { if (done) return; done = true; bump(this.byUser, unionId, -1); bump(this.byPlace, place.key, -1); };
+  }
+
+  /** How many more this person may start there (0 or less: `acquire` would refuse). */
+  room(unionId: string, env: string | undefined, l: RunLimits): number {
+    const place = placeOf(env);
+    return Math.min(l.maxConcurrentPerUser - (this.byUser.get(unionId) ?? 0), capOf(place, l) - (this.byPlace.get(place.key) ?? 0));
   }
 
   /** Runs going on now, per place ("local" or "exe:<name>"). */
