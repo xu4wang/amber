@@ -93,8 +93,13 @@ details.node details.node { margin-left: 14px; }
 details.node details.node > summary { font-weight: 500; color: var(--muted); }
 /* A folder people filed apps under: a small folder outline before the name. */
 summary .fold { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
-:root { --folder: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.3' stroke-linejoin='round'%3E%3Cpath d='M1.7 12.1V3.9c0-.5.4-.9.9-.9h3.3l1.6 1.8h5.9c.5 0 .9.4.9.9v6.4c0 .5-.4.9-.9.9H2.6c-.5 0-.9-.4-.9-.9z'/%3E%3C/svg%3E"); }
-summary .fold::before, .dir-row .fold::before { content: ''; width: 16px; height: 16px; flex: none; background: currentColor; opacity: .8; -webkit-mask: var(--folder) center / contain no-repeat; mask: var(--folder) center / contain no-repeat; }
+/* Folders, reports and apps are told apart by colour too; an open folder is drawn open. */
+:root { --page-icon: #16917d; --app-icon: #3a76c4; --folder-shut: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23dd9a2b' d='M1.4 12V3.7c0-.5.4-.9.9-.9h3.6l1.6 1.7h6.2c.5 0 .9.4.9.9V12z'/%3E%3Crect fill='%23f5bd4f' x='1.4' y='5.7' width='13.2' height='7.6' rx='.9'/%3E%3C/svg%3E"); --folder-open: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23dd9a2b' d='M1.4 12.6V3.7c0-.5.4-.9.9-.9h3.6l1.6 1.7h5.4c.5 0 .9.4.9.9v2H4.2z'/%3E%3Cpath fill='%23fbdc96' stroke='%23dd9a2b' stroke-width='.9' stroke-linejoin='round' d='M3.7 7h11.5l-2 6H1.8z'/%3E%3C/svg%3E"); }
+:is(summary, .dir-row) .fold::before { content: ''; width: 16px; height: 16px; flex: none; background: var(--folder-shut) center / contain no-repeat; }
+details.node[open]:has(> :not(summary)) > summary .fold::before { background-image: var(--folder-open); }
+svg.kind[data-kind="page"] { stroke: var(--page-icon); }
+svg.kind[data-kind="app"] { stroke: var(--app-icon); }
+:root[data-theme="dark"] { --page-icon: #4fc3ae; --app-icon: #7fb0ee; }
 /* Nothing in it: nothing to unfold, so no arrow. 「空」 stands where the count is. */
 details.node:not(:has(> :not(summary))) > summary { cursor: default; }
 details.node:not(:has(> :not(summary))) > summary::before { visibility: hidden; }
@@ -354,6 +359,14 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .themebtn svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.6; fill: none; }
 .themebtn .i-sun, :root[data-theme="dark"] .themebtn .i-moon { display: none; }
 :root[data-theme="dark"] .themebtn .i-sun { display: inline; }
+/* Under the pointer: a ground of its own, and what it does. */
+.themebtn { position: relative; transition: background .12s, color .12s; }
+.themebtn[data-tip]::after { content: attr(data-tip); position: absolute; z-index: 40; top: calc(100% + 6px); left: 50%; transform: translate(-50%, -3px); padding: 4px 10px; border-radius: 6px; background: var(--ink); color: var(--panel); font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s, transform .12s; }
+@media (hover: hover) {
+  .themebtn:hover, .themebtn[aria-expanded="true"] { background: var(--hover); border-color: transparent; }
+  .themebtn:hover::after { opacity: 1; transform: translate(-50%, 0); }
+}
+.themebtn[aria-expanded="true"]::after { opacity: 0 !important; }
 /* Page settings: apps it calls, who may open it (option cards), chosen members. */
 .pg-vers { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
 .pg-vers th, .pg-vers td { text-align: left; vertical-align: middle; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
@@ -458,13 +471,24 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
   --accent: #dba552; --accent-hover: #e6b466; --accent-press: #8a5713; --accent-ink: #e5b566; --accent-soft: rgba(219, 165, 82, .16); --focus: #dba552; --warn: #ff7d6e; --ok: #4cc389;
   --chip: #28302a; --hover: #2a332c; --code-bg: #181d19; --shade: none;
 }
-/* The list on the left is dark in both themes: what is in it takes these colours. */
-#tree {
-  --panel: #202a23; --bg: #303b33; --card: #3a493c; --chip: #3a493c; --ink: #ffffff; --body-ink: #cfd6cd; --muted: #a8b2a6; --muted-2: #a8b2a6; --line: #465249; --line-2: #536055; --hover: #324036;
-  --accent: #d5a14c; --accent-ink: #ecc381; --accent-soft: rgba(213, 161, 76, .18); --warn: #ff9d90; --ok: #5cc98a;
-  color-scheme: dark; color: var(--body-ink); border-right: 0; padding: 18px 12px 32px;
+/* The list on the left: a shade off the page beside it, light or dark with the rest. */
+#tree { --panel: #ffffff; --hover: #f1efe8; --chip: #eceae2; --picked: #f5e8d0; --picked-chip: #e8d5b0; --warn: #b0221a; color: var(--body-ink); border-right: 1px solid var(--line); padding: 18px 12px 32px; }
+:root[data-theme="dark"] #tree {
+  --panel: #101411; --bg: #1f2720; --card: #3a493c; --chip: #28302a; --ink: #ffffff; --body-ink: #cfd6cd; --muted: #a8b2a6; --muted-2: #a8b2a6; --line: #323c34; --line-2: #536055; --hover: #222b24;
+  --accent: #d5a14c; --accent-ink: #ecc381; --accent-soft: rgba(213, 161, 76, .18); --warn: #ff9d90; --ok: #5cc98a; --picked: #2d3a30; --picked-chip: #46554a; border-right: 0;
 }
-:root[data-theme="dark"] #tree { --panel: #101411; --bg: #1f2720; --chip: #28302a; --hover: #222b24; --line: #323c34; }
+/* Quiet: no guide lines, one weight and one size of text; what is inside is told by the step to the right, and the icons
+   of a level stand in one column. 应用 and 报表 are small labels over their rows, not another level. */
+#tree details.node details.node, #tree details.node > .leaf, #tree details.node > .empty-leaf, #tree .dir-new-row { border-left: 0; }
+#tree details.node details.node { margin-left: 16px; }
+#tree details.node details.node > summary { font-size: 14px; font-weight: 400; }
+#tree summary .fold { font-weight: 400; }
+#tree details.node > summary::before { content: ''; flex: none; width: 10px; height: 8px; background: var(--muted); clip-path: polygon(20% 0, 80% 50%, 20% 100%); }
+#tree details.node > .leaf { margin-left: 16px; padding-left: 24px; border-radius: 6px; }
+#tree details.node > .leaf.sch.child { padding-left: 44px; }
+#tree summary .count { opacity: .75; }
+#tree details.node details.node[data-node^="kind:"] > summary { font-size: 12px; color: var(--muted); padding-top: 8px; padding-bottom: 3px; }
+#tree details[data-node^="kind:"] > .leaf { margin-left: 0; }
 #pane { background: var(--page); }
 header { border-bottom-color: var(--line); }
 header .brand { font-weight: 700; letter-spacing: 1px; }
@@ -484,11 +508,10 @@ button:focus-visible, .btn:focus-visible, a:focus-visible, summary:focus-visible
 details.node > summary, .leaf { border-radius: 6px; }
 details.node details.node, details.node > .leaf, details.node > .empty-leaf, .dir-new-row { border-left-width: 1px; }
 details.node > .leaf { border-radius: 0 6px 6px 0; }
-.leaf.sel, .leaf.sel:hover { background: #3a493c; color: #fff; }
-:root[data-theme="dark"] .leaf.sel, :root[data-theme="dark"] .leaf.sel:hover { background: #2d3a30; }
-.leaf.sel .sub, .leaf.sel .count { color: #cfd6cd; }
-/* A label on the chosen row: lighter than the row, which has the colour labels have elsewhere in the list. */
-.leaf.sel { --chip: #54675a; } :root[data-theme="dark"] .leaf.sel { --chip: #46554a; }
+.leaf.sel, .leaf.sel:hover { background: var(--picked); color: var(--ink); }
+.leaf.sel .sub, .leaf.sel .count { color: var(--body-ink); }
+/* A label on the chosen row: a shade off the row. */
+.leaf.sel { --chip: var(--picked-chip); }
 details.node > .leaf.sel, .leaf.root.sel { border-left-color: transparent; box-shadow: inset 3px 0 var(--accent); }
 .leaf .more, summary .more { background: var(--hover); }
 
@@ -593,7 +616,7 @@ dialog.dlg { background: var(--panel); border-radius: 12px; }
   #msgs h2 { font-size: 18px; } #msgs button, #msgs .act a { font-size: 15px; min-height: 44px; display: inline-flex; align-items: center; }
   #msgs .top .close { display: inline-flex; justify-content: center; width: 44px; margin: 0 -12px 0 8px; font-size: 24px; color: var(--ink); }
   .msg b { font-size: 16px; line-height: 24px; } .msg .by { font-size: 14px; }
-  #tree { padding: 14px 12px calc(32px + env(safe-area-inset-bottom)); }
+  #tree { padding: 14px 12px calc(32px + env(safe-area-inset-bottom)); border-right: 0; }
   #tree .leaf, #tree details.node > summary { min-height: 44px; }
   #app.split #pane { padding: 16px 16px calc(48px + env(safe-area-inset-bottom)); }
   /* A report fills what is left of the screen; as a block its frame was 150px high. */
@@ -638,7 +661,7 @@ dialog.dlg { background: var(--panel); border-radius: 12px; }
 <header>
   <img src="/logo.svg" alt="">
   <span class="brand">Amber</span>
-  <span class="who"><button class="themebtn" id="bell" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a5 5 0 0 0-5 5v3.2l-1.5 2.9h13L15 10.7V7.5a5 5 0 0 0-5-5zM8.2 16.2a2 2 0 0 0 3.6 0"/></svg><span id="bell-n" hidden></span></button><button class="themebtn" id="themebtn" type="button" title="切换浅色 / 深色"><svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9z"/></svg><svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6 16 16M4 16l1.4-1.4M14.6 5.4 16 4"/></svg></button><button class="themebtn langbtn" id="langbtn" type="button"></button><a class="doclink" href="/docs" target="_blank" rel="noopener">文档</a><span id="who" class="who-inner"></span></span>
+  <span class="who"><button class="themebtn" id="bell" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a5 5 0 0 0-5 5v3.2l-1.5 2.9h13L15 10.7V7.5a5 5 0 0 0-5-5zM8.2 16.2a2 2 0 0 0 3.6 0"/></svg><span id="bell-n" hidden></span></button><button class="themebtn" id="themebtn" type="button"><svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9z"/></svg><svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6 16 16M4 16l1.4-1.4M14.6 5.4 16 4"/></svg></button><button class="themebtn langbtn" id="langbtn" type="button"></button><a class="doclink" href="/docs" target="_blank" rel="noopener">文档</a><span id="who" class="who-inner"></span></span>
 </header>
 <main id="app"><p class="note" style="padding:16px">加载中……</p></main>
 <template id="landing">__LANDING__</template>
@@ -650,16 +673,20 @@ document.getElementById('themebtn').addEventListener('click', () => {
   const dark = document.documentElement.dataset.theme !== 'dark';
   if (dark) document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme;
   try { localStorage.setItem('amber-theme', dark ? 'dark' : 'light'); } catch {}
+  themeTip();
   document.dispatchEvent(new Event('amber-theme'));
 });
+// What a button at the top right does, shown under it at once while the pointer is on it (.themebtn[data-tip]).
+const tip = (b, text) => { b.dataset.tip = text; b.setAttribute('aria-label', text); };
+const themeTip = () => tip(document.getElementById('themebtn'), document.documentElement.dataset.theme === 'dark' ? tr`切换到浅色` : tr`切换到深色`);
 document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-CN';
-document.getElementById('themebtn').title = tr`切换浅色 / 深色`;
+themeTip();
 document.querySelector('.doclink').textContent = tr`文档`;
 document.querySelector('#app .note').textContent = tr`加载中……`;
 {
   const b = document.getElementById('langbtn');
   b.textContent = LANG === 'en' ? '中文' : 'EN';
-  b.title = LANG === 'en' ? '切换到中文' : 'Switch to English';
+  tip(b, LANG === 'en' ? '切换到中文' : 'Switch to English');
   // The page is read again in the other language; what is typed in parameters and which folders are open come back (see TYPED).
   b.addEventListener('click', () => {
     try { localStorage.setItem('amber-lang', LANG === 'en' ? 'zh' : 'en'); sessionStorage.setItem('amber-keep', JSON.stringify({ typed: [...TYPED], open: [...OPEN], shut: [...SHUT] })); } catch {}
@@ -850,7 +877,7 @@ function scopeName(scope) {
 }
 
 // What a row is, shown before its name: an app (a cube) or a page (a document).
-const kindIcon = kind => { const t = kind === 'app' ? tr`应用` : tr`页面`; return `<svg class="kind" viewBox="0 0 16 16" role="img" aria-label="${t}"><title>${t}</title>${ICON[kind]}</svg>`; };
+const kindIcon = kind => { const t = kind === 'app' ? tr`应用` : tr`页面`; return `<svg class="kind" data-kind="${kind}" viewBox="0 0 16 16" role="img" aria-label="${t}"><title>${t}</title>${ICON[kind]}</svg>`; };
 
 function cmdLeaf(c, scope) {
   const key = 'c:' + scope + ':' + c.id;
@@ -2172,7 +2199,7 @@ function drawMsgs() {
   const bell = document.getElementById('bell'), n = document.getElementById('bell-n');
   bell.hidden = false;
   n.hidden = !MSGS.unread; n.textContent = MSGS.unread > 99 ? '99+' : MSGS.unread;
-  bell.title = tr`消息`; bell.setAttribute('aria-label', MSGS.unread ? tr`消息，${MSGS.unread} 条未读` : tr`消息`);
+  tip(bell, MSGS.unread ? tr`消息，${MSGS.unread} 条未读` : tr`消息`);
   const box = document.getElementById('msgs');
   if (!box) return;
   const list = MSG_NEW ? MSGS.messages.filter(m => !m.read) : MSGS.messages, top = document.getElementById('msg-list')?.scrollTop ?? 0;
