@@ -209,7 +209,7 @@ test('folders: members make and rename them, whoever made one removes it; privat
   } finally { await env.close?.(); }
 });
 
-test('folders: in the tree, what is in no folder is split into 应用 and 报表 only when there are both', () => {
+test('folders: in the tree, every level is split into 应用 and 报表 only when it holds both', () => {
   const src = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   const body = /function filed\([\s\S]*?\n\}\n/.exec(src)![0];
   const filed = new Function('node', 'tr', 'esc', 'LANG', 'dirMore', body + 'return filed;')(
@@ -218,6 +218,7 @@ test('folders: in the tree, what is in no folder is split into 应用 and 报表
   assert.equal(filed('p2p', [app('a'), app('b'), page('x')]), '[kind:apps:p2p 2: ab][kind:pages:p2p 1: x]');
   assert.equal(filed('p2p', [app('a'), app('b')]), 'ab');
   assert.equal(filed('p2p', [page('x')]), 'x');
-  assert.equal(filed('p2p', [app('a', 'F'), page('x', 'F'), page('y')]), '[p2p/F 2: ax]y', 'a folder is not split, and neither is one kind next to it');
+  assert.equal(filed('p2p', [app('a', 'F'), page('x', 'F'), page('y')]), '[p2p/F 2: [kind:apps:p2p/F 1: a][kind:pages:p2p/F 1: x]]y', 'a folder too, each by what is in it');
+  assert.equal(filed('p2p', [app('a', 'F'), page('x', 'F/G'), page('y', 'F/G')]), '[p2p/F 3: [p2p/F/G 2: xy]a]', 'not by what is in its sub-folders');
   assert.equal(filed('p2p', []), '');
 });

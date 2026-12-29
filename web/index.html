@@ -867,7 +867,7 @@ function schLeaf(s, scope, orphan) {
 // Which folders are open. Empty when the page loads, so every folder starts folded; kept while the tree
 // is redrawn after an action.
 const OPEN = new Set();
-// 应用 and 报表 inside a chat (id "kind:apps:<scope>", "kind:pages:<scope>") are the other way round: open until the reader folds them.
+// 应用 and 报表 inside a chat or a folder (id "kind:apps:<node id>", "kind:pages:<node id>") are the other way round: open until the reader folds them.
 const SHUT = new Set();
 const isKind = id => id.startsWith('kind:');
 const isOpen = id => isKind(id) ? !SHUT.has(id) : OPEN.has(id);
@@ -889,7 +889,7 @@ function dirMore(scope, path, canDelete = false) {
 }
 
 // The folders people filed apps and pages under ("财务/上账"), inside a chat's node: sub-folders first, then the rest.
-// What is in no folder is split into 应用 and 报表 when there are both; a folder made by people is shown as they filed it.
+// At every level, what is there is split into 应用 and 报表 when there are both.
 function filed(scope, entries, dirs = [], can = false, keep = []) {
   const root = { subs: new Map(), items: [], n: 0 };
   for (const d of dirs) {   // folders made by hand, shown even while empty
@@ -910,12 +910,12 @@ function filed(scope, entries, dirs = [], can = false, keep = []) {
     at.items.push(e);
   }
   const draw = (at, path) => [...at.subs.entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh'))
-    .map(([name, sub]) => node(scope + '/' + path + name, `<span class="fold">${esc(name)}</span><span class="count">${sub.n}</span>${can ? dirMore(scope, path + name, !keep.includes(path + name)) : ''}`, draw(sub, path + name + '/') || `<div class="empty-leaf">${tr`空目录`}</div>`)).join('') + (path ? all(at.items) : loose(at.items));
+    .map(([name, sub]) => node(scope + '/' + path + name, `<span class="fold">${esc(name)}</span><span class="count">${sub.n}</span>${can ? dirMore(scope, path + name, !keep.includes(path + name)) : ''}`, draw(sub, path + name + '/') || `<div class="empty-leaf">${tr`空目录`}</div>`)).join('') + split(at.items, path);
   const all = items => items.map(e => e.html).join('');
-  const loose = items => {
+  const split = (items, path) => {
     const pages = items.filter(e => e.page), apps = items.filter(e => !e.page);
     if (!pages.length || !apps.length) return all(items);
-    const part = (id, name, list) => node('kind:' + id + ':' + scope, `${name}<span class="count">${list.length}</span>`, all(list));
+    const part = (id, name, list) => node('kind:' + id + ':' + scope + (path && '/' + path.slice(0, -1)), `${name}<span class="count">${list.length}</span>`, all(list));
     return part('apps', LANG === 'en' ? 'Apps' : tr`应用`, apps) + part('pages', tr`报表`, pages);
   };
   return draw(root, '');
@@ -1678,9 +1678,9 @@ const moveBox = (x, chatScope) => `<div class="box move">${moveFields(x, chatSco
 function openTo(scope, path) {
   if (scope.startsWith('group:')) OPEN.add('groups');
   OPEN.add(scope);
-  if (!path) { SHUT.delete('kind:apps:' + scope); SHUT.delete('kind:pages:' + scope); }
-  let at = scope + '/';
-  for (const part of (path || '').split('/').filter(Boolean)) { at += part; OPEN.add(at); at += '/'; }
+  let at = scope;
+  for (const part of (path || '').split('/').filter(Boolean)) { at += '/' + part; OPEN.add(at); }
+  SHUT.delete('kind:apps:' + at); SHUT.delete('kind:pages:' + at);
 }
 
 // 目录管理 (admins): the folders of one group, made, renamed and removed here. What is in a folder is everyone's pages
