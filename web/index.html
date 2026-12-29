@@ -359,6 +359,14 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 .themebtn svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.6; fill: none; }
 .themebtn .i-sun, :root[data-theme="dark"] .themebtn .i-moon { display: none; }
 :root[data-theme="dark"] .themebtn .i-sun { display: inline; }
+/* Under the pointer: a ground of its own, and what it does. */
+.themebtn { position: relative; transition: background .12s, color .12s; }
+.themebtn[data-tip]::after { content: attr(data-tip); position: absolute; z-index: 40; top: calc(100% + 6px); left: 50%; transform: translate(-50%, -3px); padding: 4px 10px; border-radius: 6px; background: var(--ink); color: var(--panel); font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s, transform .12s; }
+@media (hover: hover) {
+  .themebtn:hover, .themebtn[aria-expanded="true"] { background: var(--hover); border-color: transparent; }
+  .themebtn:hover::after { opacity: 1; transform: translate(-50%, 0); }
+}
+.themebtn[aria-expanded="true"]::after { opacity: 0 !important; }
 /* Page settings: apps it calls, who may open it (option cards), chosen members. */
 .pg-vers { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
 .pg-vers th, .pg-vers td { text-align: left; vertical-align: middle; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
@@ -653,7 +661,7 @@ dialog.dlg { background: var(--panel); border-radius: 12px; }
 <header>
   <img src="/logo.svg" alt="">
   <span class="brand">Amber</span>
-  <span class="who"><button class="themebtn" id="bell" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a5 5 0 0 0-5 5v3.2l-1.5 2.9h13L15 10.7V7.5a5 5 0 0 0-5-5zM8.2 16.2a2 2 0 0 0 3.6 0"/></svg><span id="bell-n" hidden></span></button><button class="themebtn" id="themebtn" type="button" title="切换浅色 / 深色"><svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9z"/></svg><svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6 16 16M4 16l1.4-1.4M14.6 5.4 16 4"/></svg></button><button class="themebtn langbtn" id="langbtn" type="button"></button><a class="doclink" href="/docs" target="_blank" rel="noopener">文档</a><span id="who" class="who-inner"></span></span>
+  <span class="who"><button class="themebtn" id="bell" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a5 5 0 0 0-5 5v3.2l-1.5 2.9h13L15 10.7V7.5a5 5 0 0 0-5-5zM8.2 16.2a2 2 0 0 0 3.6 0"/></svg><span id="bell-n" hidden></span></button><button class="themebtn" id="themebtn" type="button"><svg class="i-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9z"/></svg><svg class="i-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6 16 16M4 16l1.4-1.4M14.6 5.4 16 4"/></svg></button><button class="themebtn langbtn" id="langbtn" type="button"></button><a class="doclink" href="/docs" target="_blank" rel="noopener">文档</a><span id="who" class="who-inner"></span></span>
 </header>
 <main id="app"><p class="note" style="padding:16px">加载中……</p></main>
 <template id="landing">__LANDING__</template>
@@ -665,16 +673,20 @@ document.getElementById('themebtn').addEventListener('click', () => {
   const dark = document.documentElement.dataset.theme !== 'dark';
   if (dark) document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme;
   try { localStorage.setItem('amber-theme', dark ? 'dark' : 'light'); } catch {}
+  themeTip();
   document.dispatchEvent(new Event('amber-theme'));
 });
+// What a button at the top right does, shown under it at once while the pointer is on it (.themebtn[data-tip]).
+const tip = (b, text) => { b.dataset.tip = text; b.setAttribute('aria-label', text); };
+const themeTip = () => tip(document.getElementById('themebtn'), document.documentElement.dataset.theme === 'dark' ? tr`切换到浅色` : tr`切换到深色`);
 document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-CN';
-document.getElementById('themebtn').title = tr`切换浅色 / 深色`;
+themeTip();
 document.querySelector('.doclink').textContent = tr`文档`;
 document.querySelector('#app .note').textContent = tr`加载中……`;
 {
   const b = document.getElementById('langbtn');
   b.textContent = LANG === 'en' ? '中文' : 'EN';
-  b.title = LANG === 'en' ? '切换到中文' : 'Switch to English';
+  tip(b, LANG === 'en' ? '切换到中文' : 'Switch to English');
   // The page is read again in the other language; what is typed in parameters and which folders are open come back (see TYPED).
   b.addEventListener('click', () => {
     try { localStorage.setItem('amber-lang', LANG === 'en' ? 'zh' : 'en'); sessionStorage.setItem('amber-keep', JSON.stringify({ typed: [...TYPED], open: [...OPEN], shut: [...SHUT] })); } catch {}
@@ -2187,7 +2199,7 @@ function drawMsgs() {
   const bell = document.getElementById('bell'), n = document.getElementById('bell-n');
   bell.hidden = false;
   n.hidden = !MSGS.unread; n.textContent = MSGS.unread > 99 ? '99+' : MSGS.unread;
-  bell.title = tr`消息`; bell.setAttribute('aria-label', MSGS.unread ? tr`消息，${MSGS.unread} 条未读` : tr`消息`);
+  tip(bell, MSGS.unread ? tr`消息，${MSGS.unread} 条未读` : tr`消息`);
   const box = document.getElementById('msgs');
   if (!box) return;
   const list = MSG_NEW ? MSGS.messages.filter(m => !m.read) : MSGS.messages, top = document.getElementById('msg-list')?.scrollTop ?? 0;
