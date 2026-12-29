@@ -40,7 +40,8 @@ export async function startAmber(cfg: AmberConfig, opts: { apiPort: number; webP
   }
   const bot = new AmberBot(cfg, store, { client: opts.client, ws: opts.ws, timers: opts.timers });
   // Feishu user identity (D54): authorizations on Amber's own app; tests pass a fake Feishu OAuth.
-  const larkUser = new LarkUserVault(store, cfg.configDir, opts.larkOAuth ?? feishuOAuth(cfg.appId, cfg.appSecret), cfg.appId);
+  const larkOAuth = opts.larkOAuth ?? feishuOAuth(cfg.appId, cfg.appSecret);
+  const larkUser = new LarkUserVault(store, cfg.configDir, larkOAuth, cfg.appId);
   bot.larkUser = larkUser;
   setLarkUser(larkUser, u => bot.remindLarkAuth(u), (u, s) => bot.remindLarkScopes(u, s));
   await bot.start();
@@ -86,6 +87,7 @@ export async function startAmber(cfg: AmberConfig, opts: { apiPort: number; webP
     chatBots: c => bot.chatBots(c),
     pagesBaseUrl: cfg.pagesBaseUrl,
     larkUser,
+    ...(cfg.feishuLogin ? { feishuLogin: larkOAuth } : {}),
     assistant: bot.assistant,
     llmModels: llm?.models,
   });

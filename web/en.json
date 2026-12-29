@@ -551,7 +551,7 @@
  "允许运行「{0}」？": "Allow \"{0}\" to run?",
  "这个开发版新增了一个应用，生产版没有用到它。允许后，这次打开期间会以你本人的身份运行它。": "This dev version uses an app that the live version does not. If you allow it, it runs as you until you close or refresh this page.",
  "允许": "Allow",
- "登录已过期：请在飞书里私聊 Amber 发「登录」，再刷新这个页面": "Your login has expired. Send \"login\" to Amber in a private chat in Feishu, then refresh this page",
+ "登录已过期：请刷新这个页面重新登录": "Your login has expired. Refresh this page to log in again",
  "嵌入的页面里不能再嵌入页面": "An embedded page cannot embed other pages",
  "没有这个嵌入的页面": "This embedded page does not exist",
  "这个地址不在网络白名单里，不能打开": "This address is not in the network allow list, so it cannot be opened",

@@ -104,6 +104,7 @@ AMBER_LARK_APP_SECRET=xxxxxxxxxxxxxxxx
 | `pageScreenshotChrome` | 可选。一个无头 Chrome（`chrome-headless-shell` 或 Chrome 本体）的路径，用来给页面确认卡片截首屏图。截图时浏览器只能访问这个页面自己的文件，页面在这里也调用不了应用。不配就没有截图，其他不受影响。飞书应用需要有上传图片的权限 |
 | `llm` | 可选。开启内置的大模型服务，脚本声明 `"services": {"llm": …}` 就能把文字交给大模型处理（见[脚本约定](script.md#交给大模型处理llm)）。`command` 是 Claude Code 命令行的绝对路径，以运行 Amber 的系统用户已登录的身份调用。<br>`configDir` 可选：这台机器登录了几个 Claude 账号时，用哪个账号的配置目录（Claude Code 的 `CLAUDE_CONFIG_DIR`，绝对路径，目录要已存在）。不配就用这个系统用户默认的 `~/.claude`。新账号的准备方法：`CLAUDE_CONFIG_DIR=<目录> claude` 登录一次，再用 `CLAUDE_CONFIG_DIR=<目录> claude auth status` 确认是哪个账号。目录不存在时调用会直接失败，不会悄悄换成一个没登录的新目录。保存的会话（`persist`）也在这个目录里。<br>每次调用都会：<ul><li>关掉所有工具</li><li>不读设置文件</li><li>默认不保存会话（脚本可以按次要求保存）</li><li>在 Amber 数据目录下一个空目录里运行</li><li>只带 `HOME`、`PATH`、`LANG` 三个环境变量（配了 `configDir` 时再加 `CLAUDE_CONFIG_DIR`）</li></ul>`models` 是脚本可选的模型，第一个是默认；`maxConcurrent` 是同时运行的调用数，默认 2，多出来的排队；`timeoutMs` 是每次调用的时限，默认 240000。注意：会和这台机器上其他使用 Claude 的程序共用额度。不配就不提供这个服务 |
 | `webBaseUrl` | **必填**。网站的外部地址，用来生成登录链接、做跨站请求检查，并通过 `/v1/info` 告诉 agent（不填只会是 localhost，登录链接在别的电脑上打不开） |
+| `feishuLogin` | 可选。`true` 时网站上可以直接「用飞书登录」。**先在飞书后台配好重定向地址再打开**，见 [feishu-setup.md](feishu-setup.md#9-可选用飞书登录网站)，否则点了会看到飞书的报错。不开就只能私聊 Amber 拿登录链接 |
 | `timezones` | 可选。定时任务可选的时区（IANA 名称加显示名），**第一个是默认时区**；网站下拉框、卡片上的时间说明都用它。不配就只用 Amber 服务器所在的时区，显示为「服务器时间」 |
 | `dataDir` | 可选，数据目录，默认是 `~/.config/amber/data` |
 

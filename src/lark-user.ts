@@ -31,6 +31,10 @@ export interface LarkOAuth {
   devicePoll(deviceCode: string): Promise<PollResult>;
   refresh(refreshToken: string): Promise<OAuthTokens>;
   whoAmI(accessToken: string): Promise<{ unionId: string; openId?: string }>;
+  /** Website login: where to send the browser, and who came back with the code. No scope is asked for, and the token
+   *  is used once to read who it is, never kept. */
+  loginUrl(o: { redirectUri: string; state: string; challenge: string }): string;
+  loginWho(o: { code: string; redirectUri: string; verifier: string }): Promise<{ unionId: string; openId?: string }>;
 }
 
 const OPEN = 'https://open.feishu.cn';
@@ -47,7 +51,19 @@ export function feishuOAuth(appId: string, appSecret: string, f: typeof fetch = 
     return { accessToken: d.access_token, expiresIn: Number(d.expires_in) || 0, refreshToken: d.refresh_token || undefined,
       refreshExpiresIn: Number(d.refresh_token_expires_in) || undefined, scope: d.scope || undefined };
   };
+  const whoAmI = async (accessToken: string) => {
+    const d = await json(await f(`${OPEN}/open-apis/authen/v1/user_info`, { headers: { authorization: `Bearer ${accessToken}` } }));
+    if (d?.code !== 0 || !d.data?.union_id) throw new Error(`读取授权账号失败：${d?.code ?? ''} ${d?.msg ?? ''}`);
+    return { unionId: String(d.data.union_id), openId: d.data.open_id ? String(d.data.open_id) : undefined };
+  };
   return {
+    whoAmI,
+    loginUrl({ redirectUri, state, challenge }) {
+      return `${ACCOUNTS}/open-apis/authen/v1/authorize?${new URLSearchParams({ client_id: appId, response_type: 'code', redirect_uri: redirectUri, state, code_challenge: challenge, code_challenge_method: 'S256' })}`;
+    },
+    async loginWho({ code, redirectUri, verifier }) {
+      return whoAmI(tokens(await tokenCall({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier })).accessToken);
+    },
     async userScopes() {
       const t = await json(await f(`${OPEN}/open-apis/auth/v3/tenant_access_token/internal`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ app_id: appId, app_secret: appSecret }) }));
@@ -84,11 +100,6 @@ export function feishuOAuth(appId: string, appSecret: string, f: typeof fetch = 
       // An OAuth error answer means this refresh token is done for; anything without one may be a hiccup.
       if (typeof d?.error === 'string') throw new OAuthRejected(`${d.error} ${d.error_description ?? ''}`.trim());
       throw new Error(`刷新令牌失败：${d?.code ?? ''} ${d?.msg ?? ''}`);
-    },
-    async whoAmI(accessToken) {
-      const d = await json(await f(`${OPEN}/open-apis/authen/v1/user_info`, { headers: { authorization: `Bearer ${accessToken}` } }));
-      if (d?.code !== 0 || !d.data?.union_id) throw new Error(`读取授权账号失败：${d?.code ?? ''} ${d?.msg ?? ''}`);
-      return { unionId: String(d.data.union_id), openId: d.data.open_id ? String(d.data.open_id) : undefined };
     },
   };
 }
