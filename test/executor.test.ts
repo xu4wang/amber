@@ -505,6 +505,7 @@ test('executor: a script calls a registered service through Amber\'s relay — s
   const seen: { auth?: string; body: string; path?: string }[] = [];
   const svc = createServer((req, res) => {
     let b = ''; req.on('data', c => { b += c; }); req.on('end', () => {
+      if (req.url === '/big') { res.writeHead(200, { 'content-type': 'text/plain' }); return void res.end('x'.repeat(16 * 1024 * 1024)); }
       seen.push({ auth: req.headers.authorization, body: b, path: req.url });
       res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ status: 'success', rows: [{ n: seen.length }], echo: b }));
     });
@@ -590,6 +591,15 @@ except Exception as e: print("direct", type(e).__name__)
       assert.equal(code, 403, jid);
       hub.jobs.delete(jid);
     }
+    // An answer of exactly the most allowed (16MB) reaches a script on an executor whole.
+    const bigCode = `import json,sys,urllib.request
+s=json.load(sys.stdin)["services"]["demo"]
+op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+b=op.open(urllib.request.Request("http://127.0.0.1:%d/big" % s["tcpPort"], headers={"Authorization":"Amber "+s["tokens"][0]}), timeout=20).read()
+print("size", len(b), b.count(b"x"))`;
+    await activate(env, { chatId: GROUP, chatType: 'group', name: '大结果', params: [], script: script(bigCode, { env: 'svcbox/e', services: { demo: { calls: 1 } } }) }, alice);
+    await env.say(alice, GROUP, '大结果');
+    await env.waitFor(() => fake.sent.some(s => /size 16777216 16777216/.test(FakeFeishu.text(fake.cardOf(s.id)))));
     // An admin closing the service to executors takes effect for commands already approved.
     const { setServices } = await import('../src/runner.ts');
     setServices({ demo: { audience: 'demo', tcpPort: svcPort, executor: false } });

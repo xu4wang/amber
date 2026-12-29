@@ -11,6 +11,7 @@ import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:net';
+import { createServer as createHttp } from 'node:http';
 import { generateKeyPairSync } from 'node:crypto';
 import { makeEnv, activate, button, script, GROUP, claimsService, callForClaims } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
@@ -39,7 +40,9 @@ test('executor links: configuration is checked', () => {
 
 test('executor links: Amber connects to the executor, which registers, is approved and runs jobs; only Amber, for this link, gets in', async () => {
   const svc = await claimsService();
-  const env = await makeEnv({ services: { demo: { audience: 'demo', tcpPort: svc.port, executor: true }, open: { audience: 'open', tcpPort: svc.port, executor: true, links: true } } });
+  const big = createHttp((req, res) => { res.end('x'.repeat(4 * 1024 * 1024 + (req.url === '/over' ? 1 : 0))); });
+  const bigPort = await new Promise<number>(r => big.listen(0, '127.0.0.1', () => r((big.address() as { port: number }).port)));
+  const env = await makeEnv({ services: { demo: { audience: 'demo', tcpPort: svc.port, executor: true }, open: { audience: 'open', tcpPort: svc.port, executor: true, links: true }, big: { audience: 'big', tcpPort: bigPort, executor: true, links: true } } });
   const base = join(homedir(), `.amber-linktest-${process.pid}`);
   const dir = join(base, 'conf'), data = join(base, 'data');
   mkdirSync(data, { recursive: true });
@@ -110,6 +113,18 @@ test('executor links: Amber connects to the executor, which registers, is approv
     assert.ok(!env.amber.store.listAudit({ prefixes: ['executor.relay'], limit: 20 }).some(a => JSON.parse(a.detail).service === 'demo'), 'never relayed');
     const opened = await activate(env, { chatId: GROUP, chatType: 'group', name: '远端可查', params: [], script: script(svcCode('open'), { env: 'link-box/demo', services: { open: { calls: 1 } } }) }, alice);
     assert.match((await runAs(opened)).markdown, /claims open/, 'a service that allows links is reached');
+    // A link carries less than Amber's own network: 4MB, and beyond that the script is told so.
+    const bigCode = `import json,sys,urllib.request,urllib.error
+s=json.load(sys.stdin)["services"]["big"]
+op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+for i,p in enumerate(["/fits","/over"]):
+    try:
+        print(p, len(op.open(urllib.request.Request("http://127.0.0.1:%d%s" % (s["tcpPort"],p), headers={"Authorization":"Amber "+s["tokens"][i]}), timeout=20).read()))
+    except urllib.error.HTTPError as e: print(p, json.load(e)["message"])`;
+    const wide = await activate(env, { chatId: GROUP, chatType: 'group', name: '远端大结果', params: [], script: script(bigCode, { env: 'link-box/demo', services: { big: { calls: 2 } } }) }, alice);
+    const wr = (await runAs(wide)).markdown;
+    assert.match(wr, /fits 4194304/);
+    assert.match(wr, /over .*超过 4MB/);
 
     // A link for another name gets nothing from this executor; Amber also refuses a registration under another name.
     const wrong = new ExecutorLinks([{ name: 'other-box', url, parallel: 1 }], env.amber.bot.signer, handle);
@@ -124,6 +139,8 @@ test('executor links: Amber connects to the executor, which registers, is approv
     for (const l of links) l.close();
     child?.kill();
     svc.close();
+    big.close();
+    big.closeAllConnections();
     await env.close();
     rmSync(base, { recursive: true, force: true });
   }
