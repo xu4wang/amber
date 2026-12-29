@@ -213,7 +213,7 @@ test('folders: in the tree, every level is split into 应用 and 报表 only whe
   const src = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   const body = /function filed\([\s\S]*?\n\}\n/.exec(src)![0];
   const filed = new Function('node', 'tr', 'esc', 'LANG', 'dirMore', body + 'return filed;')(
-    (id: string, summary: string, inner: string) => `[${id} ${/count">(\d+)/.exec(summary)![1]}: ${inner}]`, (s: any) => s[0], (s: string) => s, 'zh', () => '');
+    (id: string, summary: string, inner: string) => `[${id} ${/count">(\d+|空)/.exec(summary)![1]}: ${inner}]`, (s: any) => s[0], (s: string) => s, 'zh', () => '');
   const app = (html: string, folder = '') => ({ folder, html }), page = (html: string, folder = '') => ({ folder, page: true, html });
   assert.equal(filed('p2p', [app('a'), app('b'), page('x')]), '[kind:apps:p2p 2: ab][kind:pages:p2p 1: x]');
   assert.equal(filed('p2p', [app('a'), app('b')]), 'ab');
@@ -221,4 +221,5 @@ test('folders: in the tree, every level is split into 应用 and 报表 only whe
   assert.equal(filed('p2p', [app('a', 'F'), page('x', 'F'), page('y')]), '[p2p/F 2: [kind:apps:p2p/F 1: a][kind:pages:p2p/F 1: x]]y', 'a folder too, each by what is in it');
   assert.equal(filed('p2p', [app('a', 'F'), page('x', 'F/G'), page('y', 'F/G')]), '[p2p/F 3: [p2p/F/G 2: xy]a]', 'not by what is in its sub-folders');
   assert.equal(filed('p2p', []), '');
+  assert.equal(filed('p2p', [], ['F', 'G/H']), '[p2p/F 空: ][p2p/G 0: [p2p/G/H 空: ]]', 'an empty folder says so, and holds nothing to unfold');
 });
