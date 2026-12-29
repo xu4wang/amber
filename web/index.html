@@ -1469,7 +1469,7 @@ function limitsPane() {
   document.getElementById('pane').innerHTML = `${backBtn}
     <div class="pane-head"><h1>运行限制</h1></div>
     <div class="where">系统设置 · 管理员</div>
-    <p class="desc">应用每次运行最长能跑多久，以及同时能有多少个在跑。超过上限的执行会直接提示「稍后再试」，不排队。</p>
+    <p class="desc">应用每次运行最长能跑多久，以及同时能有多少个在跑。超过上限的执行会直接提示「稍后再试」，不排队；只有定时任务会排队。</p>
     <form class="box" id="limits-form">
       <h3>运行时间</h3>
       ${row('defaultTimeoutSec', '默认时限', L.defaultTimeoutSec, B.timeout, '秒', `应用没有自己写时限时用这个（初始 ${fmtDur(D.defaultTimeoutSec)}）。现在：${esc(fmtDur(L.defaultTimeoutSec))}`)}
@@ -1478,6 +1478,7 @@ function limitsPane() {
       ${row('maxConcurrentLocal', 'Amber 本机', L.maxConcurrentLocal, B.concurrency, '个', `没有写执行位置（env）的应用都在 Amber 这台机器上跑（初始 ${D.maxConcurrentLocal}）。正在运行：${R.local || 0}`)}
       ${row('maxConcurrentExecutor', '执行端（默认）', L.maxConcurrentExecutor, B.concurrency, '个', `执行端没有单独设置时用这个；可以在左侧「系统管理 → 执行端」里按台设置（初始 ${D.maxConcurrentExecutor}）。执行端那台机器自己也可以设上限，取两者中小的。${exeLines ? `<br>单独设置过的：<ul class="paths">${exeLines}</ul>` : ''}`)}
       ${row('maxConcurrentPerUser', '每人', L.maxConcurrentPerUser, B.concurrency, '个', `一个人同时最多运行几个，防止一个人占满名额（初始 ${D.maxConcurrentPerUser}）`)}
+      ${row('maxConcurrentScheduled', '定时任务', L.maxConcurrentScheduled, B.concurrency, '个', `所有到点的定时任务合起来同时最多运行几个，超过的排队等前面的结束（初始 ${D.maxConcurrentScheduled}）`)}
       <div class="actions"><button class="btn primary" type="submit">保存</button> <button class="btn" type="button" data-limits="default">恢复初始值</button></div>
     </form>`;
   const form = document.getElementById('limits-form');

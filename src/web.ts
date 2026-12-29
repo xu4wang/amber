@@ -929,7 +929,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           // Run time and how many runs at once (Amber's machine, executors by default, per person). Admins only.
           if (!deps.isAdmin(who.unionId)) throw new AmberError('forbidden', '只有管理员可以修改运行限制');
           const before = getLimits(store);
-          const after = saveLimits(store, { ...before, ...pick(body, ['defaultTimeoutSec', 'maxTimeoutSec', 'maxConcurrentLocal', 'maxConcurrentExecutor', 'maxConcurrentPerUser']) });
+          const after = saveLimits(store, { ...before, ...pick(body, ['defaultTimeoutSec', 'maxTimeoutSec', 'maxConcurrentLocal', 'maxConcurrentExecutor', 'maxConcurrentPerUser', 'maxConcurrentScheduled']) });
           store.audit(who.unionId, 'web.run_limits', { before, after });
           return json(res, 200, { ok: true, limits: after });
         }

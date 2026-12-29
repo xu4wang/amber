@@ -11,13 +11,13 @@ import { scheduleResultCard, scheduleMentionedCard, errorCard, infoCard, schedul
 import type { ScheduleView } from './cards.ts';
 import type { Deps } from './agent.ts';
 import { emitEvent } from './events.ts';
+import { getLimits, capOf, placeOf, SLOTS } from './limits.ts';
 
 function log(...a: unknown[]): void { console.log(new Date().toISOString(), ...a); }
 
 const TICK_MS = 30_000;
 /** A run more than this late (Amber was down) is skipped, not caught up (D32). */
 const LATE_MS = 2 * 60_000;
-const MAX_CONCURRENT = 2;
 const MAX_FAILS = 3;
 /** An executor that is briefly unreachable (its machine overloaded for a minute) is not news: a schedule hears about it
  *  only once it lasts this long, or at once when its next run is further away than this (11-24: KOL哨兵, every 5–15
@@ -47,8 +47,9 @@ export class Scheduler {
   private busyRetry = new Map<string, { timer: ReturnType<typeof setTimeout>; tries: number }>();
   /** For tests. */
   busyRetryMs = BUSY_RETRY_MS;
-  private active = 0;
-  private queue: (() => void)[] = [];
+  /** Due runs that were started, and those still waiting for room, in the order they came due. */
+  private started = new Set<ScheduleRow>();
+  private queue: { s: ScheduleRow; go: () => void }[] = [];
 
   constructor(store: Store, deps: Deps) {
     this.store = store;
@@ -62,16 +63,42 @@ export class Scheduler {
     log('scheduler started');
   }
 
-  private async slot<T>(f: () => Promise<T>): Promise<T> {
-    if (this.active >= MAX_CONCURRENT) await new Promise<void>(r => this.queue.push(r));
-    this.active++;
+  private async slot<T>(s: ScheduleRow, f: () => Promise<T>): Promise<T> {
+    await new Promise<void>(go => { this.queue.push({ s, go }); this.fill(); });
     try { return await f(); } finally {
-      this.active--;
-      this.queue.shift()?.();
+      this.started.delete(s);
+      this.fill();
     }
   }
 
+  /** Start waiting runs, first come first served, up to the limit an admin set (read each time: a change applies at once).
+   *  One whose creator or machine already has as many runs as allowed stays in line, and the next one that can go does:
+   *  started, it would only be refused and wait minutes for its retry. */
+  private fill(): void {
+    const l = getLimits(this.store);
+    while (this.started.size < l.maxConcurrentScheduled) {
+      const i = this.queue.findIndex(w => this.hasRoom(w.s, l));
+      if (i < 0) return;
+      const [w] = this.queue.splice(i, 1);
+      this.started.add(w.s);
+      w.go();
+    }
+  }
+
+  private get active(): number { return this.started.size; }
+
+  private hasRoom(s: ScheduleRow, l: ReturnType<typeof getLimits>): boolean {
+    const envOf = (x: ScheduleRow) => this.store.getCommand(x.commandId)?.script.env;
+    const env = envOf(s), place = placeOf(env);
+    // A run just started here takes its place in SLOTS a moment later: count our own too.
+    const ours = [...this.started];
+    return SLOTS.room(s.creatorUnionId, env, l) > 0
+      && ours.filter(x => x.creatorUnionId === s.creatorUnionId).length < l.maxConcurrentPerUser
+      && ours.filter(x => placeOf(envOf(x)).key === place.key).length < capOf(place, l);
+  }
+
   async tick(now = Date.now()): Promise<void> {
+    this.fill();   // a limit was raised, or runs started by people ended
     for (const s of this.store.dueSchedules(now)) {
       // Advance first: a crash mid-run must not make the same slot run twice.
       const next = nextRun(s.rule, now);
@@ -82,13 +109,13 @@ export class Scheduler {
         log('schedule missed', s.id, new Date(s.nextRunAt).toISOString());
         continue;
       }
-      if (this.running.has(s.id)) {
+      if (this.running.has(s.id) || this.queue.some(w => w.s.id === s.id)) {
         this.store.updateSchedule(s.id, { lastStatus: 'skipped_overlap' });
         continue;
       }
       // Its next run is due while the last one still waits for room: that one is given up, this one goes.
       this.dropBusyRetry(s.id);
-      void this.slot(() => this.runOnce(s, false));
+      void this.slot(s, () => this.runOnce(s, false));
     }
   }
 
@@ -172,7 +199,7 @@ export class Scheduler {
           log('schedule busy, retry later', s.id, tries + 1, r.error);
           const timer = setTimeout(() => {
             if (this.busyRetry.get(s.id)?.timer !== timer) return;
-            void this.slot(() => this.runOnce(this.store.getSchedule(s.id) ?? s, false));
+            void this.slot(s, () => this.runOnce(this.store.getSchedule(s.id) ?? s, false));
           }, this.busyRetryMs);
           timer.unref?.();
           this.busyRetry.set(s.id, { timer, tries: tries + 1 });
