@@ -289,6 +289,7 @@
  "添加": "Add",
  "访问的人会在执行端环境里运行 {0}，能读到那个环境里的数据。": "Visitors run {0} in the executor's environment and can read the data there.",
  "「{0}」（{1}）": "\"{0}\" ({1})",
+ "每次打开和调用都会检查。": "Access is checked every time the page is opened or used.",
  "每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。": "Access is checked every time the page is opened or used. With \"Everyone in the group\", people lose access when they leave the group.",
  "（{0} 人）": "({0} people)",
  "应用{0}还没有审核，审核通过后才能加人。": "{0} must be reviewed before people can be added.",

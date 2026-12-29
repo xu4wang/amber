@@ -1595,6 +1595,7 @@ function pagePane({ pg, scope }, part = 'info') {
   const ACC_DESC = { owner: tr`只有你自己能打开`, group: tr`这个群里的人都能打开`, people: tr`公司里你选的人能打开` };
   const envApps = pg.apps.filter(a => a.env && !a.secrets);
   const group = pg.group;
+  const whole = group && (!pg.requestUrl || pg.access === 'group');   // where adding people takes an approval, a page cannot be shared with its group anew
   const chosen = pg.access === 'members' || pg.access === 'people';   // the older 'members' is edited as 指定的人
   document.getElementById('pane').innerHTML = `${backBtn}
     <div class="pane-head"><h1>${esc(pg.title)}</h1><span class="chip">${tr`页面`}</span></div>
@@ -1604,7 +1605,7 @@ function pagePane({ pg, scope }, part = 'info') {
     ${part === 'access' && pg.access !== undefined ? `<div class="box"><h3>${tr`谁能访问`}</h3>
       ${pg.nextAccess ? `<p class="pg-warn">${tr`页面用到的应用正在审核，通过后改为「${ACC[pg.nextAccess]}」。`}</p>` : ''}
       ${pg.canGrant ? `<div class="pg-opts">
-        ${(group ? ['owner', 'group', 'people'] : ['owner', 'people']).map(k => `<label class="pg-opt"><input type="radio" name="pg-access" value="${k}"${pg.access === k || (k === 'people' && chosen) ? ' checked' : ''}><div><b>${ACC[k]}</b><span>${ACC_DESC[k]}</span></div></label>`).join('')}
+        ${(whole ? ['owner', 'group', 'people'] : ['owner', 'people']).map(k => `<label class="pg-opt"><input type="radio" name="pg-access" value="${k}"${pg.access === k || (k === 'people' && chosen) ? ' checked' : ''}><div><b>${ACC[k]}</b><span>${ACC_DESC[k]}</span></div></label>`).join('')}
       </div>
       <div id="pg-members" class="pg-people" style="${chosen || (pg.access === 'group' && pg.members.length) ? '' : 'display:none'}">
         <div id="pg-chosen" class="pg-members"><p class="note">${tr`加载中……`}</p></div>
@@ -1613,7 +1614,7 @@ function pagePane({ pg, scope }, part = 'info') {
       </div>
       ${envApps.length ? `<p class="pg-warn">${tr`访问的人会在执行端环境里运行 ${envApps.map(a => tr`「${esc(a.name)}」（${esc(a.env)}）`).join(tr`、`)}，能读到那个环境里的数据。`}</p>` : ''}
       <p class="pg-warn" id="pg-will" hidden></p>
-      <div class="pg-foot"><p class="note" style="margin:0">${tr`每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。`}</p>
+      <div class="pg-foot"><p class="note" style="margin:0">${whole ? tr`每次打开和调用都会检查。选「群里所有人」时还要现在在这个群里，退群就失去访问权限。` : tr`每次打开和调用都会检查。`}</p>
         <button class="btn primary${pg.requestUrl ? ' pg-act' : ''}" data-pg="access">${tr`保存`}</button></div>`
       : `<p>${ACC[pg.access]}${chosen ? tr`（${pg.members.length} 人）` : ''}</p>`}</div>` : ''}
     ${part === 'versions' ? `<div class="box" id="pg-versions"><p class="note">${tr`加载中……`}</p></div>` : ''}

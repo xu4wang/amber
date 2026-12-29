@@ -968,6 +968,8 @@ export class PageService {
     if (based !== undefined && based !== version) throw changed();
     if (access !== 'owner' && access !== 'group' && access !== 'members' && access !== 'people') throw new AmberError('bad_request', '访问范围只能是 owner / group / members / people');
     if (p.chatType === 'p2p' && access !== 'owner' && access !== 'people') throw new AmberError('bad_request', '私聊里的页面只能给指定的人访问');
+    // The whole group at once, whoever joins later too: nobody would be asked. A page already shared so stays until it is changed.
+    if (this.requestUrl && access === 'group' && p.access !== 'group') throw new AmberError('needs_request', '不能再按群授权：请选「指定的人」，加人走飞书审批');
     const chosen = access === 'members' || access === 'people';
     const list = Array.isArray(members) ? [...new Set(members.map(String).filter(u => /^on_[A-Za-z0-9]+$/.test(u) && u !== p.ownerUnionId))].slice(0, MAX_MEMBERS) : [];
     if (chosen && !list.length) throw new AmberError('bad_request', '请至少选一个人');
