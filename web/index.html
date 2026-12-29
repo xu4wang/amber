@@ -458,13 +458,12 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
   --accent: #dba552; --accent-hover: #e6b466; --accent-press: #8a5713; --accent-ink: #e5b566; --accent-soft: rgba(219, 165, 82, .16); --focus: #dba552; --warn: #ff7d6e; --ok: #4cc389;
   --chip: #28302a; --hover: #2a332c; --code-bg: #181d19; --shade: none;
 }
-/* The list on the left is dark in both themes: what is in it takes these colours. */
-#tree {
-  --panel: #202a23; --bg: #303b33; --card: #3a493c; --chip: #3a493c; --ink: #ffffff; --body-ink: #cfd6cd; --muted: #a8b2a6; --muted-2: #a8b2a6; --line: #465249; --line-2: #536055; --hover: #324036;
-  --accent: #d5a14c; --accent-ink: #ecc381; --accent-soft: rgba(213, 161, 76, .18); --warn: #ff9d90; --ok: #5cc98a;
-  color-scheme: dark; color: var(--body-ink); border-right: 0; padding: 18px 12px 32px;
+/* The list on the left: a shade off the page beside it, light or dark with the rest. */
+#tree { --panel: #fcfbf8; --hover: #f1efe8; --chip: #eceae2; --picked: #f5e8d0; --picked-chip: #e8d5b0; --warn: #b0221a; color: var(--body-ink); border-right: 1px solid var(--line); padding: 18px 12px 32px; }
+:root[data-theme="dark"] #tree {
+  --panel: #101411; --bg: #1f2720; --card: #3a493c; --chip: #28302a; --ink: #ffffff; --body-ink: #cfd6cd; --muted: #a8b2a6; --muted-2: #a8b2a6; --line: #323c34; --line-2: #536055; --hover: #222b24;
+  --accent: #d5a14c; --accent-ink: #ecc381; --accent-soft: rgba(213, 161, 76, .18); --warn: #ff9d90; --ok: #5cc98a; --picked: #2d3a30; --picked-chip: #46554a; border-right: 0;
 }
-:root[data-theme="dark"] #tree { --panel: #101411; --bg: #1f2720; --chip: #28302a; --hover: #222b24; --line: #323c34; }
 #pane { background: var(--page); }
 header { border-bottom-color: var(--line); }
 header .brand { font-weight: 700; letter-spacing: 1px; }
@@ -484,11 +483,10 @@ button:focus-visible, .btn:focus-visible, a:focus-visible, summary:focus-visible
 details.node > summary, .leaf { border-radius: 6px; }
 details.node details.node, details.node > .leaf, details.node > .empty-leaf, .dir-new-row { border-left-width: 1px; }
 details.node > .leaf { border-radius: 0 6px 6px 0; }
-.leaf.sel, .leaf.sel:hover { background: #3a493c; color: #fff; }
-:root[data-theme="dark"] .leaf.sel, :root[data-theme="dark"] .leaf.sel:hover { background: #2d3a30; }
-.leaf.sel .sub, .leaf.sel .count { color: #cfd6cd; }
-/* A label on the chosen row: lighter than the row, which has the colour labels have elsewhere in the list. */
-.leaf.sel { --chip: #54675a; } :root[data-theme="dark"] .leaf.sel { --chip: #46554a; }
+.leaf.sel, .leaf.sel:hover { background: var(--picked); color: var(--ink); }
+.leaf.sel .sub, .leaf.sel .count { color: var(--body-ink); }
+/* A label on the chosen row: a shade off the row. */
+.leaf.sel { --chip: var(--picked-chip); }
 details.node > .leaf.sel, .leaf.root.sel { border-left-color: transparent; box-shadow: inset 3px 0 var(--accent); }
 .leaf .more, summary .more { background: var(--hover); }
 
@@ -593,7 +591,7 @@ dialog.dlg { background: var(--panel); border-radius: 12px; }
   #msgs h2 { font-size: 18px; } #msgs button, #msgs .act a { font-size: 15px; min-height: 44px; display: inline-flex; align-items: center; }
   #msgs .top .close { display: inline-flex; justify-content: center; width: 44px; margin: 0 -12px 0 8px; font-size: 24px; color: var(--ink); }
   .msg b { font-size: 16px; line-height: 24px; } .msg .by { font-size: 14px; }
-  #tree { padding: 14px 12px calc(32px + env(safe-area-inset-bottom)); }
+  #tree { padding: 14px 12px calc(32px + env(safe-area-inset-bottom)); border-right: 0; }
   #tree .leaf, #tree details.node > summary { min-height: 44px; }
   #app.split #pane { padding: 16px 16px calc(48px + env(safe-area-inset-bottom)); }
   /* A report fills what is left of the screen; as a block its frame was 150px high. */
