@@ -350,6 +350,11 @@ test('page requests: the website takes people off but adds nobody', async () => 
     assert.equal(await pages.canView(env.amber.store.getPage('aaaaaaa2')!, 'on_dave'), true);
     await pages.setAccess('aaaaaaa2', me, 'group', []);
     assert.equal(await pages.canView(env.amber.store.getPage('aaaaaaa2')!, 'on_dave'), false);
+    // Nor is a page shared with its whole group anew.
+    await assert.rejects(pages.setAccess('aaaaaaa1', me, 'group', []), /不能再按群授权/);
+    await pages.setAccess('aaaaaaa2', me, 'owner', []);
+    await assert.rejects(pages.setAccess('aaaaaaa2', me, 'group', []), /不能再按群授权/);
+    assert.deepEqual([members(env, 'aaaaaaa1'), members(env, 'aaaaaaa2')], [['people', ['on_alice']], ['owner', []]]);
     // Stopped at the last moment: asked again right before anyone is added.
     await pages.open(['aaaaaaa1'], ['on_carol'], { instance: id, still: () => false });
     assert.deepEqual(members(env, 'aaaaaaa1'), ['people', ['on_alice']]);
