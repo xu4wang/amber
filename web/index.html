@@ -361,10 +361,11 @@ table.audit .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px
 :root[data-theme="dark"] .themebtn .i-sun { display: inline; }
 /* Under the pointer: a ground of its own, and what it does. */
 .themebtn { position: relative; transition: background .12s, color .12s; }
-.themebtn[data-tip]::after { content: attr(data-tip); position: absolute; z-index: 40; top: calc(100% + 6px); left: 50%; transform: translate(-50%, -3px); padding: 4px 10px; border-radius: 6px; background: var(--ink); color: var(--panel); font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s, transform .12s; }
+header .doclink { position: relative; }
+header [data-tip]::after { content: attr(data-tip); position: absolute; z-index: 40; top: calc(100% + 6px); left: 50%; transform: translate(-50%, -3px); padding: 4px 10px; border-radius: 6px; background: var(--ink); color: var(--panel); font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s, transform .12s; }
 @media (hover: hover) {
   .themebtn:hover, .themebtn[aria-expanded="true"] { background: var(--hover); border-color: transparent; }
-  .themebtn:hover::after { opacity: 1; transform: translate(-50%, 0); }
+  header [data-tip]:hover::after { opacity: 1; transform: translate(-50%, 0); }
 }
 .themebtn[aria-expanded="true"]::after { opacity: 0 !important; }
 /* Page settings: apps it calls, who may open it (option cards), chosen members. */
@@ -676,12 +677,13 @@ document.getElementById('themebtn').addEventListener('click', () => {
   themeTip();
   document.dispatchEvent(new Event('amber-theme'));
 });
-// What a button at the top right does, shown under it at once while the pointer is on it (.themebtn[data-tip]).
+// What a button at the top right does, shown under it at once while the pointer is on it (header [data-tip]).
 const tip = (b, text) => { b.dataset.tip = text; b.setAttribute('aria-label', text); };
 const themeTip = () => tip(document.getElementById('themebtn'), document.documentElement.dataset.theme === 'dark' ? tr`切换到浅色` : tr`切换到深色`);
 document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-CN';
 themeTip();
 document.querySelector('.doclink').textContent = tr`文档`;
+tip(document.querySelector('.doclink'), tr`打开使用文档`);
 document.querySelector('#app .note').textContent = tr`加载中……`;
 {
   const b = document.getElementById('langbtn');
