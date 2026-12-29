@@ -46,7 +46,10 @@ const MAX_NONCES = 50_000;
  *  limits (limits.ts, set by an admin, at most CONCURRENCY_BOUNDS.max per executor) decide how many runs an executor gets; this must never be lower, or the configured limit would not be reachable. */
 export const MAX_JOBS_PER_EXECUTOR = CONCURRENCY_BOUNDS.max;
 const RELAY_MAX_REQUEST = 512 * 1024;
-const RELAY_MAX_RESPONSE = 4 * 1024 * 1024;
+/** The most one service call may return. Held in memory while it is passed on, so not raised lightly. */
+const RELAY_MAX_RESPONSE = 16 * 1024 * 1024;
+/** For link-mode executors: one link message is at most 16MB (exec-link.ts, amber-executor.mjs), base64 included. */
+const RELAY_MAX_RESPONSE_LINK = 4 * 1024 * 1024;
 const RELAY_TIMEOUT_MS = 60_000;
 
 /** What changed in one followed environment (D53), for the admin notice. `removedEnv`: the whole environment went away. */
@@ -315,7 +318,8 @@ export class ExecutorHub {
     // Services that do not allow executors are still reachable from Amber's own machine, as they always were.
     if (!(name in j.calls) || !d || (executorId !== null && d.executor !== true)) throw new AmberError('forbidden', `这个应用没有声明服务 ${name}，或这个服务不允许在执行端上调用`);
     // Link-mode executors (D58) are outside the network: a service's data goes there only when the service says so.
-    if (executorId !== null && d.links !== true && this.store.getExecutor(executorId)?.machine.startsWith('link:')) throw new AmberError('forbidden', `服务 ${name} 不允许在外部执行环境（链接模式的执行端）上调用`);
+    const viaLink = executorId !== null && this.store.getExecutor(executorId)?.machine.startsWith('link:') === true;
+    if (viaLink && d.links !== true) throw new AmberError('forbidden', `服务 ${name} 不允许在外部执行环境（链接模式的执行端）上调用`);
     if (j.calls[name] <= 0) throw new AmberError('forbidden', `服务 ${name} 的调用次数已用完`);
     const method = String(b?.method ?? '');
     const path = String(b?.path ?? '');
@@ -355,12 +359,13 @@ export class ExecutorHub {
         return { ok: true, status: r.status, contentType: 'application/json; charset=utf-8', body: Buffer.from(JSON.stringify(r.body)).toString('base64') };
       } finally { aborts.delete(ac); }
     }
+    const max = viaLink ? RELAY_MAX_RESPONSE_LINK : RELAY_MAX_RESPONSE;
     return await new Promise(resolve => {
       const req = httpRequest({ ...(d.unixSocket ? { socketPath: d.unixSocket } : { host: '127.0.0.1', port: d.tcpPort }), method, path, headers: { ...headers, 'content-length': String(body.length) }, timeout: RELAY_TIMEOUT_MS }, res => {
         const chunks: Buffer[] = [];
         let n = 0;
-        res.on('data', (c: Buffer) => { n += c.length; if (n > RELAY_MAX_RESPONSE) { req.destroy(); resolve({ ok: false, error: 'too_large', message: `服务 ${name} 的单次返回超过 ${RELAY_MAX_RESPONSE / 1024 / 1024}MB，这次查询没有拿到数据。请分页查：SQL 加 ORDER BY 和 LIMIT/OFFSET，每页控制在 ${RELAY_MAX_RESPONSE / 1024 / 1024}MB 以内；能在 SQL 里汇总的先汇总，不要把明细全部取回再算` }); } else chunks.push(c); });
-        res.on('end', () => { if (n <= RELAY_MAX_RESPONSE) resolve({ ok: true, status: res.statusCode ?? 502, contentType: String(res.headers['content-type'] ?? ''), body: Buffer.concat(chunks).toString('base64') }); });
+        res.on('data', (c: Buffer) => { n += c.length; if (n > max) { req.destroy(); resolve({ ok: false, error: 'too_large', message: `服务 ${name} 的单次返回超过 ${max / 1024 / 1024}MB，这次查询没有拿到数据。请分页查：SQL 加 ORDER BY 和 LIMIT/OFFSET，每页控制在 ${max / 1024 / 1024}MB 以内；能在 SQL 里汇总的先汇总，不要把明细全部取回再算` }); } else chunks.push(c); });
+        res.on('end', () => { if (n <= max) resolve({ ok: true, status: res.statusCode ?? 502, contentType: String(res.headers['content-type'] ?? ''), body: Buffer.concat(chunks).toString('base64') }); });
       });
       inflight.add(req);
       req.on('close', () => inflight.delete(req));

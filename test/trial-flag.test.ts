@@ -22,8 +22,8 @@ test('the script input says whether this is a trial run', async () => {
   } finally { await env.close(); }
 });
 
-test('a service answer over 4MB tells the script how to page', async () => {
-  const big = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('x'.repeat(5 * 1024 * 1024)); });
+test('a service answer over 16MB tells the script how to page', async () => {
+  const big = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('x'.repeat(17 * 1024 * 1024)); });
   const port = await new Promise<number>(r => big.listen(0, '127.0.0.1', () => r((big.address() as { port: number }).port)));
   const env = await makeEnv({ services: { demo: { audience: 'demo', tcpPort: port } } });
   try {
@@ -41,7 +41,7 @@ except urllib.error.HTTPError as e:
     const tried = await env.waitFor(() => button(env.fake.cardOf(r.claimMessageId), 'claim_submit') && env.fake.cardOf(r.claimMessageId));
     const text = FakeFeishu.text(tried);
     assert.match(text, /status=502 error=too_large/);
-    assert.match(text, /4MB/);
+    assert.match(text, /16MB/);
     assert.match(text, /LIMIT\/OFFSET/);
   } finally { await env.close(); big.close(); big.closeAllConnections?.(); }
 });

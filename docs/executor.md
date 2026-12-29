@@ -222,7 +222,7 @@ req = urllib.request.Request(f"http://127.0.0.1:{svc['tcpPort']}/amber/query",
 限制：
 
 - 只有管理员在 Amber 配置里为服务打开了 `"executor": true` 的才能调用（data-mcp 已打开）；没打开的，提交草稿时就拒绝。
-- 只支持 HTTP 的 GET / POST，请求最大 512KB，响应最大 4MB，单次 60 秒超时；不支持流式响应和 websocket。
+- 只支持 HTTP 的 GET / POST，请求最大 512KB，响应最大 16MB（链接模式的执行端 4MB），单次 60 秒超时；不支持流式响应和 websocket。
 - 只提供 `tcpPort`，不提供 `unixSocket`。
 - 调用服务的应用仍然不能直连网络；经代理能访问的只有环境白名单里的地址。
 - 执行端和 Amber 之间是普通 HTTP，查询和结果明文经过内网，可能被同网段看到（和其他执行结果一样）。但改不了、也冒用不了：转发请求带执行端的签名和一次性随机数，只对这次任务有效；Amber 的响应带 Amber 的签名并绑定到这一次请求，执行端核对不通过就不交给脚本。
