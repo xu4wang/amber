@@ -93,7 +93,15 @@ details.node details.node { margin-left: 14px; }
 details.node details.node > summary { font-weight: 500; color: var(--muted); }
 /* A folder people filed apps under: a small folder outline before the name. */
 summary .fold { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
-summary .fold::before { content: ''; width: 14px; height: 11px; flex: none; border: 1.5px solid currentColor; border-radius: 2px; border-top-left-radius: 0; box-sizing: border-box; clip-path: polygon(0 0, 40% 0, 50% 18%, 100% 18%, 100% 100%, 0 100%); opacity: .7; }
+:root { --folder: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.3' stroke-linejoin='round'%3E%3Cpath d='M1.7 12.1V3.9c0-.5.4-.9.9-.9h3.3l1.6 1.8h5.9c.5 0 .9.4.9.9v6.4c0 .5-.4.9-.9.9H2.6c-.5 0-.9-.4-.9-.9z'/%3E%3C/svg%3E"); }
+summary .fold::before, .dir-row .fold::before { content: ''; width: 16px; height: 16px; flex: none; background: currentColor; opacity: .8; -webkit-mask: var(--folder) center / contain no-repeat; mask: var(--folder) center / contain no-repeat; }
+/* Nothing in it: nothing to unfold, so no arrow. 「空」 stands where the count is. */
+details.node:not(:has(> :not(summary))) > summary { cursor: default; }
+details.node:not(:has(> :not(summary))) > summary::before { visibility: hidden; }
+summary .fold.none { opacity: .6; }
+/* Rows are for clicking: a double click or a drag on one does not select its text. */
+#tree summary, #tree .leaf { -webkit-user-select: none; user-select: none; }
+#tree input { -webkit-user-select: text; user-select: text; }
 .leaf { display: flex; gap: 6px; align-items: center; padding: 4px 6px 4px 22px; border-radius: 6px; cursor: pointer; font-size: 14px; overflow: hidden; }
 .leaf .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .leaf .sub { color: var(--muted); font-size: 12px; margin-left: auto; white-space: nowrap; }
@@ -269,7 +277,6 @@ dialog.dlg::backdrop { background: rgba(0,0,0,.35); }
 .dirs { margin-top: 8px; }
 .dir-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .dir-row .fold { display: inline-flex; align-items: center; gap: 6px; }
-.dir-row .fold::before { content: ''; width: 14px; height: 11px; flex: none; border: 1.5px solid currentColor; border-radius: 2px; border-top-left-radius: 0; box-sizing: border-box; clip-path: polygon(0 0, 40% 0, 50% 18%, 100% 18%, 100% 100%, 0 100%); opacity: .7; }
 .dir-row .count { color: var(--muted); font-size: 12px; }
 .dir-row .acts { margin-left: auto; display: flex; gap: 2px; visibility: hidden; }
 .dir-row:hover .acts, .dir-row.editing .acts { visibility: visible; }
@@ -867,7 +874,7 @@ function schLeaf(s, scope, orphan) {
 // Which folders are open. Empty when the page loads, so every folder starts folded; kept while the tree
 // is redrawn after an action.
 const OPEN = new Set();
-// 应用 and 报表 inside a chat (id "kind:apps:<scope>", "kind:pages:<scope>") are the other way round: open until the reader folds them.
+// 应用 and 报表 inside a chat or a folder (id "kind:apps:<node id>", "kind:pages:<node id>") are the other way round: open until the reader folds them.
 const SHUT = new Set();
 const isKind = id => id.startsWith('kind:');
 const isOpen = id => isKind(id) ? !SHUT.has(id) : OPEN.has(id);
@@ -889,7 +896,7 @@ function dirMore(scope, path, canDelete = false) {
 }
 
 // The folders people filed apps and pages under ("财务/上账"), inside a chat's node: sub-folders first, then the rest.
-// What is in no folder is split into 应用 and 报表 when there are both; a folder made by people is shown as they filed it.
+// At every level, what is there is split into 应用 and 报表 when there are both.
 function filed(scope, entries, dirs = [], can = false, keep = []) {
   const root = { subs: new Map(), items: [], n: 0 };
   for (const d of dirs) {   // folders made by hand, shown even while empty
@@ -910,12 +917,12 @@ function filed(scope, entries, dirs = [], can = false, keep = []) {
     at.items.push(e);
   }
   const draw = (at, path) => [...at.subs.entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh'))
-    .map(([name, sub]) => node(scope + '/' + path + name, `<span class="fold">${esc(name)}</span><span class="count">${sub.n}</span>${can ? dirMore(scope, path + name, !keep.includes(path + name)) : ''}`, draw(sub, path + name + '/') || `<div class="empty-leaf">${tr`空目录`}</div>`)).join('') + (path ? all(at.items) : loose(at.items));
+    .map(([name, sub]) => node(scope + '/' + path + name, `<span class="fold${sub.n || sub.subs.size ? '' : ' none'}">${esc(name)}</span><span class="count">${sub.n || sub.subs.size ? sub.n : tr`空`}</span>${can ? dirMore(scope, path + name, !keep.includes(path + name)) : ''}`, draw(sub, path + name + '/'))).join('') + split(at.items, path);
   const all = items => items.map(e => e.html).join('');
-  const loose = items => {
+  const split = (items, path) => {
     const pages = items.filter(e => e.page), apps = items.filter(e => !e.page);
     if (!pages.length || !apps.length) return all(items);
-    const part = (id, name, list) => node('kind:' + id + ':' + scope, `${name}<span class="count">${list.length}</span>`, all(list));
+    const part = (id, name, list) => node('kind:' + id + ':' + scope + (path && '/' + path.slice(0, -1)), `${name}<span class="count">${list.length}</span>`, all(list));
     return part('apps', LANG === 'en' ? 'Apps' : tr`应用`, apps) + part('pages', tr`报表`, pages);
   };
   return draw(root, '');
@@ -1678,9 +1685,9 @@ const moveBox = (x, chatScope) => `<div class="box move">${moveFields(x, chatSco
 function openTo(scope, path) {
   if (scope.startsWith('group:')) OPEN.add('groups');
   OPEN.add(scope);
-  if (!path) { SHUT.delete('kind:apps:' + scope); SHUT.delete('kind:pages:' + scope); }
-  let at = scope + '/';
-  for (const part of (path || '').split('/').filter(Boolean)) { at += part; OPEN.add(at); at += '/'; }
+  let at = scope;
+  for (const part of (path || '').split('/').filter(Boolean)) { at += '/' + part; OPEN.add(at); }
+  SHUT.delete('kind:apps:' + at); SHUT.delete('kind:pages:' + at);
 }
 
 // 目录管理 (admins): the folders of one group, made, renamed and removed here. What is in a folder is everyone's pages
