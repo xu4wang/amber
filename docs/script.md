@@ -89,7 +89,7 @@ Content-Type: application/json
 - 请求体只能有 `sql` 和 `datasource`（可省略），多带任何字段返回 422。
 - 返回 200 时看 `status`：`success` 才算成功，数据在 `rows`（以列名为键的对象数组）、`columns`、`row_count`、`truncated`；`validation_error` 等失败也是 200，原因在 `error_code` 或 `issues[].code`。
 - 401 是凭证无效，409 是凭证已用过，429 是定时执行限流。
-- 正式运行不限行数，但每次查询经 Amber 转发的返回**最多 16MB**（链接模式的执行端 4MB），超过时这次查询拿不到数据（返回 502，`error` 是 `too_large`）。明细多的查询要分页：SQL 加 `ORDER BY` 和 `LIMIT`/`OFFSET`，每页控制在 16MB 以内；能在 SQL 里汇总的先汇总，不要把明细全部取回再算。每一页用一张凭证，次数由 Amber 自动调整。
+- 正式运行不限行数，但每次查询经 Amber 转发的返回**最多 16MB**（在[链接模式](executor.md)的执行端上是 4MB，前提是管理员对它开放了这个服务），超过时这次查询拿不到数据（返回 502，`error` 是 `too_large`）。明细多的查询要分页：SQL 加 `ORDER BY` 和 `LIMIT`/`OFFSET`，每页控制在这个上限以内；能在 SQL 里汇总的先汇总，不要把明细全部取回再算。每一页用一张凭证，次数由 Amber 自动调整。
 - 试运行时每次查询最多返回 500 行（认领卡上会提示），试运行的数字可能不全。输入里的 `trial` 为 true 时就是试运行：行数不够时在输出里提示即可，不要当作失败。
 - `truncated` 为 true 时在输出里说明。**注意**：试运行被截到 500 行时 `truncated` 不一定是 true，试运行时返回行数等于 500 就当作可能被截断。
 - 声明了数据服务的应用不能直连网络（不能写 `network: true`）；经代理访问白名单地址不受影响。
