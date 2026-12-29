@@ -39,6 +39,8 @@ export interface AmberConfig {
   webBaseUrl: string;
   /** Separate origin page apps are served from (their files), e.g. http://pages.amber.example.com. Unset = no page apps. */
   pagesBaseUrl?: string;
+  /** 「用飞书登录」 on the website (needs the redirect URL in the Feishu app's security settings, docs/feishu-setup.md). */
+  feishuLogin?: boolean;
   /** A headless Chrome (or chrome-headless-shell) for screenshots on page confirmation cards. Unset = no screenshots. */
   pageScreenshotChrome?: string;
   /** The built-in large-model service (service name "llm", src/llm.ts). Unset = scripts cannot declare llm. */
@@ -88,6 +90,7 @@ export function loadConfig(): AmberConfig {
     timezones: Array.isArray(fileCfg.timezones) ? fileCfg.timezones : [],
     webBaseUrl: String(fileCfg.webBaseUrl ?? `http://localhost:${process.env.AMBER_WEB_PORT ?? 7342}`).replace(/\/$/, ''),
     ...(fileCfg.pagesBaseUrl ? { pagesBaseUrl: String(fileCfg.pagesBaseUrl).replace(/\/$/, '') } : {}),
+    ...(fileCfg.feishuLogin === true ? { feishuLogin: true } : {}),
     ...(fileCfg.pageScreenshotChrome ? { pageScreenshotChrome: String(fileCfg.pageScreenshotChrome) } : {}),
     ...(fileCfg.llm && typeof fileCfg.llm === 'object' && fileCfg.llm.command ? { llm: fileCfg.llm } : {}),
     ...(fileCfg.executorLinks ? { executorLinks: validateLinks(fileCfg.executorLinks) } : {}),

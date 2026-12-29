@@ -18,7 +18,7 @@ import type { AppStore } from './apps.ts';
 import type { Flow } from './flow.ts';
 import { outputBlocks, type PageService } from './pages.ts';
 import type { TriggerService } from './triggers.ts';
-import type { LarkUserVault, AuthOutcome } from './lark-user.ts';
+import type { LarkOAuth, LarkUserVault, AuthOutcome } from './lark-user.ts';
 import type { Assistant } from './assist.ts';
 import { saveAssistSettings } from './assist.ts';
 import { showFingerprint } from './exec-proto.ts';
@@ -31,6 +31,11 @@ import { normFolder, movedPath, appFolderKey, pageFolderKey, CENTER, p2pDirs, al
 export const LOGIN_TTL_MS = 5 * 60_000;
 const SESSION_TTL_MS = 7 * 24 * 3600_000;
 const COOKIE = 'amber_session';
+/** 「用飞书登录」: what ties the answer from Feishu to the browser that asked (state, PKCE verifier, where to go after). */
+const FS_COOKIE = 'amber_fs_login';
+const FS_TTL_S = 600;
+/** Where a login may lead back to: a page, or the website itself. */
+const nextOf = (v: string | null | undefined): string => v && /^\/p\/[0-9a-f]{8}\/(dev\/)?$/.test(v) ? v : '/';
 
 export function hashToken(t: string): string {
   return createHash('sha256').update(t).digest('hex');
@@ -81,6 +86,8 @@ export interface WebDeps {
   pagesBaseUrl?: string;
   /** Feishu user identity (D54): the logged-in person can authorize here too, not only in their private chat. */
   larkUser?: LarkUserVault;
+  /** 「用飞书登录」: set when the config turns it on. */
+  feishuLogin?: Pick<LarkOAuth, 'loginUrl' | 'loginWho'>;
   /** The guide for unmatched messages (assist.ts): on/off and model, admins only. */
   assistant?: Assistant;
   llmModels?: string[];
@@ -178,10 +185,10 @@ function rateLimit(unionId: string): void {
   runTimes.set(unionId, list);
 }
 
-function cookieOf(req: IncomingMessage): string | undefined {
+function cookieOf(req: IncomingMessage, name = COOKIE): string | undefined {
   for (const part of String(req.headers.cookie ?? '').split(';')) {
     const [k, ...v] = part.trim().split('=');
-    if (k === COOKIE) return v.join('=');
+    if (k === name) return v.join('=');
   }
   return undefined;
 }
@@ -196,6 +203,7 @@ const SECURITY_HEADERS = {
 export function startWeb(port: number, store: Store, deps: WebDeps): import('node:http').Server {
   // The landing page for people not logged in (shared with the docs site's front page): the website's own blocks.
   const landing = readFileSync(join(import.meta.dirname, '..', 'web', 'landing.html'), 'utf8').replace(/^<!--[\s\S]*?-->\n/, '')
+    .replace(deps.feishuLogin ? /<!--card-->[\s\S]*?<!--\/card-->\n?/g : /<!--feishu-->[\s\S]*?<!--\/feishu-->\n?/g, '').replace(/<!--\/?(card|feishu)-->\n?/g, '')
     .replace(/<!--docs-->[\s\S]*?<!--\/docs-->\n?/g, '').replace(/<!--\/?web-->\n?/g, '')
     .split('__FEISHU__').join(escHtml(deps.feishuChatLink)).split('__DOCS__').join('/docs').split('__ASSETS__').join('/docs/assets');
   // The website in English: web/i18n.js looks the Chinese texts up in web/en.json; both go into the page itself.
@@ -272,6 +280,15 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
     return json(res, 200, { ok: true, pending: true, job: id });
   };
 
+  const fsRedirect = `${deps.origin}/auth/feishu/callback`;
+  /** Starts a website session for this person; the cookie to set. */
+  const logIn = (req: IncomingMessage, unionId: string, openId: string | null, via: 'link' | 'feishu'): string => {
+    const session = newToken();
+    store.insertWebSession(hashToken(session), unionId, openId, SESSION_TTL_MS);
+    store.audit(unionId, 'web.login', { via, ip: String(req.headers['x-amber-client-ip'] ?? ''), ua: String(req.headers['user-agent'] ?? '').slice(0, 200) });
+    return `${COOKIE}=${session}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_MS / 1000}`;
+  };
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://amber');
     try {
@@ -298,14 +315,34 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         const t = url.searchParams.get('t') ?? '';
         const login = t ? store.consumeWebLogin(hashToken(t), LOGIN_TTL_MS) : undefined;
         if (!login) return send(res, 400, 'text/html; charset=utf-8', `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Amber</title><body style="font:16px/1.7 system-ui,sans-serif;padding:40px 16px;max-width:560px;margin:auto"><h2>登录链接无效</h2><p>链接已用过或已超过 5 分钟。请在飞书里私聊 Amber，重新发送「登录」。</p><p><a href="/">返回 Amber</a></p>`);
-        const session = newToken();
-        store.insertWebSession(hashToken(session), login.unionId, login.openId, SESSION_TTL_MS);
-        store.audit(login.unionId, 'web.login', { ip: String(req.headers['x-amber-client-ip'] ?? ''), ua: String(req.headers['user-agent'] ?? '').slice(0, 200) });
+        const cookie = logIn(req, login.unionId, login.openId, 'link');
         if (login.messageId) deps.onLoginUsed(login.messageId, Date.now()).catch(() => {});
+        return send(res, 302, 'text/plain', '', { location: nextOf(login.next), 'set-cookie': cookie });   // a link sent for a page opens it
+      }
+
+      // 「用飞书登录」: Feishu says who is in this browser (docs/identity.md). The bot menu's 「打开网站」 leads here too.
+      if (req.method === 'GET' && deps.feishuLogin && url.pathname === '/auth/feishu') {
+        const next = nextOf(url.searchParams.get('next')), have = cookieOf(req);
+        if (have && store.webSession(hashToken(have))) return send(res, 302, 'text/plain', '', { location: next });
+        const state = newToken(), verifier = newToken();
         return send(res, 302, 'text/plain', '', {
-          location: login.next && /^\/p\/[0-9a-f]{8}\/$/.test(login.next) ? login.next : '/',   // a link sent for a page opens it
-          'set-cookie': `${COOKIE}=${session}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_MS / 1000}`,
+          location: deps.feishuLogin.loginUrl({ redirectUri: fsRedirect, state, challenge: createHash('sha256').update(verifier).digest('base64url') }),
+          'set-cookie': `${FS_COOKIE}=${state}.${verifier}.${encodeURIComponent(next)}; Path=/auth/feishu; HttpOnly; SameSite=Lax; Max-Age=${FS_TTL_S}`,
         });
+      }
+      if (req.method === 'GET' && deps.feishuLogin && url.pathname === '/auth/feishu/callback') {
+        const [state, verifier, to] = (cookieOf(req, FS_COOKIE) ?? '').split('.');
+        const next = nextOf(to && decodeURIComponent(to));
+        const clear = `${FS_COOKIE}=; Path=/auth/feishu; HttpOnly; SameSite=Lax; Max-Age=0`;
+        const failed = (text: string) => send(res, 400, 'text/html; charset=utf-8', `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Amber</title><body style="font:16px/1.7 system-ui,sans-serif;padding:40px 16px;max-width:560px;margin:auto"><h2>没有登录成功</h2><p>${text}</p><p><a href="/auth/feishu?next=${encodeURIComponent(next)}">重新登录</a></p><p>还是不行的话，在飞书里私聊 Amber 发送「登录」。</p>`, { 'set-cookie': clear });
+        // Without this check someone could send a link that logs the reader in as the sender.
+        if (!state || !verifier || url.searchParams.get('state') !== state) return failed('这次登录已过期，或者不是从这个浏览器发起的。');
+        const code = url.searchParams.get('code');
+        if (!code) return failed('你在飞书里没有同意登录。');
+        let who: { unionId: string; openId?: string };
+        try { who = await deps.feishuLogin.loginWho({ code, redirectUri: fsRedirect, verifier }); }
+        catch (e) { console.error('feishu login failed', (e as Error).message); return failed('飞书没有确认你的身份。'); }
+        return send(res, 302, 'text/plain', '', { location: next, 'set-cookie': [clear, logIn(req, who.unionId, who.openId ?? null, 'feishu')] });
       }
 
       const raw = cookieOf(req);
@@ -319,6 +356,8 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         // Framable by Amber's own website like the page itself: in the right-hand pane a DENY showed only the browser's "refused to connect".
         const note = (title: string, text: string) => send(res, 200, 'text/html; charset=utf-8', `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Amber</title><body style="font:16px/1.7 system-ui,sans-serif;padding:40px 16px;max-width:560px;margin:auto"><h2>${title}</h2><p>${text}</p>`,
           { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'", 'x-frame-options': 'SAMEORIGIN' });
+        // _top: in the website's right-hand pane Feishu's login page would refuse to be framed.
+        if (!who && deps.feishuLogin) return note('登录后就能打开这个页面', `登录完会直接打开它。</p><p><a href="/auth/feishu?next=${encodeURIComponent(url.pathname)}" target="_top" style="display:inline-block;background:#f2a23a;color:#181818;font-weight:700;padding:8px 22px;border-radius:6px;text-decoration:none">用飞书登录</a>`);
         if (!who) return note('请先登录 Amber', '回到飞书里这个页面的卡片，点「私聊我免登录链接」，在私聊里一点就能打开。也可以私聊 Amber 发送「登录」，登录后回到这个页面刷新。');
         const p = store.getPage(pm[1]);
         if (!p || !(await deps.pages.canView(p, who.unionId))) return note('打不开这个页面', '页面不存在，或者你没有访问权限。' + (deps.pages.requestUrl ? '需要的话请在飞书提交查看报表的审批，或者联系页面的创建人。' : '需要的话请联系页面的创建人。'));

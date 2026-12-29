@@ -31,6 +31,8 @@ class FakeOAuth implements LarkOAuth {
     return { accessToken: at, expiresIn: this.ttlSec, refreshToken: rt, refreshExpiresIn: 30 * 86400, scope: [...this.scopes, 'offline_access'].join(' ') };
   }
   async userScopes() { return this.scopes; }
+  loginUrl(): string { throw new Error('not used here'); }
+  async loginWho(): Promise<never> { throw new Error('not used here'); }
   async deviceStart(scopes: string[]) {
     assert.ok(scopes.includes('offline_access'), 'always asks for offline_access');
     const code = `dc-${++this.starts}`;

@@ -125,7 +125,7 @@ const allowNew = app => {
 async function call(pageId, app, args, confirm, extra = {}) {
   const r = await fetch(`/web/api/pages/${pageId}/run`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ app, args, confirm, ...extra }) });
   let j = await r.json().catch(() => ({ ok: false, error: 'internal', message: tr`服务器返回异常` }));
-  if (r.status === 401) return { ok: false, error: 'login_required', message: tr`登录已过期：请在飞书里私聊 Amber 发「登录」，再刷新这个页面` };
+  if (r.status === 401) return { ok: false, error: 'login_required', message: tr`登录已过期：请刷新这个页面重新登录` };
   // A long run: ask for it until it ends.
   const job = j.ok && j.pending ? j.job : null;
   while (job && j.ok && j.pending) {
