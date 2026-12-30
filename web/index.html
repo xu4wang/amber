@@ -78,14 +78,15 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 #tree { grid-area: 1 / 1; } #pane, #views { grid-area: 1 / 2; min-width: 0; }
 #views { visibility: hidden; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
 #app.viewing #views { visibility: visible; } #app.viewing #pane { visibility: hidden; }
-#pg-tabs { display: flex; flex: 1; min-width: 0; align-self: stretch; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+/* Like a browser's: a shaded bar, each report a tab of its own, the open one joined to the report below it. */
+#pg-tabs { display: flex; flex: 1; min-width: 0; align-self: stretch; align-items: flex-end; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 #pg-tabs::-webkit-scrollbar { display: none; }
-.pg-tab { display: flex; align-items: center; flex: 0 1 220px; min-width: 96px; max-width: 220px; border: 1px solid transparent; border-radius: 6px; color: var(--muted); }
-.pg-tab:hover { background: var(--hover); }
-.pg-tab.on { background: var(--accent-soft); border-color: var(--line); color: var(--ink); font-weight: 600; }
-.pg-tab button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; height: 32px; letter-spacing: 0; text-transform: none; }
-.pg-tab .t { flex: 1; min-width: 0; padding-left: 10px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pg-tab .x { flex: none; width: 28px; font-size: 16px; line-height: 1; opacity: .6; } .pg-tab .x:hover { opacity: 1; }
+.pg-tab { display: flex; align-items: center; flex: 0 1 240px; min-width: 120px; max-width: 240px; height: 38px; border: 1px solid var(--tab-line); border-bottom: 0; border-radius: 8px 8px 0 0; background: var(--tab); color: var(--body-ink); }
+.pg-tab:hover { background: var(--panel); }
+.pg-tab.on { height: 42px; background: var(--panel); border-top: 3px solid var(--accent); color: var(--ink); font-weight: 700; }
+.pg-tab button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; height: 100%; min-height: 0; letter-spacing: 0; text-transform: none; }
+.pg-tab .t { flex: 1; min-width: 0; padding-left: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-tab .x { flex: none; width: 30px; font-size: 17px; line-height: 1; opacity: .65; } .pg-tab .x:hover { opacity: 1; color: var(--warn); }
 #pg-frames { flex: 1; position: relative; min-height: 0; }
 .pg-view-head { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .pg-view-head .back { margin: 0; }
@@ -551,7 +552,8 @@ details.node > .leaf.sel, .leaf.root.sel { border-left-color: transparent; box-s
 .pg-opt:has(input:checked) { background: var(--accent-soft); }
 .pg-req .v { border-radius: 6px; overflow: hidden; }
 .pg-req .v button { border-radius: 0; }
-.pg-view-head { background: var(--panel); min-height: 50px; }
+:root { --tab-bar: #dfe2e6; --tab: #eef0f2; --tab-line: #c4c9cf; } :root[data-theme="dark"] { --tab-bar: #0c0c0c; --tab: #222222; --tab-line: #444444; }
+.pg-view-head { background: var(--tab-bar); min-height: 50px; padding-top: 0; padding-bottom: 0; border-bottom: 0; }
 .welcome { max-width: 620px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--round); box-shadow: var(--shade); padding: 28px 32px; margin-top: 0; }
 .welcome h2 { margin-top: 0; font-size: 24px; font-weight: 700; }
 dialog.dlg { background: var(--panel); border-radius: 12px; }
