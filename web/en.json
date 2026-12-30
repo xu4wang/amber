@@ -123,7 +123,7 @@
  "每次都以你的身份自动执行，结果发到你和 Amber 的私聊，没有输出时不发。": "It runs automatically as you each time. The result goes to your private chat with Amber; nothing is sent when there is no output.",
  "创建定时任务": "Create schedule",
  "这个应用执行前需要本人确认，不能定时执行。<br>如需定时，请让你的 agent 提交一个去掉「执行前需要确认」的新版本（同名提交），审核通过后就能在这里创建。": "This app needs you to confirm each run, so it cannot be scheduled.<br>To schedule it, ask your agent to submit a new version under the same name that does not ask for a confirmation. Once approved, you can schedule it here.",
- "⚠️ 会发消息或改数据的应用，定时后会自动重复执行，请先确认。": "⚠️ If this app sends messages or changes data, a schedule repeats that automatically. Please check first.",
+ "⚠️ 定时会反复执行：查询量大的，不要设得太频繁；会发消息或改数据的，每次都会再做一遍。": "⚠️ A schedule runs again and again: do not run heavy queries too often, and an app that sends messages or changes data does so every time.",
  "加载中……": "Loading…",
  "<b>执行结果</b>": "<b>Result</b>",
  "还没有执行过。": "Not run yet.",
