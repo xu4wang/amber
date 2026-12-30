@@ -402,6 +402,9 @@ header [data-tip]::after { content: attr(data-tip); position: absolute; z-index:
 .pg-vers .ops button:disabled { opacity: .4; cursor: not-allowed; }
 /* Page info: tables with lines; .kv has its headings in the first column. */
 .gtbl-wrap { overflow-x: auto; margin: 0 0 16px; }
+.sch-runs-bar { margin: 16px 0 8px; } .sch-runs-bar select { font: inherit; padding: 6px 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.sch-run-out .output { margin: 4px 0 8px; }
+#sch-runs .gtbl .lnk { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent-ink); font: inherit; letter-spacing: 0; cursor: pointer; } #sch-runs .gtbl .lnk:hover { text-decoration: underline; }
 .box table.gtbl, .dlg table.gtbl { display: table; width: 100%; max-width: none; border-collapse: collapse; background: var(--bg); font-size: 13px; line-height: 20px; }
 .gtbl th, .gtbl td { text-align: left; vertical-align: top; padding: 7px 12px; border: 1px solid var(--line); overflow-wrap: anywhere; }
 .gtbl th { font-weight: 600; white-space: nowrap; background: var(--card); }
@@ -1429,8 +1432,46 @@ function schPane({ s, scope }) {
         ${s.mine ? `<button class="btn" data-sch="${esc(s.id)}:run">${tr`立即运行一次`}</button>` : ''}
         <button class="btn" data-sch="${esc(s.id)}:delete">${tr`删除`}</button></div><p class="note" id="sch-ran"></p>${s.mine ? '' : `<p class="note">${tr`这是别人的定时任务：管理员可以暂停、恢复、删除，不能立即运行。`}</p>`}` : `<p class="note">${tr`只有创建人可以管理这个定时任务。`}</p>`}
     </div>
-    <div class="output wait" id="out" style="display:none"></div>`;
+    ${s.canManage ? `<div class="box" id="sch-runs" data-id="${esc(s.id)}"><h3>${tr`执行记录`}</h3><p class="note">${tr`加载中……`}</p></div>` : ''}`;
+  if (s.canManage) loadSchRuns(s, { page: 1, status: '' });
 }
+// Every run of a schedule, newest first. What a run gave opens below its row: for the creator only, it was read with their access.
+let SCHRUNS = null;
+async function loadSchRuns(s, at) {
+  const r = await fetch(`/web/api/schedules/${encodeURIComponent(s.id)}/runs?page=${at.page}&status=${at.status}`).then(x => x.json()).catch(() => ({ ok: false }));
+  const box = document.getElementById('sch-runs');
+  if (!box || box.dataset.id !== s.id) return;
+  if (!r.ok) { box.innerHTML = `<h3>${tr`执行记录`}</h3><p class="note">${tr`读不到执行记录`}</p>`; return; }
+  SCHRUNS = { s, at: { ...at, page: r.page } };
+  const u = r.usage, n = v => `<td class="num">${v}</td>`, took = ms => ms == null ? '—' : tr`${(ms / 1000).toFixed(1)} 秒`;
+  if (!u.runs) { box.innerHTML = `<h3>${tr`执行记录`}</h3><p class="note">${tr`还没有执行过。`}</p>`; return; }
+  const ST = { ok: `<span style="color:var(--ok)">${tr`成功`}</span>`, failed: `<span style="color:var(--warn)">${tr`失败`}</span>`, running: tr`运行中` };
+  const pages = Math.max(1, Math.ceil(r.total / r.size)), p = r.page, b = (to, label, off) => `<button type="button" class="${to === p && !off ? 'on' : ''}" data-schruns="${to}"${off ? ' disabled' : ''}>${label}</button>`;
+  const near = [];
+  for (let i = 1; i <= pages; i++) if (i === 1 || i === pages || Math.abs(i - p) <= 2) near.push(i); else if (near.at(-1) !== 0) near.push(0);
+  box.innerHTML = `<h3>${tr`执行记录`}</h3>
+    ${tbl([tr`#次数`, tr`#成功`, tr`#失败`, tr`#平均耗时`, tr`最近一次`], [`${n(u.runs)}${n(u.ok)}${n(u.failed)}${n(took(u.avgMs))}<td>${fmtTime(u.lastAt)}</td>`])}
+    <div class="sch-runs-bar"><select id="sch-runs-st" aria-label="${tr`结果`}">${[['', tr`全部结果`], ['ok', tr`成功`], ['failed', tr`失败`]].map(([v, t]) => `<option value="${v}"${v === at.status ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+    ${r.runs.length ? tbl([tr`时间`, tr`#耗时`, tr`结果`, ...(s.mine ? [tr`操作`] : [])], r.runs.map(x => `<td>${fmtTime(x.startedAt)}</td>${n(took(x.elapsedMs))}<td>${ST[x.status] || esc(x.status)}${x.error ? tr`（${esc(x.error)}）` : ''}</td>${s.mine ? `<td>${x.status === 'running' ? '' : `<button type="button" class="lnk" data-schrun="${esc(x.id)}">${tr`查看结果`}</button>`}</td>` : ''}`))
+      + (pages > 1 ? `<div class="ver-pager"><span>${tr`共 ${r.total} 条`}</span>${b(p - 1, tr`上一页`, p === 1)}${near.map(i => i ? b(i, String(i)) : '<span>…</span>').join('')}${b(p + 1, tr`下一页`, p === pages)}</div>` : '') : `<p class="note">${tr`没有符合条件的记录`}</p>`}`;
+}
+document.addEventListener('change', e => { if (e.target.id === 'sch-runs-st' && SCHRUNS) loadSchRuns(SCHRUNS.s, { page: 1, status: e.target.value }); });
+document.addEventListener('click', async e => {
+  const pg = e.target.closest('[data-schruns]'), one = e.target.closest('[data-schrun]');
+  if (pg && SCHRUNS) return loadSchRuns(SCHRUNS.s, { ...SCHRUNS.at, page: Number(pg.dataset.schruns) });
+  if (!one) return;
+  const row = one.closest('tr'), open = row.nextElementSibling?.matches('.sch-run-out') ? row.nextElementSibling : null;
+  if (open) { open.remove(); one.textContent = tr`查看结果`; return; }
+  const more = document.createElement('tr');
+  more.className = 'sch-run-out';
+  more.innerHTML = `<td colspan="${row.children.length}"><div class="output wait">${tr`读取中……`}</div></td>`;
+  row.after(more);
+  one.textContent = tr`收起`;
+  const x = await fetch('/web/api/runs/' + encodeURIComponent(one.dataset.schrun)).then(z => z.json()).catch(() => ({ ok: false }));
+  if (!more.isConnected) return;
+  const out = more.querySelector('.output');
+  showOutput(out, !x.ok ? { ok: false, message: say(x.message) || tr`读取失败` } : x.status !== 'ok' ? { ok: false, message: say(x.error) || x.status } : { ok: true, markdown: x.markdown || tr`（没有输出）` });
+});
 
 function appPane({ a }) {
   const pane = document.getElementById('pane');

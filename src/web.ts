@@ -593,6 +593,16 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           if (!r || r.callerUnionId !== who.unionId) return json(res, 404, { ok: false, error: 'not_found', message: '没有这条运行记录' });
           return json(res, 200, { ok: true, id: r.id, status: r.status, markdown: r.result ?? '', error: r.error, startedAt: r.startedAt });
         }
+        if (req.method === 'GET' && (m = /^\/web\/api\/schedules\/([A-Za-z0-9-]{1,40})\/runs$/.exec(url.pathname))) {
+          // Its creator and admins. What a run gave is read with the creator's access: only they get it, from /web/api/runs/<id>.
+          const s = store.getSchedule(m[1]);
+          if (!s || s.status === 'deleted' || (s.creatorUnionId !== who.unionId && !deps.isAdmin(who.unionId))) return json(res, 404, { ok: false, error: 'not_found' });
+          const q = url.searchParams.get('status') ?? '', status = q === 'ok' || q === 'failed' ? q : '', size = 20, usage = store.scheduleUsage(s.id);
+          const total = status === 'ok' ? usage.ok : status === 'failed' ? usage.failed : usage.runs;
+          const page = Math.min(Math.max(1, Math.trunc(Number(url.searchParams.get('page'))) || 1), Math.max(1, Math.ceil(total / size)));
+          return json(res, 200, { ok: true, usage, total, page, size,
+            runs: store.scheduleRuns(s.id, status, size, (page - 1) * size).map(r => ({ ...r, error: r.error ? r.error.split('\n')[0].slice(0, 200) : null })) });
+        }
         if (req.method === 'GET' && (m = /^\/web\/api\/commands\/([A-Za-z0-9-]{1,40})\/last$/.exec(url.pathname))) {
           // What this person last got from running it themselves (here, in Feishu or on a schedule), in any of its versions.
           const c = (await target(store, deps, who.unionId, String(url.searchParams.get('scope') ?? ''), m[1], true, true)).cmd;
