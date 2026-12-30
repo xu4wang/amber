@@ -52,7 +52,7 @@ function docMarkdown(c: CommandRow, opts: DocOpts): string {
   return [
     `# ${c.name}${opts.listing ? '（上架）' : opts.prev ? '（新版本）' : ''}`,
     `**版本**：${c.specHash}`,
-    `**范围**：${c.scopeType === 'p2p' ? '私聊（只有创建人）' : '群'}　**选项**：${c.options.confirm ? '执行前需要确认' : '直接执行'}，${c.options.schedulable ? '允许定时执行' : '不允许定时执行'}　**创建人**：${opts.creator}${opts.submittedBy ? `　**提交方**：${opts.submittedBy}` : ''}`,
+    `**范围**：${c.scopeType === 'p2p' ? '私聊（只有创建人）' : '群'}　**选项**：${c.options.confirm ? '执行前需要确认' : '直接执行'}　**创建人**：${opts.creator}${opts.submittedBy ? `　**提交方**：${opts.submittedBy}` : ''}`,
     change,
     `## 说明\n\n${c.description || '（无）'}`,
     `## 参数\n\n${params}`,
@@ -113,7 +113,7 @@ export class FeishuReview {
     const text = [
       listing ? '申请上架到 Amber Store：上架后别人可以安装自己的一份，安装不再审批。请额外检查有没有写死只适用于某个群的内容。' : '',
       `应用：${c.name}${prev ? `（新版本，替换 ${prev.specHash.slice(0, 12)}）` : ''}`,
-      `范围：${c.scopeType === 'p2p' ? '私聊' : '群'}　选项：${c.options.confirm ? '执行前需要确认' : '直接执行'}，${c.options.schedulable ? '允许定时执行' : '不允许定时执行'}`,
+      `范围：${c.scopeType === 'p2p' ? '私聊' : '群'}　选项：${c.options.confirm ? '执行前需要确认' : '直接执行'}`,
       '运行方式：沙盒脚本',
       c.script.secrets?.length ? `使用的密钥：${describeSecrets(c)}` : '',
       c.script.interpreter ? `解释器：${c.script.interpreter}` : '',

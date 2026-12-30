@@ -49,9 +49,9 @@ if (cmd === 'list') {
   if (!rest[0]) usage();
   const j = JSON.parse(readFileSync(rest[0], 'utf8')) as {
     scopeType: ScopeType; chatId: string; ownerUnionId: string; name: string; description?: string;
-    params: ParamDef[]; script: Script; options?: { confirm?: boolean; schedulable?: boolean };
+    params: ParamDef[]; script: Script; options?: { confirm?: boolean };
   };
-  const row = store.insertCommand({ ...j, script: validateScript(j.script), description: j.description ?? '', options: { confirm: !!j.options?.confirm, schedulable: !!j.options?.schedulable }, status: 'active' });
+  const row = store.insertCommand({ ...j, script: validateScript(j.script), description: j.description ?? '', options: { confirm: !!j.options?.confirm, schedulable: !j.options?.confirm }, status: 'active' });
   store.audit(null, 'operator.add_active', { id: row.id, name: row.name, chatId: row.chatId, specHash: row.specHash });
   console.log('added', row.id, row.name);
 } else if (cmd === 'retire') {

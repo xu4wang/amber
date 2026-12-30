@@ -1,6 +1,7 @@
 // Draft → claim → review → active, rejection, new versions, retiring.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { canSchedule } from '../src/db.ts';
 import { makeEnv, activate, button, script, GROUP } from './env.ts';
 import { FakeFeishu } from './fake-feishu.ts';
 
@@ -248,14 +249,14 @@ test('a group draft can name the person who asked; the claim card @-mentions the
   } finally { await env.close(); }
 });
 
-test('a draft that does not mention schedulable is schedulable; an explicit false stays false (D47)', async () => {
+test('options.schedulable of older agents is ignored: only an app that asks for a confirmation cannot be scheduled (12-30)', async () => {
   const env = await makeEnv();
   try {
-    await env.submit({ chatId: GROUP, chatType: 'group', name: '默认', params: [], script: HELLO });
-    await env.submit({ chatId: GROUP, chatType: 'group', name: '关掉', params: [], script: HELLO, options: { schedulable: false } });
-    const byName = (n: string) => env.amber.store.listAll().find(c => c.name === n)!;
-    assert.equal(byName('默认').options.schedulable, true);
-    assert.equal(byName('关掉').options.schedulable, false);
+    for (const [name, options] of [['默认', undefined], ['关掉', { schedulable: false }], ['确认', { confirm: true, schedulable: true }]] as const)
+      await env.submit({ chatId: GROUP, chatType: 'group', name, params: [], script: HELLO, ...(options ? { options } : {}) });
+    const can = (n: string) => canSchedule(env.amber.store.listAll().find(c => c.name === n)!.options);
+    assert.deepEqual(['默认', '关掉', '确认'].map(can), [true, true, false]);
+    assert.doesNotMatch(JSON.stringify(env.fake.sent), /允许定时/);
   } finally { await env.close(); }
 });
 

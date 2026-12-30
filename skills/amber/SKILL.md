@@ -63,7 +63,7 @@ amber global 天气 --user user@example.com          # 设为全局 / amber loca
 
 ## 定时任务
 
-- 只有审核时打开了 `schedulable` 的应用能定时；不行时 `amber schedule add` 会直接告诉你。
+- 执行前需要确认（`options.confirm`）的应用不能定时，其他应用都可以；不行时 `amber schedule add` 会直接告诉你。
 - 时间写法：`每天 09:00`、`工作日 09:00`、`每周一 09:00`、`每月 1 号 09:00`、`每小时`、`每 2 小时`、`每 2 小时 15 分`、`每 5 分钟`（分钟间隔只能是 5、10、15、20、30，最短 5 分钟）。不加 `--tz` 时用 Amber 服务器配置的默认时区；需要别的时区就加 `--tz <IANA 时区名>`，比如用户在曼谷用 `--tz Asia/Bangkok`。确认卡片上会写明时区，用户能核对。
 - 用户点「创建定时任务」后才生效，之后每次都以他的身份自动执行，结果发到原来的群、话题或私聊。
 - **脚本没有输出时不发消息**。监控类需求（「有异常就提醒我」）就写成：正常时什么都不打印，异常时才输出。
@@ -106,7 +106,7 @@ amber global 天气 --user user@example.com          # 设为全局 / amber loca
   "name": "注册商户数", "description": "统计近 N 天每天新注册的商户数",
   "params": [{"name": "days", "label": "天数", "type": "integer", "default": "7", "min": 1, "max": 90}],
   "script": {"kind": "script", "lang": "python", "network": false, "timeoutMs": 60000, "code": "…"},
-  "options": {"confirm": false, "schedulable": true}
+  "options": {"confirm": false}
 }
 ```
 
@@ -117,8 +117,7 @@ amber global 天气 --user user@example.com          # 设为全局 / amber loca
 - 想让认领卡出现在当前话题里，加 `"originMessageId": "<话题里的消息 id>", "inThread": true`；不加就发在群主时间线上。
 - 参数类型：`string`（可加 `maxLength`、`pattern`）或 `integer`（可加 `min`、`max`）；`"defaultFrom": "caller.city"` 表示不填时用执行人的办公城市。
 - **配置项**：每次执行都一样、不该由执行人填的值（要检查的仓库、通知哪个机器人等），在参数上加 `"scope": "config"`。值由创建人或管理员在网站上设置一次，脚本照常从 `params` 里取；执行人、表单、`amber run` 都传不进来。试运行时在认领卡的试运行表单里填（只用于这次试运行）；生效后提醒用户去网站上这个应用的「⋮ → 应用配置」设置，没设置时执行会被拒绝。不要把值写死在代码里，也不要用配置项放 token、密码（用密钥）。配置项不能用 `defaultFrom`。`amber show` 会列出配置项、当前值和还没设置的项（`configMissing`）。
-- `options.confirm`：执行前必须确认（会改数据、有风险时打开）。
-- `options.schedulable`：允许定时执行。**不写时默认为 true**；不适合定时的（比如有副作用、或结果每次都需要人看着执行的）请显式写 `false`。
+- `options.confirm`：执行前必须确认。**会改数据、发消息、有风险的要打开**，打开后不能定时执行；其他应用用户都可以自己建定时任务，不用另外声明。
 - `script.kind` 只能用 `script`（所有应用都在沙箱里运行）。不要写 `sandbox` 字段（会被拒绝），访问数据靠 `env`，见上面「要访问数据时」。
 - **需要 token、密码时**：在 `script` 里写 `"secrets": ["API_TOKEN"]`（只写名字：大写字母、数字、下划线，最多 10 个），脚本从输入的 `secrets` 里取值。**不要向用户要密钥的值，也不要把值写进代码或草稿**；告诉用户：认领卡上点「设置密钥」（或私聊 Amber 发「设置密钥 应用名」），在私聊卡片上填写，然后再试运行。不要打印密钥（打印出来也会被遮成 `***`）。应用只有认领人（创建人）自己能执行，密钥也只有他在用；全局应用的密钥由所有执行人共用。需要密钥的应用总是要人点确认卡才能执行，`amber show` 会列出还没设置的密钥。只用来存放、可能只填一部分的（比如保管箱），加 `"secretsOptional": true`。
 - **要把用户存的密码放到本机时**（比如他说「把我保管箱里的 gitlab 令牌放到你的 secrets 目录」）：先 `amber show <应用> --user <他的邮箱>` 看配置项里的说明找到是哪个密钥名，再 `amber secret get <应用> <密钥名> --user <他的邮箱> --out <文件路径>`。Amber 会私聊他发确认卡，他点「允许」后值直接写进文件（600），命令只打印路径和字节数。**不要 cat、不要把文件内容发到会话里**；命令最多等 300 秒，可以放后台跑。不要在聊天里向用户要密码。

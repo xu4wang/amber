@@ -724,7 +724,7 @@ def main(argv):
         if c.get("secrets"):
             miss = c.get("secretsMissing") or []
             sec = "\n密钥：%s%s" % ("、".join(c["secrets"]), "（还没设置：%s，请创建人私聊 Amber 发「设置密钥 %s」）" % ("、".join(miss), c.get("name")) if miss else "（已设置）")
-        return out(r, opts, "%s（%s）\n%s\n参数：\n%s\n执行方式：%s\n允许定时：%s%s" % (
+        return out(r, opts, "%s（%s）\n%s\n参数：\n%s\n执行方式：%s\n可以定时：%s%s" % (
             c.get("name"), c.get("id"), c.get("description") or "", fmt_params(c), how, "是" if c.get("options", {}).get("schedulable") else "否", sec))
     if cmd == "run":
         if len(pos) < 2:

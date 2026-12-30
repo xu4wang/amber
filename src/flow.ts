@@ -6,7 +6,7 @@
 import type * as lark from '@larksuiteoapi/node-sdk';
 import { randomUUID } from 'node:crypto';
 import type { Store, CommandRow, ParamDef, Script, CommandOptions, LiveHow } from './db.ts';
-import { normalizeOptions } from './db.ts';
+import { normalizeOptions, canSchedule } from './db.ts';
 import { computeSpecHash, keptVersions } from './db.ts';
 import { checkBase, devLabel, type CurrentVersion } from './base.ts';
 import { validateScript, describeServices, describeRequires, missingRequires, parseEnv } from './runner.ts';
@@ -87,7 +87,7 @@ export function specSummary(c: CommandRow): string {
     `**范围**：${c.scopeType === 'p2p' ? '私聊（只有创建人）' : '本群'}`,
     `**参数**：${sanitizeMarkdown(params, 300)}`,
     ...(cfg.length ? [`**配置项**：${sanitizeMarkdown(cfg.map(desc).join('、'), 300)}（生效后由创建人或管理员在网站上设置，每次执行自动带上）`] : []),
-    `**选项**：${c.options.confirm ? '<font color="red">执行前需要确认</font>' : '直接执行'}；${c.options.schedulable ? '允许定时执行' : '不允许定时执行'}`,
+    `**选项**：${c.options.confirm ? '<font color="red">执行前需要确认</font>' : '直接执行'}`,
     `**运行方式**：${how}`,
     ...(s.secrets?.length ? [`**密钥**：${sanitizeMarkdown(describeSecrets(c), 400)}`] : []),
     ...(s.interpreter ? [`**解释器**：${sanitizeMarkdown(s.interpreter, 200)}`] : []),
@@ -113,7 +113,7 @@ export function codePanels(c: CommandRow): unknown[] {
 function changePanels(c: CommandRow, prev: CommandRow): unknown[] {
   const changed: string[] = [];
   if (JSON.stringify(prev.params) !== JSON.stringify(c.params)) changed.push('参数');
-  if (JSON.stringify(prev.options) !== JSON.stringify(c.options)) changed.push('选项');
+  if (prev.options.confirm !== c.options.confirm) changed.push('选项');
   if (prev.description !== c.description) changed.push('说明');
   const { code: _a, ...prevRun } = prev.script; const { code: _b, ...nextRun } = c.script;
   if (JSON.stringify(prevRun) !== JSON.stringify(nextRun)) changed.push('运行方式（联网、服务、超时、密钥、解释器、执行位置）');
@@ -365,11 +365,10 @@ export class Flow {
     if (prev && this.store.nameInProgress(d.chatId, line, supersedes)) throw new AmberError('name_taken', `「${d.name}」已有一个版本在认领或审核中，请等它结束（或在认领卡上丢弃）后再提交`);
     // A brand-new app: one in progress per name here at a time.
     if (!prev && this.store.nameDraftInProgress(d.chatId, d.name, supersedes)) throw new AmberError('name_taken', `「${d.name}」已有一个版本在认领或审核中，请等它结束（或在认领卡上丢弃）后再提交`);
-    if ((d as any).sideEffect !== undefined) throw new AmberError('bad_options', '已不区分读写：请用 options.confirm（执行前确认）/ options.schedulable（允许定时）');
-    // D47: read-only data commands are usually wanted on a schedule, so a draft that does not say
-    // otherwise is schedulable. It is still shown on the claim card and reviewed like any option.
-    const rawOptions = (d.options ?? {}) as Record<string, unknown>;
-    const options = normalizeOptions({ ...rawOptions, schedulable: rawOptions.schedulable === undefined ? true : rawOptions.schedulable });
+    if ((d as any).sideEffect !== undefined) throw new AmberError('bad_options', '已不区分读写：请用 options.confirm（执行前确认）');
+    // Older agents still send options.schedulable: ignored, `confirm` alone decides (canSchedule).
+    const confirm = normalizeOptions(d.options).confirm;
+    const options = { confirm, schedulable: canSchedule({ confirm }) };
     let expectedClaimer: string | undefined;
     if (d.chatType === 'p2p') {
       if (!claimerId) throw new AmberError('claimer_required', '私聊草稿需要指定认领人（email）');
@@ -690,7 +689,7 @@ export class Flow {
       const v = key.startsWith('d') ? this.devs(c).find(x => x.no === n)?.v : this.lives(c).find(x => x.n === n)?.v;
       if (!v) throw new AmberError('not_found', `${key.startsWith('d') ? devLabel(n) : `V${n}`} 已经不在了`);
       const { code, ...run } = v.script;
-      return [Buffer.from(code), Buffer.from(JSON.stringify({ 说明: v.description, 参数: v.params, 选项: v.options, 运行方式: run }, null, 2))];
+      return [Buffer.from(code), Buffer.from(JSON.stringify({ 说明: v.description, 参数: v.params, 选项: { confirm: v.options.confirm }, 运行方式: run }, null, 2))];
     };
     const a = files(from), b = files(to);
     return { files: ['代码', '设置'].map((f, i) => { const d = diffFile(f + '.txt', a[i], b[i]); return d && { ...d, path: f }; }).filter(f => f !== undefined) };
