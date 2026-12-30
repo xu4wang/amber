@@ -1145,6 +1145,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
     };
   }));
   for (const g of found) if (g) groups.push(g);
+  groups.sort((a, b) => a.name.localeCompare(b.name, 'zh', { numeric: true }) || a.chatId.localeCompare(b.chatId));   // as pages are
   // 报表中心: the pages moved there that this person may open (admins see all of them, to manage).
   const centerFiled = inCenter;
   const centerPages = [];

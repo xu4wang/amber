@@ -44,3 +44,21 @@ test('分享给我的: pages shared from a private chat are listed for the peopl
     assert.deepEqual((await see(carolC)).shared, [], 'taken off the list: gone');
   } finally { await env.close?.(); }
 });
+
+test('我的群聊: groups are listed by name, as pages are', async () => {
+  const env = await makeEnv();
+  const { fake, bob } = env;
+  const web = `http://127.0.0.1:${env.webPort}`;
+  try {
+    for (const [chatId, name] of [['oc_g1', 'KMate'], ['oc_g2', '风控10群'], ['oc_g3', '风控2群'], ['oc_g4', '1号群']] as const) {
+      fake.chats.set(chatId, { mode: 'group', name, members: new Set(['BOT', bob.unionId]) });
+      await env.api('POST', '/v1/pages', { chatId, chatType: 'group', user: bob.email, label: 'TestBot', name: 'p-' + chatId.slice(3), files: [file('index.html', '<h1>x</h1>'), file('amber.json', '{}')] });
+      const c = fake.sent.at(-1)!;
+      await env.click(bob, c.id, button(c.card, 'pg_ok')!);
+    }
+    await env.dm(bob, '登录');
+    const cookie = (await fetch(urlButton(fake.sent.at(-1)!.card)!, { redirect: 'manual' })).headers.get('set-cookie')!.split(';')[0];
+    const o = await (await fetch(`${web}/web/api/overview`, { headers: { cookie } })).json() as any;
+    assert.deepEqual(o.groups.map((g: any) => g.name), ['1号群', '风控2群', '风控10群', 'KMate']);
+  } finally { await env.close?.(); }
+});
