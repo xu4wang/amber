@@ -74,20 +74,22 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 .edge-drag, .edge-drag * { cursor: col-resize !important; user-select: none; } .edge-drag iframe { pointer-events: none; }
 #tree { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 10px 8px 24px; }
 #pane { overflow: auto; padding: 24px 32px 48px; }
-/* Open reports: over the pane, hidden rather than removed while something else is shown, so each keeps its data, filters and size. */
-#tree { grid-area: 1 / 1; } #pane, #views { grid-area: 1 / 2; min-width: 0; }
-#views { visibility: hidden; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
-#app.viewing #views { visibility: visible; } #app.viewing #pane { visibility: hidden; }
+/* The right side: the open tabs, and below them the pane, or a report over it. A report not shown is hidden rather than removed, so it keeps its data, filters and size. */
+#tree { grid-area: 1 / 1; } #views { grid-area: 1 / 2; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+#stage { flex: 1; position: relative; min-height: 0; } #pane { position: absolute; inset: 0; }
+#app.viewing #pane { visibility: hidden; }
+#app:not(.viewing) .pg-view-head > :not(#pg-tabs), #app:not(.tabbed) .pg-view-head { display: none; }
 /* Like a browser's: a shaded bar, each report a tab of its own, the open one joined to the report below it. */
 #pg-tabs { display: flex; flex: 1; min-width: 0; align-self: stretch; align-items: flex-end; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 #pg-tabs::-webkit-scrollbar { display: none; }
 .pg-tab { display: flex; align-items: center; flex: 0 1 240px; min-width: 120px; max-width: 240px; height: 38px; border: 1px solid var(--tab-line); border-bottom: 0; border-radius: 8px 8px 0 0; background: var(--tab); color: var(--body-ink); }
 .pg-tab:hover { background: var(--panel); }
 .pg-tab.on { height: 42px; background: var(--panel); border-top: 3px solid var(--accent); color: var(--ink); font-weight: 700; }
+#app:not(.viewing) .pg-tab.on { background: var(--page); }
 .pg-tab button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; height: 100%; min-height: 0; letter-spacing: 0; text-transform: none; }
-.pg-tab .t { flex: 1; min-width: 0; padding-left: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-tab .kind { flex: none; margin-left: 12px; }
+.pg-tab .t { flex: 1; min-width: 0; padding-left: 6px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pg-tab .x { flex: none; width: 30px; font-size: 17px; line-height: 1; opacity: .65; } .pg-tab .x:hover { opacity: 1; color: var(--warn); }
-#pg-frames { flex: 1; position: relative; min-height: 0; }
 .pg-view-head { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .pg-view-head .back { margin: 0; }
 .pg-view-head .btn:not(.back) { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 14px; font-size: 13px; letter-spacing: 0; text-transform: none; }
@@ -190,13 +192,12 @@ ul.paths li { padding: 1px 0; word-break: break-all; }
 /* narrow screens: list first, then detail */
 @media (max-width: 860px) {
   #app.split { grid-template-columns: 1fr; }
-  #app.split #pane { display: none; padding: 16px; }
-  #pane, #views { grid-area: 1 / 1; }
+  #app.split #pane { padding: 16px; }
+  #views { grid-area: 1 / 1; } #app.split:not(.detail) #views { visibility: hidden; }
   /* The open reports on a row of their own: beside the buttons there is no room for a name. */
   .pg-view-head { flex-wrap: wrap; } .pg-view-head .back { margin-right: auto; } #pg-tabs { order: 9; flex: 1 0 100%; }
   #tree-edge { display: none; }
   #app.split.detail #tree { display: none; }
-  #app.split.detail #pane { display: block; }
   #tree { border-right: none; }
   .back { display: inline-block; margin-bottom: 12px; }
   header .who span.name { display: none; }
@@ -1086,12 +1087,15 @@ function markSelected() {
 function select(key, push = true) {
   const it = ITEMS.get(key);
   if (!it) return welcome();
+  const from = SEL;
+  if (from !== key) leaveTab();
   SEL = key;
   markSelected();
   if (push) history.replaceState(null, '', '#' + encodeURIComponent(key));
   app.classList.add('detail');
   if (it.kind !== 'page') app.classList.remove('viewing');
-  if (it.kind === 'cmd') cmdPane(key, it);
+  if (it.kind !== 'page' && it.kind !== 'cmd') noTab();
+  if (it.kind === 'cmd') { showTab(it, 'app'); cmdPane(key, it); if (from !== key) backToTab(TAB); }
   else if (it.kind === 'sch') schPane(it);
   else if (it.kind === 'exe') exePane(it);
   else if (it.kind === 'app') appPane(it);
@@ -1113,7 +1117,9 @@ function select(key, push = true) {
 const backBtn = `<button class="back btn small" data-back="1">${tr`← 返回列表`}</button>`;
 
 function welcome() {
+  leaveTab();
   SEL = null;
+  noTab();
   app.classList.remove('viewing');
   markSelected();
   app.classList.remove('detail');
@@ -1189,8 +1195,21 @@ function cmdPane(key, { c, scope }) {
     ${!c.canRun ? '' : `<div class="result-area"><div class="res-head">${tr`<b>执行结果</b>`} <span class="note" id="last-at"></span></div>
     <div class="output wait" id="out">${last ? '' : tr`还没有执行过。`}</div></div>`}`;
   if (c.canRun && c.larkUser) loadLarkAuth();
-  if (c.canRun) { if (last) showOutput(document.getElementById('out'), last.r, last.meta); else loadLast(key, c, scope); }
+  if (RUNNING.has(key)) runningNow(pane.querySelector('[data-do=run]'));
+  else if (c.canRun) { if (last) showOutput(document.getElementById('out'), last.r, last.meta); else loadLast(key, c, scope); }
   if (!c.canRun) loadSource();
+}
+
+// Being run: the button waits, also when the app was left and opened again meanwhile.
+function runningNow(btn) {
+  const out = document.getElementById('out');
+  out.className = 'output wait';
+  out.dataset.busy = '1';
+  document.getElementById('last-at').textContent = '';
+  out.textContent = tr`执行中……`;
+  btn.dataset.text = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = tr`执行中……`;
 }
 
 // Opened, not run here yet: what this person got from it last time.
@@ -1611,45 +1630,73 @@ async function auditPane(more = false) {
   document.getElementById('audit-more')?.addEventListener('click', () => auditPane(true));
 }
 
-// The reports open on the right, one tab each: { id, part, title, url, version, used, frame }. A tab's frame is made when it is
-// first shown and then kept, so going back to it asks for nothing again. Refreshing the website keeps the tabs (this browser tab only).
-const TABS = [], MAX_TABS = 10;
+// What is open on the right, one tab each: a report { id, part: 'view' or 'dev', url, version, frame } or an app { id, part: 'app' },
+// with { key, title, used }. A report's frame is made when it is first shown and then kept, so going back to it asks for nothing
+// again. An app is drawn again from what was typed (TYPED), its last result (LAST) and where it was left (`left`).
+// Refreshing the website keeps the tabs (this browser tab only).
+const TABS = [], MAX_TABS = 10, RUNNING = new Set();   // RUNNING: keys of the apps being run from here
 let TAB = null;
-const tabKey = t => [...ITEMS].find(([k, x]) => k === t.key && x.kind === 'page' && x.pg.id === t.id)?.[0] ?? [...ITEMS].find(([, x]) => x.kind === 'page' && x.pg.id === t.id)?.[0];
+const tabKey = t => {
+  const all = [...ITEMS], is = t.part === 'app' ? x => x.kind === 'cmd' && x.c.id === t.id : x => x.kind === 'page' && x.pg.id === t.id;
+  return (all.find(([k, x]) => k === t.key && is(x)) ?? all.find(([, x]) => is(x))
+    ?? (t.part === 'app' ? all.find(([, x]) => x.kind === 'cmd' && !x.c.dev && x.c.name === t.title && x.scope === t.scope) : undefined))?.[0];   // a new version of it is live
+};
 const keepTabs = () => { try { sessionStorage.setItem('amber-tabs', JSON.stringify(TABS.map(({ id, part, key }) => ({ id, part, key })))); } catch {} };
 const dropTab = t => { t.frame?.remove(); TABS.splice(TABS.indexOf(t), 1); if (TAB === t) TAB = null; };
-function showTab(pg, part) {
-  let t = TABS.find(x => x.id === pg.id && x.part === part);
+function showTab({ pg, c, scope }, part) {
+  const { id } = pg || c;
+  let t = TABS.find(x => x.id === id && x.part === part);
   if (!t) {
-    if (TABS.length >= MAX_TABS) { const old = TABS.reduce((a, b) => (b.used || 0) < (a.used || 0) ? b : a); toast(tr`最多同时打开 ${MAX_TABS} 张报表，已关闭「${old.title}」`); dropTab(old); }
-    TABS.push(t = { id: pg.id, part });
+    if (TABS.length >= MAX_TABS) { const old = TABS.reduce((a, b) => (b.used || 0) < (a.used || 0) ? b : a); toast(tr`最多同时打开 ${MAX_TABS} 个标签，已关闭「${old.title}」`); dropTab(old); }
+    TABS.push(t = { id, part });
   }
-  Object.assign(t, { key: SEL, title: pg.title, url: pg.url + (part === 'dev' ? 'dev/' : ''), used: Date.now() });
-  if (!t.frame) {
-    t.frame = document.createElement('iframe');
-    t.frame.className = 'pg-view';
-    t.frame.src = t.url;
-    document.getElementById('pg-frames').appendChild(t.frame);
-  } else if (part === 'view' && t.version !== pg.version && t.version !== undefined) t.frame.src = t.url;   // published or rolled back since
-  t.version = pg.version;
-  t.frame.title = pg.title;
+  Object.assign(t, { key: SEL, used: Date.now() }, c ? { title: c.name, dev: !!c.dev, scope } : { title: pg.title, dev: part === 'dev', url: pg.url + (part === 'dev' ? 'dev/' : '') });
+  if (pg) {
+    if (!t.frame) {
+      t.frame = document.createElement('iframe');
+      t.frame.className = 'pg-view';
+      t.frame.src = t.url;
+      document.getElementById('pg-frames').appendChild(t.frame);
+    } else if (part === 'view' && t.version !== pg.version && t.version !== undefined) t.frame.src = t.url;   // published or rolled back since
+    t.version = pg.version;
+    t.frame.title = pg.title;
+  }
   TAB = t;
   drawTabs();
 }
+function noTab() { TAB = null; drawTabs(); }
+// An app left for something else: which of its own tabs was open, the time typed for a schedule, and how far down.
+function leaveTab() {
+  if (TAB?.part !== 'app' || TAB.key !== SEL) return;
+  const pane = document.getElementById('pane'), f = pane.querySelector('form[data-form=sch]');
+  TAB.left = { tab: pane.querySelector('[data-tab].on')?.dataset.tab, at: f?.querySelector('[name=__at]')?.value, tz: f?.querySelector('[name=__tz]')?.value, top: pane.scrollTop };
+}
+function backToTab(t) {
+  const pane = document.getElementById('pane'), l = t.left;
+  if (!l) { pane.scrollTop = 0; return; }
+  for (const k of ['at', 'tz']) { const i = pane.querySelector(`[name=__${k}]`); if (i && l[k]) i.value = l[k]; }
+  if (l.tab) pane.querySelector(`[data-tab="${l.tab}"]:not(.on)`)?.click();
+  pane.scrollTop = l.top;
+}
 function drawTabs() {
   const box = document.getElementById('pg-tabs');
-  box.innerHTML = TABS.map((t, i) => { const name = t.title + (t.part === 'dev' ? tr`（开发版）` : ''); return `<div class="pg-tab${t === TAB ? ' on' : ''}"><button type="button" class="t" role="tab" aria-selected="${t === TAB}" data-tab-open="${i}" title="${esc(name)}">${esc(name)}</button><button type="button" class="x" data-tab-close="${i}" title="${tr`关闭`}" aria-label="${tr`关闭`}">×</button></div>`; }).join('');
+  app.classList.toggle('tabbed', TABS.length > 0);
+  box.innerHTML = TABS.map((t, i) => { const name = t.title + (t.dev ? tr`（开发版）` : ''); return `<div class="pg-tab${t === TAB ? ' on' : ''}">${kindIcon(t.part === 'app' ? 'app' : 'page')}<button type="button" class="t" role="tab" aria-selected="${t === TAB}" data-tab-open="${i}" title="${esc(name)}">${esc(name)}</button><button type="button" class="x" data-tab-close="${i}" title="${tr`关闭`}" aria-label="${tr`关闭`}">×</button></div>`; }).join('');
   for (const t of TABS) t.frame?.classList.toggle('on', t === TAB);
-  document.getElementById('pg-tab-new').href = TAB ? TAB.url : '#';
+  document.getElementById('pg-tab-new').href = TAB?.url || '#';
   box.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   keepTabs();
 }
-// After the list is read again: names may have changed, and a page deleted or no longer shared has no tab.
+// After the list is read again: names may have changed, and what was deleted or is no longer shared has no tab.
 function syncTabs() {
-  for (const t of [...TABS]) { const k = tabKey(t); if (k) { t.key = k; t.title = ITEMS.get(k).pg.title; } else dropTab(t); }
+  for (const t of [...TABS]) {
+    const k = tabKey(t), x = ITEMS.get(k);
+    if (!x || TABS.some(o => o !== t && o.part === t.part && x.c && o.id === x.c.id)) { dropTab(t); continue; }
+    Object.assign(t, { key: k }, x.c ? { id: x.c.id, title: x.c.name, dev: !!x.c.dev, scope: x.scope } : { title: x.pg.title, dev: t.part === 'dev' });
+  }
   drawTabs();
 }
-function openTab(t) { PGSEC = t.part; select(tabKey(t)); }
+function openTab(t) { const k = tabKey(t); if (t.part !== 'app') PGSEC = t.part; select(k, !k?.startsWith('dev:')); }
 function closeTab(t) {
   const i = TABS.indexOf(t), was = t === TAB;
   dropTab(t);
@@ -1658,15 +1705,15 @@ function closeTab(t) {
   if (was) { history.replaceState(null, '', '#'); welcome(); }
 }
 function viewsBox(box) {
-  box.innerHTML = `<div class="pg-view-head">${backBtn}<div id="pg-tabs" role="tablist"></div><button type="button" class="btn" id="pg-tab-reload">${tr`刷新`}</button><a class="btn" id="pg-tab-new" target="_blank" rel="noopener">${tr`新标签页打开`} ↗</a></div><div id="pg-frames"></div>`;
+  box.innerHTML = `<div class="pg-view-head">${backBtn}<div id="pg-tabs" role="tablist"></div><button type="button" class="btn" id="pg-tab-reload">${tr`刷新`}</button><a class="btn" id="pg-tab-new" target="_blank" rel="noopener">${tr`新标签页打开`} ↗</a></div><div id="stage"><section id="pane"></section><div id="pg-frames"></div></div>`;
   box.addEventListener('click', ev => {
     const o = ev.target.closest('[data-tab-open]'), x = ev.target.closest('[data-tab-close]');
     if (o) openTab(TABS[o.dataset.tabOpen]);
     else if (x) closeTab(TABS[x.dataset.tabClose]);
-    else if (ev.target.closest('#pg-tab-reload') && TAB) TAB.frame.src = TAB.url;
+    else if (ev.target.closest('#pg-tab-reload') && TAB?.frame) TAB.frame.src = TAB.url;
   });
   box.addEventListener('auxclick', ev => { const o = ev.target.closest('.pg-tab [data-tab-open]'); if (o && ev.button === 1) { ev.preventDefault(); closeTab(TABS[o.dataset.tabOpen]); } });
-  try { for (const { id, part, key } of JSON.parse(sessionStorage.getItem('amber-tabs') || '[]')) if (part === 'view' || part === 'dev') TABS.push({ id, part, key }); } catch {}
+  try { for (const { id, part, key } of JSON.parse(sessionStorage.getItem('amber-tabs') || '[]')) if (['view', 'dev', 'app'].includes(part)) TABS.push({ id, part, key }); } catch {}
 }
 
 // A page app, one part at a time as picked from its ⋮ menu (opening it is a click on its row):
@@ -1676,7 +1723,8 @@ function pagePane({ pg, scope }, part = 'info') {
   const pane = document.getElementById('pane');
   app.classList.toggle('viewing', part === 'view' || part === 'dev');
   // Clicking a page opens it here, on the right (the page's own shell, framed by the website).
-  if (part === 'view' || part === 'dev') { pane.innerHTML = ''; return showTab(pg, part); }
+  if (part === 'view' || part === 'dev') { pane.innerHTML = ''; return showTab({ pg }, part); }
+  noTab();
   const ACC = { owner: tr`仅我`, group: tr`群里所有人`, members: tr`指定的群成员`, people: tr`指定的人` };
   const ACC_DESC = { owner: tr`只有你自己能打开`, group: tr`这个群里的人都能打开`, people: tr`公司里你选的人能打开` };
   const envApps = pg.apps.filter(a => a.env && !a.secrets);
@@ -2593,16 +2641,12 @@ document.addEventListener('click', async ev => {
       return;
     }
     delete doBtn.dataset.armed;
-    const text = doBtn.textContent;
-    doBtn.disabled = true;
-    doBtn.textContent = doBtn.dataset.do === 'run' ? tr`执行中……` : tr`创建中……`;
+    const text = doBtn.textContent, run = doBtn.dataset.do === 'run';
+    if (!run) { doBtn.disabled = true; doBtn.textContent = tr`创建中……`; }
     try {
-      if (doBtn.dataset.do === 'run') {
-        const out = document.getElementById('out');
-        out.className = 'output wait';
-        out.dataset.busy = '1';
-        document.getElementById('last-at').textContent = '';
-        out.textContent = tr`执行中……`;
+      if (run) {
+        RUNNING.add(key);
+        runningNow(doBtn);
         const t0 = Date.now();
         let r = await post('/web/api/run', { scope, commandId: c.id, args: formArgs(form), confirm: c.options.confirm });
         // A long run comes back as a job: ask for it every few seconds until it ends.
@@ -2614,6 +2658,7 @@ document.addEventListener('click', async ev => {
         }
         const meta = r.ok ? tr`${c.dev ? tr`【开发版】` : ''}以你的身份执行 · ${(r.elapsedMs / 1000).toFixed(1)} 秒 · run ${esc(r.runId)} · ${fmtTime(Date.now())}` : '';
         LAST.set(key, { r, meta });
+        RUNNING.delete(key);
         if (SEL === key) showOutput(document.getElementById('out'), r, meta);
         await refreshRuns();
         const keepSel = SEL;
@@ -2624,12 +2669,16 @@ document.addEventListener('click', async ev => {
         const r = await post('/web/api/schedules', { scope, commandId: c.id, args: formArgs(form), at: form.querySelector('[name=__at]').value, tz: form.querySelector('[name=__tz]').value });
         msg.style.color = r.ok ? 'var(--ok)' : 'var(--warn)';
         msg.textContent = r.ok ? tr`✅ 已创建定时任务 ${r.scheduleId}：${say(r.rule)}，首次运行 ${say(r.next)}` : '❌ ' + (r.message || r.error);
-        if (r.ok) { await reload(null); SEL = key; markSelected(); }
+        if (r.ok) await reload(null);
       }
     } catch (e) {
-      const out = document.getElementById('out');
+      const out = SEL === key && document.getElementById('out');
       if (out) { out.className = 'output err'; out.textContent = '❌ ' + e.message; }
     }
+    if (run) RUNNING.delete(key);
+    // Left and opened again meanwhile: the button there now is another one.
+    const now = run && !doBtn.isConnected && SEL === key ? document.querySelector('#pane [data-do=run]') : null;
+    if (now?.dataset.text) { now.disabled = false; now.textContent = now.dataset.text; }
     doBtn.disabled = false;
     doBtn.textContent = text;
     return;
@@ -2854,7 +2903,7 @@ async function main() {
   whoEl.innerHTML = `<span class="name">${esc(me.name)}</span><button id="logout">${tr`退出`}</button>`;
   document.getElementById('logout').onclick = async () => { await post('/web/api/logout', {}).catch(() => {}); loginView(); };
   app.className = 'split';
-  app.innerHTML = '<nav id="tree"></nav><section id="pane"></section><section id="views"></section><div id="tree-edge"></div>';
+  app.innerHTML = '<nav id="tree"></nav><section id="views"></section><div id="tree-edge"></div>';
   viewsBox(document.getElementById('views'));
   treeEdge(document.getElementById('tree-edge'));
   loadMsgs();

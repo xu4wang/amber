@@ -269,7 +269,7 @@
  "新标签页打开": "Open in new tab",
  "刷新": "Refresh",
  "（开发版）": " (draft)",
- "最多同时打开 {0} 张报表，已关闭「{1}」": "At most {0} reports can be open at once; closed \"{1}\"",
+ "最多同时打开 {0} 个标签，已关闭「{1}」": "At most {0} tabs can be open at once; closed \"{1}\"",
  "仅我": "Only me",
  "群里所有人": "Everyone in the group",
  "指定的群成员": "Chosen group members",
