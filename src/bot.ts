@@ -140,6 +140,9 @@ export class AmberBot {
     });
     if (cfg.pageRequests?.required) this.pages.requestUrl = requestFormUrl(cfg.pageRequests.formId);
     this.trash = new TrashService(store, { isAdmin: deps.isAdmin, isMember: deps.isMember, pages: this.pages });
+    deps.notifyAdmins = async card => {
+      for (const u of this.adminUnionIds) await this.flow.send({ unionId: u }, card).catch(e => log('admin notice failed', e?.message));
+    };
     this.scheduler = new Scheduler(store, deps);
     this.agent.scheduler = this.scheduler;
     this.flow.isListed = c => !!this.apps.appOfOriginal(c);

@@ -542,7 +542,7 @@ export function rebindCard(o: { scheduleId: string; name: string; ruleText: stri
       { tag: 'column', width: 'auto', elements: [btn('删除定时任务', { a: 'sch_drop', s: o.scheduleId })] },
     ] });
   } else {
-    els.push({ tag: 'markdown', content: '<font color="red">新版本不允许定时执行，这个定时任务无法继续。</font>' });
+    els.push({ tag: 'markdown', content: '<font color="red">新版本执行前需要确认，不能定时，这个定时任务无法继续。</font>' });
     els.push(btn('删除定时任务', { a: 'sch_drop', s: o.scheduleId }));
   }
   return shell(`Amber · 应用已更新：${o.name}`, 'orange', els);

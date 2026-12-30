@@ -700,7 +700,6 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
         }
         if (url.pathname === '/web/api/schedules') {
           const t = await target(store, deps, who.unionId, String(body.scope ?? ''), String(body.commandId ?? ''));
-          if (t.cmd.options.confirm && body.confirm !== true) throw new AmberError('needs_confirm', '这个应用需要确认后才能定时');
           const args: Record<string, string> = {};
           for (const [k, v] of Object.entries(body.args ?? {})) if (v !== null && v !== undefined && String(v) !== '') args[k] = String(v).slice(0, 2000);
           const { parseRule } = await import('./schedule-rule.ts');
@@ -1083,7 +1082,7 @@ function schView(store: Store, s: ScheduleRow, viewer?: string, isAdmin?: (u: st
     commandId: s.commandId,
     id: s.id, command: store.getCommand(s.commandId)?.name ?? s.commandId, rule: describeRule(s.rule), status: s.status, pauseReason: s.pauseReason,
     next: s.status === 'active' ? formatAt(s.nextRunAt, s.rule.tz) : null, last: s.lastRunAt ? `${formatAt(s.lastRunAt, s.rule.tz)} ${LAST[s.lastStatus ?? ''] ?? ''}` : null,
-    args: s.args,
+    args: s.args, thread: s.inThread,
   };
 }
 

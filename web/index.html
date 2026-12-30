@@ -1102,7 +1102,7 @@ function welcome() {
   const n = DATA.p2p.commands.length + DATA.global.length + DATA.groups.reduce((a, g) => a + g.commands.length, 0);
   document.getElementById('pane').innerHTML = `<div class="welcome"><h2>${tr`选择左侧的一个应用`}</h2>
     <p>${tr`你一共可以使用 ${n} 个应用。选中后在这里填参数、以你本人的身份执行，结果显示在下方，和在飞书里看到的是同一份内容。`}</p>
-    <p>${tr`需要确认的应用要点两次按钮；允许定时的应用可以在「定时」页创建定时任务。`}</p></div>`;
+    <p>${tr`需要确认的应用要点两次按钮；其他应用可以在「定时」页创建定时任务。`}</p></div>`;
 }
 
 const TYPED = new Map();   // item key -> what was typed in its parameters
@@ -1143,7 +1143,7 @@ function cmdPane(key, { c, scope }) {
   const remind = (text, op, label) => `<div class="remind"><span>${text}</span>${op ? `<button type="button" class="btn small" data-app-op="${op}">${label}</button>` : ''}</div>`;
   pane.innerHTML = `${backBtn}
     <div class="pane-head"><h1>${esc(c.name)}</h1>
-      ${c.global ? `<span class="chip accent">${tr`全局`}</span>` : ''}${c.options.confirm ? `<span class="chip warn">${tr`执行前需确认`}</span>` : ''}${c.options.schedulable ? `<span class="chip">${tr`可定时`}</span>` : ''}${c.listing ? `<span class="chip">${tr`上架审核中`}</span>` : ''}</div>
+      ${c.global ? `<span class="chip accent">${tr`全局`}</span>` : ''}${c.options.confirm ? `<span class="chip warn">${tr`执行前需确认`}</span>` : ''}${c.listing ? `<span class="chip">${tr`上架审核中`}</span>` : ''}</div>
     <div class="desc app-desc">${esc(c.description || '')}</div>
     ${appVerBar(c)}
     ${c.orphan ? remind(tr`创建人已不在群里，现在没人能执行它。`, 'transfer', tr`转交应用`) : c.canRun ? '' : remind(tr`这是别人的应用：管理员可以查看和管理，不能执行。`)}
@@ -1157,13 +1157,14 @@ function cmdPane(key, { c, scope }) {
         ${c.options.confirm ? `<p class="note" style="color:var(--warn)">${tr`⚠️ 执行前需要确认：请核对参数，按钮要点两次。`}</p>` : ''}
         <div class="actions"><button class="btn ${c.options.confirm ? 'danger' : 'primary'}" data-do="run"${miss.length ? ' disabled' : ''}>${c.options.confirm ? tr`确认执行` : tr`执行`}</button>
           <span class="note">${tr`以你本人的身份执行`}</span></div></form>
-      ${c.options.schedulable ? `<form data-form="sch" style="display:none">${paramInputs(c, key)}
+      ${!c.options.confirm ? `<form data-form="sch" style="display:none">${paramInputs(c, key)}
         <div class="params"><label>${tr`时间 *`}<input name="__at" placeholder="${tr`例如：工作日 09:00`}"></label>
           <label>${tr`时区`}<select name="__tz">${(DATA.timezones || []).map(z => `<option value="${esc(z.tz)}">${esc(say(z.label))}</option>`).join('')}</select></label></div>
         <p class="note">${tr`常用写法（点一下填入）：${AT_EXAMPLES().map(x => `<button type="button" class="chip ex" data-ex="${esc(x)}">${esc(x)}</button>`).join(' ')}<br>分钟间隔只能是 5、10、15、20、30。`}</p>
         <p class="note">${scope.startsWith('group:') ? tr`每次都以你的身份自动执行，结果发到这个群，没有输出时不发。` : tr`每次都以你的身份自动执行，结果发到你和 Amber 的私聊，没有输出时不发。`}</p>
-        <div class="actions"><button class="btn primary" data-do="sch"${miss.length ? ' disabled' : ''}>${c.options.confirm ? tr`确认并创建定时任务` : tr`创建定时任务`}</button></div>
-        <div class="sch-msg note" style="margin-top:8px"></div></form>` : `<form data-form="sch" style="display:none"><p class="note">${tr`这个应用审核时没有允许定时执行，所以不能在这里创建定时任务。<br>如需定时，请让你的 agent 提交一个打开「允许定时」的新版本（同名提交），审核通过后就能在这里创建。`}</p></form>`}
+        <p class="note" style="color:var(--accent-ink)">${tr`⚠️ 请注意：查询量大或执行久的，不要设得太频繁；会发消息或改数据的，每次都会再做一遍。`}</p>
+        <div class="actions"><button class="btn primary" data-do="sch"${miss.length ? ' disabled' : ''}>${tr`创建定时任务`}</button></div>
+        <div class="sch-msg note" style="margin-top:8px"></div></form>` : `<form data-form="sch" style="display:none"><p class="note">${tr`这个应用执行前需要本人确认，不能定时执行。<br>如需定时，请让你的 agent 提交一个去掉「执行前需要确认」的新版本（同名提交），审核通过后就能在这里创建。`}</p></form>`}
       <form data-form="code" style="display:none"><div id="src" class="note">${tr`读取中……`}</div></form>
       ${c.hasVersions ? `<form data-form="vers" style="display:none"><div id="pg-versions"><p class="note">${tr`加载中……`}</p></div></form>` : ''}`}
     </div>
@@ -1363,6 +1364,19 @@ async function loadLarkAuth() {
   if (r.pending) LARK_POLL = setTimeout(loadLarkAuth, 3000);
 }
 
+/** After 「立即运行一次」: what happened, and where the result went. */
+function ranText(status, { s, scope }) {
+  const g = DATA.groups.find(x => 'group:' + x.chatId === scope);
+  const where = !g ? tr`你和 Amber 的私聊` : s.thread ? tr`群「${g.name}」的话题里` : tr`群「${g.name}」`;
+  if (status === 'failed') return [false, tr`运行失败，详情见「最近运行」`];
+  if (status === 'server_error') return [false, tr`这次没有执行：Amber 服务端问题，稍后再试`];
+  if (/^unreachable/.test(status)) return [false, tr`这次没有执行：执行端暂时连不上，稍后再试`];
+  if (/^busy/.test(status)) return [false, tr`这次没有执行：同时运行的应用太多，稍后再试`];
+  if (status === 'delivery_failed') return [false, tr`已运行，但结果没能发到${where}，可以在「最近运行」里看`];
+  if (status === 'ok_silent') return [true, tr`✅ 已运行。这次没有输出，所以没有发消息`];
+  return [true, tr`✅ 已运行，结果发到了${where}`];
+}
+
 function schPane({ s, scope }) {
   const args = Object.entries(s.args || {}).map(([k, v]) => `${esc(k)}=${esc(v)}`).join(' ');
   document.getElementById('pane').innerHTML = `${backBtn}
@@ -1376,7 +1390,7 @@ function schPane({ s, scope }) {
       ${s.canManage ? `<div class="actions">
         ${s.status === 'active' ? `<button class="btn" data-sch="${esc(s.id)}:pause">${tr`暂停`}</button>` : `<button class="btn primary" data-sch="${esc(s.id)}:resume">${tr`恢复`}</button>`}
         ${s.mine ? `<button class="btn" data-sch="${esc(s.id)}:run">${tr`立即运行一次`}</button>` : ''}
-        <button class="btn" data-sch="${esc(s.id)}:delete">${tr`删除`}</button></div>${s.mine ? '' : `<p class="note">${tr`这是别人的定时任务：管理员可以暂停、恢复、删除，不能立即运行。`}</p>`}` : `<p class="note">${tr`只有创建人可以管理这个定时任务。`}</p>`}
+        <button class="btn" data-sch="${esc(s.id)}:delete">${tr`删除`}</button></div><p class="note" id="sch-ran"></p>${s.mine ? '' : `<p class="note">${tr`这是别人的定时任务：管理员可以暂停、恢复、删除，不能立即运行。`}</p>`}` : `<p class="note">${tr`只有创建人可以管理这个定时任务。`}</p>`}
     </div>
     <div class="output wait" id="out" style="display:none"></div>`;
 }
@@ -1390,7 +1404,7 @@ function appPane({ a }) {
     <div class="where">${tr`Amber Store · 维护人 ${esc(a.maintainer || '—')}`}${a.installs !== undefined ? tr` · 已安装 ${esc(a.installs)} 份` : ''}</div>
     <div class="desc">${esc(a.description || '')}</div>
     <div class="box">
-      <div class="field"><label>${tr`能做什么`}</label><span>${svc}${lark}${a.options && a.options.confirm ? tr`；执行前需要确认` : ''}${a.options && a.options.schedulable ? tr`；允许定时` : ''}</span></div>
+      <div class="field"><label>${tr`能做什么`}</label><span>${svc}${lark}${a.options && a.options.confirm ? tr`；执行前需要确认` : ''}</span></div>
       <div class="field"><label>${tr`执行时填`}</label><span>${a.params.length ? a.params.map(p => esc(p.label) + (p.required ? ' *' : '')).join(tr`、`) : tr`（不用填）`}</span></div>
       <div class="field"><label>${tr`配置项`}</label><span>${a.config.length ? a.config.map(p => esc(p.label) + (p.required && p.default == null ? ' *' : '')).join(tr`、`) + `<br><span class="note">${tr`装好后在「应用配置」里设置一次，以后每次执行自动带上`}</span>` : tr`（没有）`}</span></div>
       <div class="field"><label>${tr`密钥`}</label><span>${a.secrets.length ? a.secrets.map(esc).join(tr`、`) + `<br><span class="note">${tr`装好后填你自己的，只有你的这一份会用到`}</span>` : tr`（没有）`}</span></div>
@@ -2533,7 +2547,7 @@ document.addEventListener('click', async ev => {
         SEL = keepSel; markSelected();
       } else {
         const msg = form.querySelector('.sch-msg');
-        const r = await post('/web/api/schedules', { scope, commandId: c.id, args: formArgs(form), at: form.querySelector('[name=__at]').value, tz: form.querySelector('[name=__tz]').value, confirm: c.options.confirm });
+        const r = await post('/web/api/schedules', { scope, commandId: c.id, args: formArgs(form), at: form.querySelector('[name=__at]').value, tz: form.querySelector('[name=__tz]').value });
         msg.style.color = r.ok ? 'var(--ok)' : 'var(--warn)';
         msg.textContent = r.ok ? tr`✅ 已创建定时任务 ${r.scheduleId}：${say(r.rule)}，首次运行 ${say(r.next)}` : '❌ ' + (r.message || r.error);
         if (r.ok) { await reload(null); SEL = key; markSelected(); }
@@ -2610,8 +2624,12 @@ document.addEventListener('click', async ev => {
     sch.disabled = true;
     const r = await post(`/web/api/schedules/${id}/${op}`, {});
     if (!r.ok) { alert(r.message || r.error); sch.disabled = false; return; }
-    if (op === 'run') alert(r.lastStatus === 'failed' ? tr`运行失败，详情见「最近运行」` : r.lastStatus === 'server_error' ? tr`这次没有执行：Amber 服务端问题，稍后再试` : /^unreachable/.test(r.lastStatus || '') ? tr`这次没有执行：执行端暂时连不上，稍后再试` : tr`已运行，结果已发到原来的位置`);
+    const it = ITEMS.get('s:' + id);
     await reload(op === 'delete' ? null : 's:' + id);
+    if (op === 'run' && it) {
+      const el = document.getElementById('sch-ran'), [ok, text] = ranText(r.lastStatus || '', it);
+      if (el) { el.textContent = text; el.style.color = ok ? 'var(--ok)' : 'var(--warn)'; }
+    }
     if (op === 'delete') welcome();
   }
 });

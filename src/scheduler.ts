@@ -2,10 +2,10 @@
 // as that person. It is bound to the exact reviewed version (spec hash): if the command is retired
 // or changes, the schedule pauses instead of running something nobody approved for it.
 import type { Store, ScheduleRow, RequestRow, CommandRow } from './db.ts';
-import { computeSpecHash } from './db.ts';
+import { computeSpecHash, canSchedule } from './db.ts';
 import type { Caller, Block } from './engine.ts';
 import { findVisible, runCommand, validateArgs, AmberError, runParams, missingConfig, missingConfigMessage, SERVER_FAULTS } from './engine.ts';
-import { validateRule, nextRun, describeRule, formatAt } from './schedule-rule.ts';
+import { validateRule, nextRun, describeRule, formatAt, defaultTz } from './schedule-rule.ts';
 import type { Rule } from './schedule-rule.ts';
 import { scheduleResultCard, scheduleMentionedCard, errorCard, infoCard, scheduleListCard, rebindCard, closedCard } from './cards.ts';
 import type { ScheduleView } from './cards.ts';
@@ -27,6 +27,15 @@ export const UNREACHABLE_NOTIFY_MS = 30 * 60_000;
 export const UNREACHABLE_PAUSE_MS = 24 * 3600_000;
 export const UNREACHABLE_PAUSED = '执行端超过 24 小时连不上';
 export const MAX_PER_CHAT = 20;
+export const NOT_SCHEDULABLE = '执行前需要本人确认，不能定时执行';
+
+/** Once a week the admins get a list of the schedules that run more than once an hour and take this long on average
+ *  (12-30: nobody can see that when an app is reviewed). Only a list: nothing is paused. */
+export const HEAVY_MS = 30_000;
+const HEAVY_WINDOW_MS = 7 * 86400_000;
+const HEAVY_SHOWN = 20;
+const HEAVY_NEXT = 'heavy_schedules_next';
+const heavyRule = (): Rule => ({ kind: 'weekly', weekday: 1, time: '10:00', tz: defaultTz() });
 
 export const CREATOR_LEFT = '创建人已不在群里';
 /** Too many runs at once (the person's or the machine's cap, or the executor's own): the app did not run, so it is not
@@ -99,6 +108,7 @@ export class Scheduler {
 
   async tick(now = Date.now()): Promise<void> {
     this.fill();   // a limit was raised, or runs started by people ended
+    void this.checkHeavy(now).catch(e => log('heavy schedules check failed', (e as Error).message));
     for (const s of this.store.dueSchedules(now)) {
       // Advance first: a crash mid-run must not make the same slot run twice.
       const next = nextRun(s.rule, now);
@@ -117,6 +127,29 @@ export class Scheduler {
       this.dropBusyRetry(s.id);
       void this.slot(s, () => this.runOnce(s, false));
     }
+  }
+
+  /** Schedules that run more than once an hour and take long, the ones that keep running longest first. */
+  heavy(now = Date.now()): { s: ScheduleRow; every: number; avgMs: number }[] {
+    const times = this.store.scheduleRunTimes(now - HEAVY_WINDOW_MS);
+    return this.store.allSchedules().flatMap(s => {
+      const t = times.get(s.id);
+      return s.status === 'active' && s.rule.kind === 'minutely' && t && t.avgMs > HEAVY_MS ? [{ s, every: s.rule.every, avgMs: t.avgMs }] : [];
+    }).sort((a, b) => b.avgMs / b.every - a.avgMs / a.every);
+  }
+
+  private async checkHeavy(now: number): Promise<void> {
+    const due = Number(this.store.getSetting(HEAVY_NEXT) ?? 0);
+    if (due > now) return;
+    this.store.setSetting(HEAVY_NEXT, String(nextRun(heavyRule(), now)));   // first: one list a week, whatever happens below
+    if (!due) return;   // just installed: the first list comes on the next Monday
+    const list = this.heavy(now);
+    if (!list.length) return;
+    const lines = await Promise.all(list.slice(0, HEAVY_SHOWN).map(async ({ s, avgMs }) =>
+      `- **${this.store.getCommand(s.commandId)?.name ?? s.commandId}**：${describeRule(s.rule)}，平均每次 ${Math.round(avgMs / 1000)} 秒，创建人 ${(await this.deps.nameOf(s.creatorUnionId)) ?? '未知'}`));
+    if (list.length > HEAVY_SHOWN) lines.push(`- 还有 ${list.length - HEAVY_SHOWN} 个没有列出`);
+    await this.deps.notifyAdmins?.(infoCard('跑得久又频繁的定时任务', `下面 ${list.length} 个定时任务不到 1 小时跑一次，最近 7 天平均每次超过 ${HEAVY_MS / 1000} 秒，可能给数据库带来压力。请联系创建人，看能不能跑得少一些或查得少一些。\n${lines.join('\n')}\n\n只是提醒，任务没有暂停。`));
+    this.store.audit(null, 'schedule.heavy', { ids: list.map(x => x.s.id) });
   }
 
   private dropBusyRetry(id: string): void {
@@ -157,8 +190,8 @@ export class Scheduler {
       const name = cmd?.name ?? s.commandId;
       const ruleText = describeRule(s.rule);
       // The command must still be the reviewed version this schedule was confirmed for.
-      if (!cmd || cmd.status !== 'active' || cmd.specHash !== s.specHash || !cmd.options.schedulable) {
-        const why = !cmd || cmd.status !== 'active' ? '应用已下线' : !cmd.options.schedulable ? '应用不再允许定时执行' : '应用已更新为新版本，需要重新确认';
+      if (!cmd || cmd.status !== 'active' || cmd.specHash !== s.specHash || !canSchedule(cmd.options)) {
+        const why = !cmd || cmd.status !== 'active' ? '应用已下线' : !canSchedule(cmd.options) ? '应用执行前需要确认，不能定时' : '应用已更新为新版本，需要重新确认';
         this.pause(s, why);
         await this.notifyCreator(s, `定时任务已暂停：${name}`, `${why}。定时任务 ${s.id}（${ruleText}）已暂停，没有执行。如需继续，请让 agent 用新版本重新创建。`);
         return;
@@ -304,7 +337,7 @@ export class Scheduler {
   async create(o: { cmd: CommandRow; chatId: string; chatType: 'group' | 'p2p'; replyTo: string | null; inThread: boolean; creator: Caller; args: Record<string, string>; rule: unknown; requestedBy: string; via: Record<string, unknown> }): Promise<ScheduleRow> {
     const { cmd, creator } = o;
     if (cmd.status !== 'active' || computeSpecHash(cmd) !== cmd.specHash) throw new AmberError('changed', '应用未生效或与审核版本不一致');
-    if (!cmd.options.schedulable) throw new AmberError('not_schedulable', '这个应用审核时没有允许定时执行');
+    if (!canSchedule(cmd.options)) throw new AmberError('not_schedulable', `这个应用${NOT_SCHEDULABLE}`);
     findVisible(this.store, { ...creator, chatId: o.chatId, chatType: o.chatType }, cmd.id);
     if (this.store.schedulesInChat(o.chatId).length >= MAX_PER_CHAT) throw new AmberError('too_many', `这里已有 ${MAX_PER_CHAT} 个定时任务，请先删除一些`);
     const rule = validateRule(o.rule);
@@ -327,7 +360,7 @@ export class Scheduler {
   async onCommandReplaced(prev: CommandRow, next: CommandRow): Promise<void> {
     for (const s of this.store.schedulesOfCommand(prev.id)) {
       const same = next.specHash === prev.specHash;   // the very same definition, now reviewed: nothing to confirm
-      if ((next.selfApproved || same) && s.creatorUnionId === next.ownerUnionId && next.options.schedulable) {
+      if ((next.selfApproved || same) && s.creatorUnionId === next.ownerUnionId && canSchedule(next.options)) {
         try {
           this.rebind(s, next.id, { unionId: s.creatorUnionId, chatId: s.chatId, chatType: s.chatType, channel: 'schedule' }, { auto: true });
           if (same && !next.selfApproved) continue;
@@ -341,7 +374,7 @@ export class Scheduler {
       this.store.audit(null, 'schedule.pause', { id: s.id, reason: 'command_replaced', old: prev.id, new: next.id });
       this.pausedEvent(s, '应用已更新为新版本，等待确认换绑');
       try {
-        await this.deps.send({ unionId: s.creatorUnionId }, rebindCard({ scheduleId: s.id, name: next.name, ruleText: describeRule(s.rule), oldHash: prev.specHash, newId: next.id, newHash: next.specHash, stillSchedulable: next.options.schedulable }));
+        await this.deps.send({ unionId: s.creatorUnionId }, rebindCard({ scheduleId: s.id, name: next.name, ruleText: describeRule(s.rule), oldHash: prev.specHash, newId: next.id, newHash: next.specHash, stillSchedulable: canSchedule(next.options) }));
       } catch (e: any) { log('rebind card failed', s.id, e?.response?.data?.code ?? e?.message); }
     }
   }
@@ -365,7 +398,7 @@ export class Scheduler {
     // Only to a newer version of the same command (same chat and name), never to another command.
     const prev = this.store.getCommand(s.commandId);
     if (!prev || prev.chatId !== next.chatId || prev.line !== next.line) throw new AmberError('forbidden', '只能换绑到同一个应用的新版本');
-    if (!next.options.schedulable) throw new AmberError('not_schedulable', '新版本不允许定时执行');
+    if (!canSchedule(next.options)) throw new AmberError('not_schedulable', '新版本执行前需要确认，不能定时');
     // The creator must still be allowed to use it where the schedule lives.
     findVisible(this.store, { unionId: s.creatorUnionId, chatId: s.chatId, chatType: s.chatType, channel: 'schedule' }, next.id);
     this.store.rebindSchedule(s.id, next.id, next.specHash);

@@ -57,7 +57,6 @@
     "codeFile": "app.py"
   },
   "options": {
-    "confirm": false,
-    "schedulable": true
+    "confirm": false
   }
 }

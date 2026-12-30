@@ -30,9 +30,13 @@ import type { Script } from './runner.ts';
 export interface CommandOptions {
   /** Only runnable from the form card with a red confirm button; the one-line shortcut opens the form. */
   confirm: boolean;
-  /** May be run by a schedule (no person clicks anything). */
+  /** Not used any more (12-30): whether an app may be scheduled follows from `confirm`, see canSchedule. Kept because
+   *  it is part of the spec hash of every version approved so far. */
   schedulable: boolean;
 }
+
+/** A schedule runs with nobody there to confirm, so an app that asks for a confirmation cannot have one; any other can. */
+export function canSchedule(o: Pick<CommandOptions, 'confirm'>): boolean { return !o.confirm; }
 
 export function normalizeOptions(o: unknown): CommandOptions {
   const x = (o ?? {}) as Record<string, unknown>;
@@ -1257,6 +1261,12 @@ export class Store {
   getSetting(k: string): string | undefined {
     const r = this.db.prepare('SELECT v FROM settings WHERE k = ?').get(k) as { v: string } | undefined;
     return r?.v;
+  }
+
+  /** How long each schedule's runs since then took on average: schedule id → { n, avgMs }. */
+  scheduleRunTimes(since: number): Map<string, { n: number; avgMs: number }> {
+    const rows = this.db.prepare('SELECT schedule_id AS id, COUNT(*) AS n, AVG(finished_at - started_at) AS ms FROM runs WHERE schedule_id IS NOT NULL AND started_at >= ? AND finished_at IS NOT NULL GROUP BY schedule_id').all(since) as { id: string; n: number; ms: number }[];
+    return new Map(rows.map(r => [String(r.id), { n: Number(r.n), avgMs: Number(r.ms) }]));
   }
 
   // ---------- pages

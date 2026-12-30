@@ -144,7 +144,7 @@ print("```")
     "timeoutMs": 15000,
     "code": "……command_script.py 的内容……"
   },
-  "options": { "confirm": false, "schedulable": true }
+  "options": { "confirm": false }
 }
 ```
 

@@ -13,8 +13,9 @@ import type { Signer } from './identity.ts';
 import { checkPublicKey, seal, READ_INFO, type SealedBox } from './secret-box.ts';
 import { requestCard, agentReadDoneCard, runningCard, resultCard, errorCard, closedCard, person, sanitizeMarkdown, type Mentions } from './cards.ts';
 import { parseRule, validateRule, nextRun, describeRule, formatAt, defaultTz } from './schedule-rule.ts';
+import { canSchedule } from './db.ts';
 import type { Scheduler } from './scheduler.ts';
-import { MAX_PER_CHAT } from './scheduler.ts';
+import { MAX_PER_CHAT, NOT_SCHEDULABLE } from './scheduler.ts';
 
 function log(...a: unknown[]): void { console.log(new Date().toISOString(), ...a); }
 
@@ -34,6 +35,8 @@ export interface Deps {
   nameOf(unionId: string): Promise<string | undefined>;
   /** Group members a real run's result may @ (#1); undefined in private chats, without `@` in the output, or when unknown. */
   mentionsFor(chatId: string, chatType: ScopeType, blocks: Block[]): Promise<Mentions | undefined>;
+  /** Private message to every Amber admin. */
+  notifyAdmins?(card: object): Promise<void>;
   /** A group's name, for telling someone where a result came from. */
   chatName?(chatId: string): Promise<string | undefined>;
 }
@@ -131,7 +134,8 @@ export class AgentGate {
     return {
       id: c.id, name: c.name, description: c.description, global: c.global,
       params: runParams(c.params).map(p => ({ name: p.name, label: p.label, type: p.type, required: !!p.required, default: p.default, defaultFrom: p.defaultFrom, min: p.min, max: p.max, maxLength: p.maxLength, pattern: p.pattern })),
-      options: c.options,
+      // schedulable: for command lines from before 12-30, which still read it.
+      options: { ...c.options, schedulable: canSchedule(c.options) },
       // How `amber run` will behave for this command.
       run: needsPerson(c) || c.status !== 'active' ? 'confirm_card' : 'direct',
       // Not published: only its creator can run it, by hand.
@@ -179,7 +183,7 @@ export class AgentGate {
   async scheduleAdd(ctx: Ctx, name: string, args: Record<string, string>, at: string, tz?: string): Promise<object> {
     const cmd = findUsable(this.store, this.viewer(ctx), name);
     if (cmd.status !== 'active') throw new AmberError('not_active', `「${cmd.name}」还是开发版，提交审核通过后才能定时执行`);
-    if (!cmd.options.schedulable) throw new AmberError('not_schedulable', `「${cmd.name}」审核时没有允许定时执行（options.schedulable）`);
+    if (!canSchedule(cmd.options)) throw new AmberError('not_schedulable', `「${cmd.name}」${NOT_SCHEDULABLE}`);
     if (this.store.schedulesInChat(ctx.chatId).length >= MAX_PER_CHAT) throw new AmberError('too_many', `这里已有 ${MAX_PER_CHAT} 个定时任务`);
     const rule = parseRule(String(at ?? ''), tz || defaultTz());
     const cleanArgs = this.cleanArgs(args);

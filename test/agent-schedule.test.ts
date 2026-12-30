@@ -79,8 +79,8 @@ test('schedules: created by a click, run as the creator, silent when empty, paus
   try {
     const code = 'import json,sys\nm=json.load(sys.stdin)["params"].get("mode","")\nif m=="fail": sys.exit("boom")\nif m!="quiet": print("hi")';
     await activate(env, { chatId: GROUP, chatType: 'group', name: '报告', params: [{ name: 'mode', label: '模式', type: 'string' }], script: script(code), options: { schedulable: true } }, env.bob);
-    await activate(env, { chatId: GROUP, chatType: 'group', name: '不可定时', params: [], script: script('print(1)'), options: { schedulable: false } }, env.bob);
-    assert.match((await env.api('POST', '/v1/schedules', { ...ctx(env, env.bob), command: '不可定时', at: '每天 09:00' })).body.message, /没有允许定时/);
+    await activate(env, { chatId: GROUP, chatType: 'group', name: '不可定时', params: [], script: script('print(1)'), options: { confirm: true, schedulable: true } }, env.bob);
+    assert.match((await env.api('POST', '/v1/schedules', { ...ctx(env, env.bob), command: '不可定时', at: '每天 09:00' })).body.message, /执行前需要本人确认，不能定时/);
     assert.match((await env.api('POST', '/v1/schedules', { ...ctx(env, env.bob), command: '报告', at: '每 3 分钟' })).body.message, /最短 5 分钟/);
     const mk = async (mode: string) => {
       const r = await env.api('POST', '/v1/schedules', { ...ctx(env, env.bob), command: '报告', at: '每 5 分钟', args: { mode } });

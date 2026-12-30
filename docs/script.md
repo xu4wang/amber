@@ -158,7 +158,7 @@ print(r.stdout)
     {"name": "repo", "label": "仓库", "type": "string", "scope": "config"}
   ],
   "script": {"kind": "script", "lang": "python", "network": false, "timeoutMs": 60000, "code": "…"},
-  "options": {"confirm": false, "schedulable": true}
+  "options": {"confirm": false}
 }
 ```
 
@@ -170,7 +170,6 @@ print(r.stdout)
 | `"scope": "config"` | 配置项：值由创建人在网站上设置，执行人传不进来；不能用 `defaultFrom`，不要放机密 |
 | `script.kind` | 只能是 `script`；不要写 `sandbox` 字段（会被拒绝） |
 | `script.env`、`script.interpreter`、`script.secrets`、`script.network`、`script.services`、`script.larkUser`、`script.toAgent` | 见上文 |
-| `options.confirm` | 执行前必须确认，会改数据、有风险时打开 |
-| `options.schedulable` | 允许定时执行，不写时默认 `true` |
+| `options.confirm` | 执行前必须确认，会改数据、发消息、有风险时打开。打开后不能定时执行，其他应用都可以定时 |
 
 用同一个名字、在同一个群（或私聊）提交，就是已有应用的新版本。同名的上一版还停在认领卡上、没提交审核时，私聊草稿重新提交会替换它（只限同一个认领人）；群里的草稿和审核中的版本不会被替换，要先丢弃或等审核结束。提交用 `amber submit draft.json --label <bot 名>`，见[agent 接入](cli-and-skill.md)。草稿里可以写 `"folder": "财务/上账"`（或命令行加 `--folder`），新应用就放在网站上的这个目录里；已有应用的新版本留在原目录，在网站上改。

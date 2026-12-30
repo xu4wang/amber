@@ -5,7 +5,7 @@
 import { getLimits, timeoutLabel } from './limits.ts';
 import { randomUUID } from 'node:crypto';
 import type { Store, CommandRow, AppRow, ListingRow } from './db.ts';
-import { computeSpecHash } from './db.ts';
+import { computeSpecHash, canSchedule } from './db.ts';
 import type { Flow } from './flow.ts';
 import { specSummary, codePanels, reviewRuleText, reviewPassed } from './flow.ts';
 import { AmberError, SELF_USE_ONLY, visibleCommands, runParams, configParams } from './engine.ts';
@@ -309,7 +309,7 @@ export class AppStore {
     const had = new Set(configParams(c.params).map(p => p.name)), hadSec = new Set(c.script.secrets ?? []);
     return {
       ...u, diff: d === null ? null : d.text, stat: d?.stat ?? null,
-      paramsChanged: JSON.stringify(c.params) !== JSON.stringify(to.params), optionsChanged: JSON.stringify(c.options) !== JSON.stringify(to.options),
+      paramsChanged: JSON.stringify(c.params) !== JSON.stringify(to.params), optionsChanged: c.options.confirm !== to.options.confirm,
       newConfig: configParams(to.params).filter(p => !had.has(p.name)).map(p => p.label ?? p.name),
       newSecrets: (to.script.secrets ?? []).filter(n => !hadSec.has(n)),
       network: !!to.script.network, services: to.script.services ? describeServices(to.script) : '', larkUser: !!to.script.larkUser, toAgent: !!to.script.toAgent,
@@ -334,10 +334,10 @@ export class AppStore {
     const meta = this.store.getMeta(c.id);
     this.store.setMeta(next.id, { replaces: c.id, ownerOpenId: meta.ownerOpenId ?? who.openId ?? null });
     this.store.setInstall(next.id, u.appId, version);
-    // Its schedules move along when the new version may still be scheduled; otherwise they pause.
+    // Its schedules move along unless the new version asks for a confirmation; then they pause.
     for (const s of this.store.schedulesOfCommand(c.id)) {
-      if (next.options.schedulable) this.store.rebindSchedule(s.id, next.id, next.specHash);
-      else this.store.updateSchedule(s.id, { status: 'paused', pauseReason: '新版本不允许定时执行' });
+      if (canSchedule(next.options)) this.store.rebindSchedule(s.id, next.id, next.specHash);
+      else this.store.updateSchedule(s.id, { status: 'paused', pauseReason: '新版本执行前需要确认，不能定时' });
     }
     this.store.audit(who.unionId, 'app.upgrade', { appId: u.appId, from: u.from, to: version, old: c.id, new: next.id });
     return this.store.getCommand(next.id)!;
