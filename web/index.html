@@ -1364,6 +1364,19 @@ async function loadLarkAuth() {
   if (r.pending) LARK_POLL = setTimeout(loadLarkAuth, 3000);
 }
 
+/** After 「立即运行一次」: what happened, and where the result went. */
+function ranText(status, { s, scope }) {
+  const g = DATA.groups.find(x => 'group:' + x.chatId === scope);
+  const where = !g ? tr`你和 Amber 的私聊` : s.thread ? tr`群「${g.name}」的话题里` : tr`群「${g.name}」`;
+  if (status === 'failed') return [false, tr`运行失败，详情见「最近运行」`];
+  if (status === 'server_error') return [false, tr`这次没有执行：Amber 服务端问题，稍后再试`];
+  if (/^unreachable/.test(status)) return [false, tr`这次没有执行：执行端暂时连不上，稍后再试`];
+  if (/^busy/.test(status)) return [false, tr`这次没有执行：同时运行的应用太多，稍后再试`];
+  if (status === 'delivery_failed') return [false, tr`已运行，但结果没能发到${where}，可以在「最近运行」里看`];
+  if (status === 'ok_silent') return [true, tr`✅ 已运行。这次没有输出，所以没有发消息`];
+  return [true, tr`✅ 已运行，结果发到了${where}`];
+}
+
 function schPane({ s, scope }) {
   const args = Object.entries(s.args || {}).map(([k, v]) => `${esc(k)}=${esc(v)}`).join(' ');
   document.getElementById('pane').innerHTML = `${backBtn}
@@ -1377,7 +1390,7 @@ function schPane({ s, scope }) {
       ${s.canManage ? `<div class="actions">
         ${s.status === 'active' ? `<button class="btn" data-sch="${esc(s.id)}:pause">${tr`暂停`}</button>` : `<button class="btn primary" data-sch="${esc(s.id)}:resume">${tr`恢复`}</button>`}
         ${s.mine ? `<button class="btn" data-sch="${esc(s.id)}:run">${tr`立即运行一次`}</button>` : ''}
-        <button class="btn" data-sch="${esc(s.id)}:delete">${tr`删除`}</button></div>${s.mine ? '' : `<p class="note">${tr`这是别人的定时任务：管理员可以暂停、恢复、删除，不能立即运行。`}</p>`}` : `<p class="note">${tr`只有创建人可以管理这个定时任务。`}</p>`}
+        <button class="btn" data-sch="${esc(s.id)}:delete">${tr`删除`}</button></div><p class="note" id="sch-ran"></p>${s.mine ? '' : `<p class="note">${tr`这是别人的定时任务：管理员可以暂停、恢复、删除，不能立即运行。`}</p>`}` : `<p class="note">${tr`只有创建人可以管理这个定时任务。`}</p>`}
     </div>
     <div class="output wait" id="out" style="display:none"></div>`;
 }
@@ -2611,8 +2624,12 @@ document.addEventListener('click', async ev => {
     sch.disabled = true;
     const r = await post(`/web/api/schedules/${id}/${op}`, {});
     if (!r.ok) { alert(r.message || r.error); sch.disabled = false; return; }
-    if (op === 'run') alert(r.lastStatus === 'failed' ? tr`运行失败，详情见「最近运行」` : r.lastStatus === 'server_error' ? tr`这次没有执行：Amber 服务端问题，稍后再试` : /^unreachable/.test(r.lastStatus || '') ? tr`这次没有执行：执行端暂时连不上，稍后再试` : tr`已运行，结果已发到原来的位置`);
+    const it = ITEMS.get('s:' + id);
     await reload(op === 'delete' ? null : 's:' + id);
+    if (op === 'run' && it) {
+      const el = document.getElementById('sch-ran'), [ok, text] = ranText(r.lastStatus || '', it);
+      if (el) { el.textContent = text; el.style.color = ok ? 'var(--ok)' : 'var(--warn)'; }
+    }
     if (op === 'delete') welcome();
   }
 });
