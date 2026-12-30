@@ -1164,7 +1164,7 @@ function cmdPane(key, { c, scope }) {
         <p class="note">${scope.startsWith('group:') ? tr`每次都以你的身份自动执行，结果发到这个群，没有输出时不发。` : tr`每次都以你的身份自动执行，结果发到你和 Amber 的私聊，没有输出时不发。`}</p>
         <p class="note" style="color:var(--warn)">${tr`⚠️ 会发消息或改数据的应用，定时后会自动重复执行，请先确认。`}</p>
         <div class="actions"><button class="btn primary" data-do="sch"${miss.length ? ' disabled' : ''}>${tr`创建定时任务`}</button></div>
-        <div class="sch-msg note" style="margin-top:8px"></div></form>` : `<form data-form="sch" style="display:none"><p class="note">${tr`这个应用执行前需要本人确认，不能定时执行。`}</p></form>`}
+        <div class="sch-msg note" style="margin-top:8px"></div></form>` : `<form data-form="sch" style="display:none"><p class="note">${tr`这个应用执行前需要本人确认，不能定时执行。<br>如需定时，请让你的 agent 提交一个去掉「执行前需要确认」的新版本（同名提交），审核通过后就能在这里创建。`}</p></form>`}
       <form data-form="code" style="display:none"><div id="src" class="note">${tr`读取中……`}</div></form>
       ${c.hasVersions ? `<form data-form="vers" style="display:none"><div id="pg-versions"><p class="note">${tr`加载中……`}</p></div></form>` : ''}`}
     </div>
