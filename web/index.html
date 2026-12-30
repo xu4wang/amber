@@ -873,6 +873,7 @@ const LAST = new Map();   // command key -> last result shown this page session
 function scopeName(scope) {
   if (scope === 'p2p') return tr`我的私聊`;
   if (scope === 'center') return tr`报表中心`;
+  if (scope === 'shared') return tr`分享给我的`;
   if (scope === 'global') return tr`全局应用`;
   const g = DATA.groups.find(x => 'group:' + x.chatId === scope);
   return g ? tr`群：${g.name}` : scope;
@@ -981,6 +982,8 @@ function renderTree() {
       filed('center', o.center.pages.map(pg => ({ folder: pg.folder, html: pageLeaf(pg, 'center') })), o.center.dirs, o.isAdmin) || `<div class="empty-leaf">${tr`还没有报表`}</div>`);
   }
   html += folder(tr`我的私聊`, 'p2p', o.p2p.commands, o.p2p.schedules, o.p2p.pages || [], o.p2p.dirs || [], true);
+  // Pages others shared with you out of their private chats; those of groups are under the group.
+  if (o.shared && o.shared.length) html += node('shared', `${tr`分享给我的`}<span class="count">${o.shared.length}</span>`, o.shared.map(pg => pageLeaf(pg, 'shared')).join(''));
   const groupApps = o.groups.reduce((n, g) => n + g.commands.length + (g.pages || []).length, 0);
   html += node('groups', `${tr`我的群聊`}<span class="count">${groupApps}</span>`,
     o.groups.map(g => folder(g.name, 'group:' + g.chatId, g.commands, g.schedules, g.pages || [], g.dirs || [], !g.outside, g.keepDirs || [])).join('') || `<div class="empty-leaf">${tr`还没有群里的应用`}</div>`);

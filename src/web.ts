@@ -1161,6 +1161,9 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
       pages: allPages.filter(p => p.chatType === 'p2p' && p.ownerUnionId === unionId && !inCenter.has(pageFolderKey(p.id))).map(p => pageView(store, deps, p, unionId)),
       dirs: store.dirsOf(p2pDirs(unionId)),
     },
+    // Shared by name out of someone else's private chat: no group to list them under. The owner's folders there are the owner's own.
+    shared: allPages.filter(p => p.chatType === 'p2p' && p.ownerUnionId !== unionId && p.access === 'people' && p.members.includes(unionId) && !inCenter.has(pageFolderKey(p.id)))
+      .map(p => ({ ...pageView(store, deps, p, unionId), folder: '' })),
     groups,
     global: store.listActiveGlobal().map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps, deps.flow)),
     trash: await Promise.all((deps.trash?.list(unionId) ?? []).map(async t => ({ kind: t.kind, id: t.id, name: t.name, at: t.at, until: t.at + TRASH_KEEP_MS, may: deps.trash!.may(t, unionId),
