@@ -591,6 +591,7 @@ export class Store {
       WHERE channel = 'page'`);
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS runs_page ON runs(page_id, started_at)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS runs_schedule ON runs(schedule_id, started_at)');
     // Where a login link lands (a page app it was sent for); fixed server side, never taken from the URL.
     const loginCols = (this.db.prepare(`PRAGMA table_info(web_logins)`).all() as { name: string }[]).map(c => c.name);
     if (!loginCols.includes('next')) this.db.exec('ALTER TABLE web_logins ADD COLUMN next TEXT');
@@ -935,6 +936,16 @@ export class Store {
 
   setRunSchedule(runId: string, scheduleId: string): void {
     this.db.prepare('UPDATE runs SET schedule_id = ? WHERE id = ?').run(scheduleId, runId);
+  }
+
+  /** The runs of a schedule, newest first, one page of them; `status` '' for all. What a run gave is not in it. */
+  scheduleRuns(scheduleId: string, status: string, limit: number, offset: number): { id: string; status: string; error: string | null; startedAt: number; elapsedMs: number | null }[] {
+    return (this.db.prepare(`SELECT id, status, error, started_at, finished_at FROM runs WHERE schedule_id = ? AND (? = '' OR status = ?) ORDER BY started_at DESC, id LIMIT ? OFFSET ?`).all(scheduleId, status, status, limit, offset) as Record<string, unknown>[])
+      .map(r => ({ id: String(r.id), status: String(r.status), error: (r.error as string) ?? null, startedAt: Number(r.started_at), elapsedMs: r.finished_at == null ? null : Number(r.finished_at) - Number(r.started_at) }));
+  }
+  scheduleUsage(scheduleId: string): { runs: number; ok: number; failed: number; avgMs: number | null; lastAt: number | null } {
+    const r = this.db.prepare(`SELECT COUNT(*) n, SUM(status = 'ok') ok, SUM(status = 'failed') failed, AVG(CASE WHEN status = 'ok' THEN finished_at - started_at END) ms, MAX(started_at) last FROM runs WHERE schedule_id = ?`).get(scheduleId) as Record<string, unknown>;
+    return { runs: Number(r.n), ok: Number(r.ok ?? 0), failed: Number(r.failed ?? 0), avgMs: r.ms == null ? null : Math.round(Number(r.ms)), lastAt: r.last == null ? null : Number(r.last) };
   }
 
   // ---------- requests (D33)
