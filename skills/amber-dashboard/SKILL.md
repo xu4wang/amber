@@ -55,7 +55,7 @@ const detail = Amber.table('#detail', { title: '商户明细', rows: list, sort:
 | 组件 | 说明 |
 |---|---|
 | `Amber.filters(元素, 字段, onChange)` | 筛选栏。字段有 `options` 是下拉框，否则是输入框（`type: 'date'/'month'` 是日期）。返回 `{ values(), set() }` |
-| `Amber.kpis(元素, 指标)` | 指标卡组：`label`、`value`、`format`、`delta`（较上期，比例，如 0.11）、`trend`（小走势线的数值）、`icon` |
+| `Amber.kpis(元素, 指标)` | 指标卡组：`label`、`value`、`format`、`delta`（较上期，比例，如 0.11）、`trend`（小走势线的数值）、`icon`、`explain`（`{ app, args }`，卡片右上角出现「归因」按钮，写法见 docs/pages.md「归因」） |
 | `Amber.chart(元素, 配置)` | 图表。`type`：`line` 折线、`area` 面积、`bar` 柱状、`stack` 堆叠柱、`hbar` 排行条形、`pie` 环形、`combo` 柱线组合（`right` 是右轴字段）、`funnel` 漏斗、`heatmap` 热力（`x`、`y`、`value`）、`gauge` 仪表盘（`value`、`max`、`name`）、`scatter` 散点（`name` 是点的名字字段）。`data` 是行数组，`x` 是类别字段，`y` 是一个或多个数值字段，`labels` 给字段起显示名，`format`：`int`/`money`/`pct`/`short`（万/亿） |
 | `Amber.table(元素, 配置)` | 表格：点表头排序，`bar: true` 的列带条形，超过 `pageSize`（默认 10）自动分页加「跳至」 |
 

@@ -25,7 +25,8 @@
 // Anywhere: Amber.exportExcel('文件名', { columns: [{ name, label }], rows }) downloads an .xlsx file.
 // Standard report components (ECharts with the Amber theme; use these instead of other chart libraries):
 //   Amber.filters(el, [{ name, label, options | type, value }], onChange)   the filter bar
-//   Amber.kpis(el, [{ label, value, format, delta, trend, icon }])           KPI cards
+//   Amber.kpis(el, [{ label, value, format, delta, trend, icon, explain }])  KPI cards; explain: { app, args } adds a 「归因」 button
+//   Amber.explain({ title, app, args })        runs an app that says where a change came from, and shows it at the right (also for own cards)
 //   Amber.chart(el, { type, title, data, x, y, labels, format, link, option })  line/area/bar/stack/hbar/pie/combo/funnel/heatmap/gauge/scatter
 //   Amber.table(el, { title, columns: [{ name, label, format, bar }], rows, pageSize, link })  sorting, pages, 跳至
 // Titles and places: the page's creator double-clicks a card's title to change it, and drags a card onto another one to change
@@ -1262,6 +1263,17 @@
 .amber-filters label{display:flex;align-items:center;gap:8px;color:${MUTED}}
 .amber-filters select,.amber-filters input{border:1px solid ${LINE};border-radius:4px;padding:4px 8px;font:inherit;color:#1f2329;background:#fff}
 .amber-filters .go{margin-left:auto;border:0;border-radius:4px;padding:5px 16px;background:#3370ff;color:#fff;cursor:pointer;font:inherit}
+.amber-explain-btn{margin-left:auto;border:1px solid ${LINE};border-radius:4px;background:#fff;color:#3370ff;font:inherit;font-size:12px;line-height:20px;padding:0 8px;cursor:pointer}
+.amber-explain-btn:hover{background:#eaf0ff}
+.amber-explain{position:fixed;top:0;right:0;bottom:0;z-index:2147483000;width:min(440px,100vw);box-sizing:border-box;overflow:auto;background:#fff;color:#1f2329;border-left:1px solid ${LINE};box-shadow:-6px 0 24px rgba(0,0,0,.12);padding:16px 18px;font-size:13px;line-height:1.65}
+.amber-explain header{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600}
+.amber-explain header button{margin-left:auto;border:0;background:none;font-size:20px;line-height:1;color:${MUTED};cursor:pointer}
+.amber-explain h4{margin:16px 0 6px;font-size:13px}.amber-explain p{margin:6px 0}.amber-explain .m{color:${MUTED};font-size:12px}
+.amber-explain .c{background:#f5f6f8;border-radius:6px;padding:10px 12px;margin-top:12px}
+.amber-explain .bad{color:#b42318}.amber-explain ul{margin:4px 0;padding-left:18px}
+.amber-explain table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.amber-explain th,.amber-explain td{padding:6px 4px;border-bottom:1px solid ${LINE};text-align:right}.amber-explain th:first-child,.amber-explain td:first-child{text-align:left}
+.amber-explain th{color:${MUTED};font-weight:500}.amber-explain .up{color:#00b42a}.amber-explain .down{color:#f53f3f}
 .amber-table{overflow-x:auto}
 .amber-table table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
 .amber-table th,.amber-table td{padding:8px 10px;border-bottom:1px solid ${LINE};text-align:left;white-space:nowrap}
@@ -1508,7 +1520,11 @@
       }
       list.forEach((k, i) => {
         const d = k.delta == null ? '' : `<div class="d">较上期 <b class="${k.delta >= 0 ? 'up' : 'down'}">${k.delta >= 0 ? '▲' : '▼'} ${Math.abs(k.delta * 100).toFixed(1)}%</b></div>`;
-        cards[i].innerHTML = `<div class="k">${uiIcon(k.icon || 'count')}${esc(k.label)}</div><div class="v">${esc(numFmt(k.value, k.format))}</div>${d}${k.trend ? `<div class="s" data-k="${i}"></div>` : ''}`;
+        cards[i].innerHTML = `<div class="k">${uiIcon(k.icon || 'count')}${esc(k.label)}${k.explain ? '<button type="button" class="amber-explain-btn">归因</button>' : ''}</div><div class="v">${esc(numFmt(k.value, k.format))}</div>${d}${k.trend ? `<div class="s" data-k="${i}"></div>` : ''}`;
+      });
+      cards.forEach((c, i) => {
+        const b = c.querySelector('.amber-explain-btn');
+        if (b) b.onclick = ev => { ev.stopPropagation(); Amber.explain(Object.assign({ title: list[i].label, format: list[i].format }, list[i].explain)); };
       });
       if (!list.some(k => k.trend)) return;
       const ec = await echartsReady();
@@ -1522,6 +1538,53 @@
     };
     draw();
     return { update: ns => { list = asList(ns); return draw(); }, module: m, element: el };
+  };
+
+  /**
+   * 归因: Amber.explain({ title: '上账金额', app: '指标归因', args: { metric: 'bill' }, format }) runs the app as the viewer and shows, at the
+   * right, where the change came from. The app prints a ```json block:
+   *   { cur, prev, curLabel, prevLabel, format, conclusion, normal, breakdowns: [{ name: '业务类型', rows: [{ name, cur, prev }] }], check: ['…'] }
+   * Every number comes from the app; `conclusion` is text (shown as it is, never as HTML), `check` what a person should look into.
+   */
+  let explainBox, explainNo = 0, explainKey;
+  const closeExplain = () => {
+    explainNo++;   // what is still running is not shown any more
+    if (explainBox) { explainBox.remove(); explainBox = null; }
+    document.removeEventListener('keydown', explainKey);
+  };
+  Amber.explain = async o => {
+    if (!o || !o.app) throw new Error('Amber.explain：要写 app（归因用的应用名）');
+    uiCss();
+    closeExplain();
+    const no = explainNo, from = document.activeElement, box = explainBox = document.createElement('aside');
+    box.className = 'amber-explain'; box.tabIndex = -1;
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', `归因：${o.title || ''}`);
+    box.innerHTML = `<header><span>归因：${esc(o.title || '')}</span><button type="button" aria-label="关闭">×</button></header><div class="b" aria-live="polite"><p class="m">正在用你的权限取数和分析，可能要几十秒……</p></div>`;
+    document.body.appendChild(box);
+    const close = () => { closeExplain(); if (from && from.focus) from.focus(); };
+    box.querySelector('header button').onclick = close;
+    explainKey = ev => { if (ev.key === 'Escape') close(); };
+    document.addEventListener('keydown', explainKey);
+    box.focus();
+    const body = box.querySelector('.b'), n = v => typeof v === 'number' && isFinite(v) ? v : null;
+    const failed = why => { body.innerHTML = `<p class="bad">没有分析出来：${esc(why)}</p><button type="button" class="amber-explain-btn">重试</button>`; body.querySelector('button').onclick = () => Amber.explain(o); };
+    let r;
+    try { r = await Amber.run(o.app, o.args); } catch (e) { if (no === explainNo) failed(e.message); return null; }
+    if (no !== explainNo) return null;   // closed, or another one was opened
+    const d = r.json;
+    if (!d || typeof d !== 'object' || n(d.cur) === null || n(d.prev) === null) { failed('归因应用没有返回本期和对比期的数值'); return null; }
+    const f = d.format || o.format, num = v => esc(numFmt(v, f)), cls = v => v > 0 ? 'up' : v < 0 ? 'down' : '';
+    const signed = v => `<span class="${cls(v)}">${v > 0 ? '+' : ''}${num(v)}</span>`, rate = (a, b) => b ? `${a - b > 0 ? '+' : ''}${((a - b) / Math.abs(b) * 100).toFixed(1)}%` : '—';
+    const part = b => {
+      const rows = asList(b.rows).map(x => ({ name: x.name, cur: n(x.cur) || 0, prev: n(x.prev) || 0 })).sort((x, y) => Math.abs(y.cur - y.prev) - Math.abs(x.cur - x.prev)), top = rows.slice(0, 8), rest = rows.slice(8);
+      if (rest.length) top.push(rest.reduce((a, x) => ({ name: a.name, cur: a.cur + x.cur, prev: a.prev + x.prev }), { name: `其余 ${rest.length} 项`, cur: 0, prev: 0 }));
+      return `<h4>按${esc(b.name)}</h4><table><thead><tr><th>${esc(b.name)}</th><th>${esc(d.prevLabel || '对比期')}</th><th>${esc(d.curLabel || '本期')}</th><th>变化</th></tr></thead><tbody>${top.map(x => `<tr><td>${esc(x.name)}</td><td>${num(x.prev)}</td><td>${num(x.cur)}</td><td>${signed(x.cur - x.prev)}</td></tr>`).join('')}</tbody></table>`;
+    };
+    body.innerHTML = `<p>${esc(d.prevLabel || '对比期')} ${num(d.prev)} → ${esc(d.curLabel || '本期')} <b>${num(d.cur)}</b>，${signed(d.cur - d.prev)}（${rate(d.cur, d.prev)}）</p>
+      <div class="c">${d.normal ? '<b>在正常波动范围内。</b> ' : ''}${esc(d.conclusion || '')}</div>${asList(d.breakdowns).map(part).join('')}
+      ${asList(d.check).length ? `<h4>需要人工核实</h4><ul>${asList(d.check).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <p class="m">数字由程序计算，结论文字由大模型写，只说明变化出在哪里，不代表原因。</p>`;
+    return d;
   };
 
   /**
