@@ -1651,7 +1651,7 @@ async function accessPane() {
       <div class="pane-head"><h1>${tr`权限总览`}</h1></div>
       <div class="tabs"><button type="button" data-acc="now" class="${A.tab === 'now' ? 'on' : ''}">${tr`当前权限`}</button><button type="button" data-acc="log" class="${A.tab === 'log' ? 'on' : ''}">${tr`变更记录`}</button></div>
       <div class="audit-filter acc-bar">${list('who', tr`全部人员`, people)}${list('page', tr`全部报表`, pages)}
-        ${A.tab === 'now' ? `<span>${tr`共 ${now.length} 条`}</span><button class="btn small" id="acc-off" type="button" disabled>${tr`移除所选`}</button>`
+        ${A.tab === 'now' ? `<span>${tr`共 ${now.length} 条`}</span><button class="btn small" id="acc-off" type="button" disabled>${tr`移除权限`}</button>`
         : `<select data-acc-kind aria-label="${tr`类型`}">${opt('', tr`全部类型`, A.kind)}${opt('add', tr`授权`, A.kind)}${opt('remove', tr`移除`, A.kind)}</select>`}</div>
       ${A.tab === 'now' ? `${r.groups.length ? `<p class="note">${tr`全群可看的报表，不在下面逐人列出：`}${r.groups.map(esc).join(tr`、`)}</p>` : ''}
         <div class="output"><table class="audit"><thead><tr><th><input type="checkbox" id="acc-all" aria-label="${tr`全选`}"></th><th>${tr`人员`}</th><th>${tr`报表`}</th><th>${tr`创建人`}</th><th>${tr`获得方式`}</th><th>${tr`获得时间`}</th><th>${tr`最近打开`}</th></tr></thead><tbody>${now.map((x, i) => `<tr>
