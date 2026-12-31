@@ -1010,9 +1010,9 @@ function renderTree() {
     o.groups.map(g => folder(g.name, 'group:' + g.chatId, g.commands, g.schedules, g.pages || [], g.dirs || [], true, g.keepDirs || [])).join('') || `<div class="empty-leaf">${tr`还没有群里的应用`}</div>`);
   // Shown while empty too: gone, it looks like something broke.
   if (o.shared) html += node('shared', `${tr`分享给我的`}<span class="count">${o.shared.length}</span>`, o.shared.map(pg => pageLeaf(pg, 'shared')).join('') || `<div class="empty-leaf">${tr`还没有人分享报表给你`}</div>`);
-  // Everyone's: an admin sees all reports there, anyone else their own and what is shared with them.
+  // An admin has it under 系统管理; anyone else, who has no such menu, here: their own pages and what is shared with them.
   ITEMS.set('people', { kind: 'people' });
-  html += `<div class="leaf root" data-key="people" data-search="报表权限 授权 缩权 变更记录 access"><svg viewBox="0 0 16 16">${ICON.access}</svg><span class="name">${tr`报表权限`}</span></div>`;
+  if (!o.isAdmin) html += `<div class="leaf root" data-key="people" data-search="报表权限 授权 缩权 变更记录 access"><svg viewBox="0 0 16 16">${ICON.access}</svg><span class="name">${tr`报表权限`}</span></div>`;
   html += folder(tr`全局应用`, 'global', o.global, []);
   if (STORE && STORE.ok) {
     html += node('store', `Amber Store<span class="count">${STORE.apps.length}</span>`, STORE.apps.map(a => {
@@ -1052,6 +1052,7 @@ function renderTree() {
     // Always there: 报表中心's folders are kept here even when the admin is in no group.
     ITEMS.set('dirs', { kind: 'dirs' });
     admin += `<div class="leaf" data-key="dirs" data-search="目录管理 文件夹"><span class="name">${tr`目录管理`}</span></div>`;
+    admin += `<div class="leaf" data-key="people" data-search="报表权限 授权 缩权 变更记录 access"><span class="name">${tr`报表权限`}</span></div>`;
     ITEMS.set('audit', { kind: 'audit' });
     admin += `<div class="leaf" data-key="audit" data-search="审计日志 audit"><span class="name">${tr`审计日志`}</span></div>`;
     if (TRIG && TRIG.others) { ITEMS.set('tg:all', { kind: 'tg-all' }); admin += `<div class="leaf" data-key="tg:all" data-search="所有触发器"><span class="name">${tr`所有人的触发器`}</span><span class="sub">${TRIG.others.length}</span></div>`; }
