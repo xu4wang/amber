@@ -1105,27 +1105,17 @@ export class PageService {
     this.store.audit(by, 'page.access', { id: p.id, name: p.name, access, members, ...more });
   }
 
-  /** 报表权限: what `viewer` may look at. An admin: all pages, with everyone on their lists. Anyone else: their own pages the
-   *  same way (`whole`), and those shared with them, of which they see only themselves. */
-  async overseen(viewer: string): Promise<{ page: PageRow; whole: boolean; canTakeOff: boolean }[]> {
-    const admin = !!this.deps.isAdmin?.(viewer), out: { page: PageRow; whole: boolean; canTakeOff: boolean }[] = [];
-    for (const page of this.store.listPages()) {
-      if (page.status !== 'active') continue;
-      const whole = admin || page.ownerUnionId === viewer;
-      if (whole || page.members.includes(viewer) || await this.canView(page, viewer)) out.push({ page, whole, canTakeOff: admin || this.canGrant(page, viewer, false) });
-    }
-    return out;
-  }
-  /** Takes people off pages, all of them or none. An admin may do so on anyone's page; adding stays with approvals. */
+  /** 报表权限 (admins): takes people off anyone's pages, all of them or none. Adding stays with approvals. */
   async takeOff(items: { page: string; person: string }[], actor: string, reason: string): Promise<{ told: number }> {
+    const may = () => !!this.deps.isAdmin?.(actor);
+    if (!may()) throw new AmberError('forbidden', '只有管理员可以在这里移除权限');
     if (!items.length || items.length > 500) throw new AmberError('bad_request', '请选要移除的权限，一次最多 500 条');
     const plans: { p: PageRow; plan: AccessPlan; told: string[] }[] = [], off = new Map<string, Set<string>>();
     for (const x of items) off.set(x.page, (off.get(x.page) ?? new Set()).add(x.person));
-    const may = (p: PageRow) => !!this.deps.isAdmin?.(actor) || this.canGrant(p, actor, false), changed = () => new AmberError('conflict', '名单刚刚有变化，请刷新后再改');
+    const changed = () => new AmberError('conflict', '名单刚刚有变化，请刷新后再改');
     for (const [id, people] of off) {
       const p = this.store.getPage(id);
       if (!p || p.status !== 'active') throw new AmberError('not_found', '报表已经不在了，请刷新后再试');
-      if (!may(p)) throw new AmberError('forbidden', `你不能移除「${this.label(p)}」的访问权限`);
       if (p.access === 'owner' || [...people].some(u => !p.members.includes(u))) throw changed();
       const members = p.members.filter(u => !people.has(u));
       // Nobody left on the list of a page shared by name: the owner's alone.
@@ -1135,7 +1125,7 @@ export class PageService {
     this.store.atomically(() => {
       for (const { p } of plans) {
         const now = this.store.getPage(p.id);
-        if (!now || now.status !== 'active' || accessVersion(now) !== accessVersion(p) || !may(now)) throw changed();
+        if (!now || now.status !== 'active' || accessVersion(now) !== accessVersion(p) || !may()) throw changed();
       }
       for (const { p, plan, told } of plans) {
         this.grant(p, actor, plan.access, plan.members, { ...(reason ? { reason } : {}), ...(told.length ? { told } : {}) }, plan.direct);

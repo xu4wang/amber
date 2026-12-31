@@ -1010,9 +1010,6 @@ function renderTree() {
     o.groups.map(g => folder(g.name, 'group:' + g.chatId, g.commands, g.schedules, g.pages || [], g.dirs || [], true, g.keepDirs || [])).join('') || `<div class="empty-leaf">${tr`还没有群里的应用`}</div>`);
   // Shown while empty too: gone, it looks like something broke.
   if (o.shared) html += node('shared', `${tr`分享给我的`}<span class="count">${o.shared.length}</span>`, o.shared.map(pg => pageLeaf(pg, 'shared')).join('') || `<div class="empty-leaf">${tr`还没有人分享报表给你`}</div>`);
-  // An admin has it under 系统管理; anyone else, who has no such menu, here: their own pages and what is shared with them.
-  ITEMS.set('people', { kind: 'people' });
-  if (!o.isAdmin) html += `<div class="leaf root" data-key="people" data-search="报表权限 授权 缩权 变更记录 access"><svg viewBox="0 0 16 16">${ICON.access}</svg><span class="name">${tr`报表权限`}</span></div>`;
   html += folder(tr`全局应用`, 'global', o.global, []);
   if (STORE && STORE.ok) {
     html += node('store', `Amber Store<span class="count">${STORE.apps.length}</span>`, STORE.apps.map(a => {
@@ -1052,6 +1049,7 @@ function renderTree() {
     // Always there: 报表中心's folders are kept here even when the admin is in no group.
     ITEMS.set('dirs', { kind: 'dirs' });
     admin += `<div class="leaf" data-key="dirs" data-search="目录管理 文件夹"><span class="name">${tr`目录管理`}</span></div>`;
+    ITEMS.set('people', { kind: 'people' });
     admin += `<div class="leaf" data-key="people" data-search="报表权限 授权 缩权 变更记录 access"><span class="name">${tr`报表权限`}</span></div>`;
     ITEMS.set('audit', { kind: 'audit' });
     admin += `<div class="leaf" data-key="audit" data-search="审计日志 audit"><span class="name">${tr`审计日志`}</span></div>`;
@@ -1622,7 +1620,7 @@ function hostsPane() {
   form.querySelector('[data-hosts=default]').addEventListener('click', () => save({ global: D }));
 }
 
-// 报表权限: who may open which reports, by person or by report, and every change of that. An admin sees all reports; anyone else their own, and themselves on those shared with them.
+// 报表权限: who may open which reports, by person or by report, and every change of that. For admins.
 let ACCESS = { tab: 'now', who: '', page: '', maker: '', kind: '' };
 async function accessPane() {
   const pane = document.getElementById('pane');
@@ -1653,8 +1651,8 @@ async function accessPane() {
         : `<select data-acc-kind aria-label="${tr`类型`}">${opt('', tr`全部类型`, A.kind)}${opt('add', tr`授权`, A.kind)}${opt('remove', tr`移除`, A.kind)}</select>`}</div>
       ${A.tab === 'now' ? `${r.groups.length ? `<p class="note">${tr`全群可看的报表，不在下面逐人列出：`}${r.groups.map(esc).join(tr`、`)}</p>` : ''}
         <div class="output"><table class="audit"><thead><tr><th><input type="checkbox" id="acc-all" aria-label="${tr`全选`}"></th><th>${tr`人员`}</th><th>${tr`报表`}</th><th>${tr`创建人`}</th><th>${tr`获得方式`}</th><th>${tr`获得时间`}</th><th>${tr`最近打开`}</th></tr></thead><tbody>${now.map((x, i) => `<tr>
-          <td>${!x.canTakeOff ? '' : `<input type="checkbox" class="acc-one" value="${i}" aria-label="${esc(x.name + ' ' + x.title)}">`}</td><td class="nowrap">${esc(x.name)}</td><td>${esc(x.title)}${x.open ? '' : ` <span class="chip warn">${tr`不在群里，打不开`}</span>`}</td><td class="nowrap">${esc(x.owner)}</td>
-          <td>${x.own ? tr`自己创建` : `${tr`被授权`} <span class="note">${x.group ? tr`全群可看` : basis(x) || (x.byOwner ? tr`创建人添加` : tr`管理员添加`)}</span>`}</td><td class="nowrap">${day(x.at)}</td><td class="nowrap">${x.lastOpen ? day(x.lastOpen) : tr`没有打开过`}</td></tr>`).join('') || none(7)}</tbody></table></div>`
+          <td>${x.own ? '' : `<input type="checkbox" class="acc-one" value="${i}" aria-label="${esc(x.name + ' ' + x.title)}">`}</td><td class="nowrap">${esc(x.name)}</td><td>${esc(x.title)}${x.open ? '' : ` <span class="chip warn">${tr`不在群里，打不开`}</span>`}</td><td class="nowrap">${esc(x.owner)}</td>
+          <td>${x.own ? tr`自己创建` : `${tr`被授权`} <span class="note">${basis(x) || (x.byOwner ? tr`创建人添加` : tr`管理员添加`)}</span>`}</td><td class="nowrap">${day(x.at)}</td><td class="nowrap">${x.lastOpen ? day(x.lastOpen) : tr`没有打开过`}</td></tr>`).join('') || none(7)}</tbody></table></div>`
       : `<div class="output"><table class="audit"><thead><tr><th>${tr`时间`}</th><th>${tr`类型`}</th><th>${tr`人员`}</th><th>${tr`报表`}</th><th>${tr`操作人`}</th><th>${tr`依据 / 原因`}</th></tr></thead><tbody>${log.map(e => `<tr><td class="nowrap">${day(e.at)} ${fmtTime(e.at).split(' ')[1]}</td><td class="nowrap">${e.kind === 'add' ? tr`授权` : `<span class="chip warn">${tr`移除`}</span>`}</td><td class="nowrap">${e.person === null ? tr`全群` : esc(e.person)}</td><td>${esc(e.page)}</td><td class="nowrap">${e.by ? esc(e.by) : 'Amber'}</td><td>${basis(e) || esc(e.reason || '—')}</td></tr>`).join('') || none(6)}</tbody></table></div>`}`;
     pane.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => { A.tab = b.dataset.acc; draw(); }));
     pane.querySelector('[data-acc-kind]')?.addEventListener('change', e => { A.kind = e.target.value; draw(); });

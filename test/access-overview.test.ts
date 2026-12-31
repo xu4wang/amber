@@ -16,7 +16,7 @@ test('changes are worked out from the lists as they were after each', () => {
     [5, 'add', null, 'on_o', ''], [6, 'remove', 'a', 'on_o', ''], [6, 'remove', 'c', 'on_o', ''], [6, 'remove', null, 'on_o', '']]);
 });
 
-test('报表权限: an admin sees everyone, a creator their own reports, and people are taken off with a reason', async () => {
+test('报表权限: for admins only: everyone on every list, and people are taken off with a reason', async () => {
   const s = await setup(), { env, bob, carol, login, post, get } = s, { alice } = env;   // alice: admin
   const see = async (c: string) => JSON.parse((await get(c, '/web/api/access')).text);
   try {
@@ -27,22 +27,17 @@ test('报表权限: an admin sees everyone, a creator their own reports, and peo
       assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'people', members: m })).body.ok, true);
     assert.ok((await s.open(carolC, `/p/${ids[0]}/`)).data);
 
-    for (const c of [aliceC, bobC]) {
-      const o = await see(c), who = o.people.find((p: any) => p.id === carol.unionId);
+    {
+      const o = await see(aliceC), who = o.people.find((p: any) => p.id === carol.unionId);
       assert.deepEqual(who.pages.map((p: any) => [p.title, p.own, p.byOwner, p.open, p.request]).sort(), [['r1', false, true, true, false], ['r2', false, true, true, false]]);
       assert.ok(who.pages.find((p: any) => p.title === 'r1').lastOpen); assert.equal(who.pages.find((p: any) => p.title === 'r2').lastOpen, null);
       assert.equal(o.people.find((p: any) => p.id === bob.unionId).pages.every((p: any) => p.own), true);
       assert.equal(o.log.length, 3);
     }
-    const c0 = await see(carolC);
-    // Someone it is only shared with: themselves, and nobody else on the same list.
-    assert.deepEqual(c0.people.map((p: any) => [p.id, p.pages.map((x: any) => [x.title, x.own, x.canTakeOff]).sort()]), [[carol.unionId, [['r1', false, false], ['r2', false, false]]]]);
-    assert.deepEqual(c0.log.map((e: any) => e.personId), [carol.unionId, carol.unionId]);
-    assert.equal(JSON.stringify(c0).includes(alice.unionId), false);
-    assert.ok(c0.people[0].pages.every((x: any) => x.ownerId === bob.unionId));
-
+    // Nobody else, the creator of the reports included.
+    for (const c of [bobC, carolC]) assert.equal((await get(c, '/web/api/access')).status, 404);
     const off = (c: string, pages: string[], person = carol.unionId) => post(c, '/web/api/access/remove', { items: pages.map(page => ({ page, person })), reason: ' 转岗 ' });
-    assert.equal((await off(carolC, ids)).body.error, 'forbidden');
+    for (const c of [bobC, carolC]) assert.equal((await off(c, ids)).body.error, 'forbidden');
     assert.equal((await off(aliceC, [ids[0], ids[0], 'ffffffff'])).body.error, 'not_found');
     assert.equal((await off(aliceC, [ids[0]], alice.unionId)).body.error, 'conflict', 'not on that list: nothing is changed');
     assert.equal(env.amber.store.getPage(ids[0])!.members.length, 1);
@@ -54,8 +49,7 @@ test('报表权限: an admin sees everyone, a creator their own reports, and peo
     assert.equal((await s.open(carolC, `/p/${ids[0]}/`)).data, null, 'she can no longer open it');
     assert.equal(env.amber.store.getPage(ids[0])!.members.includes(carol.unionId), false);
     assert.equal(env.amber.store.unreadMessages(carol.unionId), 2);
-    assert.deepEqual((await see(carolC)).people, [], 'taken off: gone from what she sees');
-    const o = await see(bobC);
+    const o = await see(aliceC);
     assert.equal(o.people.some((p: any) => p.id === carol.unionId), false);
     assert.deepEqual(o.log.slice(0, 2).map((e: any) => [e.kind, e.personId, e.reason]), [['remove', carol.unionId, '转岗'], ['remove', carol.unionId, '转岗']]);
     // Taking off is all an admin may do here: the list itself stays the creator's to set.
