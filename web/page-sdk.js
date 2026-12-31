@@ -1266,8 +1266,10 @@
 .amber-explain-btn{margin-left:auto;border:1px solid ${LINE};border-radius:4px;background:#fff;color:#3370ff;font:inherit;font-size:12px;line-height:20px;padding:0 8px;cursor:pointer}
 .amber-explain-btn:hover{background:#eaf0ff}
 .amber-explain{position:fixed;top:0;right:0;bottom:0;z-index:2147483000;width:min(440px,100vw);box-sizing:border-box;overflow:auto;background:#fff;color:#1f2329;border-left:1px solid ${LINE};box-shadow:-6px 0 24px rgba(0,0,0,.12);padding:16px 18px;font-size:13px;line-height:1.65}
-.amber-explain header{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600}
-.amber-explain header button{margin-left:auto;border:0;background:none;font-size:20px;line-height:1;color:${MUTED};cursor:pointer}
+.amber-explain header{position:sticky;top:-16px;z-index:1;display:flex;align-items:center;gap:8px;margin:-16px -18px 0;padding:12px 14px 10px 18px;background:#fff;border-bottom:1px solid ${LINE};font-size:16px;font-weight:600}
+.amber-explain header button{flex:none;display:flex;align-items:center;gap:4px;height:36px;margin-left:auto;padding:0 12px 0 8px;border:1px solid ${LINE};border-radius:6px;background:#fff;font:inherit;font-size:14px;font-weight:500;color:#1f2329;cursor:pointer}
+.amber-explain header button svg{width:20px;height:20px}.amber-explain header button:hover{background:#f5f6f8}.amber-explain .b{margin-top:12px}
+.amber-explain:focus{outline:none}
 .amber-explain h4{margin:16px 0 6px;font-size:13px}.amber-explain p{margin:6px 0}.amber-explain .m{color:${MUTED};font-size:12px}
 .amber-explain .c{background:#f5f6f8;border-radius:6px;padding:10px 12px;margin-top:12px}
 .amber-explain .bad{color:#b42318}.amber-explain ul{margin:4px 0;padding-left:18px}
@@ -1559,7 +1561,7 @@
     const no = explainNo, from = document.activeElement, box = explainBox = document.createElement('aside');
     box.className = 'amber-explain'; box.tabIndex = -1;
     box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', `归因：${o.title || ''}`);
-    box.innerHTML = `<header><span>归因：${esc(o.title || '')}</span><button type="button" aria-label="关闭">×</button></header><div class="b" aria-live="polite"><p class="m">正在用你的权限取数和分析，可能要几十秒……</p></div>`;
+    box.innerHTML = `<header><span>归因：${esc(o.title || '')}</span><button type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>关闭</button></header><div class="b" aria-live="polite"><p class="m">正在用你的权限取数和分析，可能要几十秒……</p></div>`;
     document.body.appendChild(box);
     const close = () => { closeExplain(); if (from && from.focus) from.focus(); };
     box.querySelector('header button').onclick = close;
