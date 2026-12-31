@@ -7,6 +7,8 @@
 import type * as lark from '@larksuiteoapi/node-sdk';
 import type { CommandRow, PageRow, Store } from './db.ts';
 import { createHash } from 'node:crypto';
+import { listed, namedList } from './declares.ts';
+import type { Declared } from './runner.ts';
 import { declaredFor } from './late-declarations.ts';
 import { closedCard, pageRequestCard, sanitizeMarkdown } from './cards.ts';
 import { AmberError } from './engine.ts';
@@ -60,6 +62,10 @@ export interface RequestedPage {
   requires: Record<string, string[]>;
   /** Apps calling a service that asks for declarations, from before it did. */
   undeclared: { app: string; commandId: string; service: string }[];
+  /** What the page itself declares (its lists are in `requires` as well), and the services it still has to (declares.ts). */
+  said?: Declared; unsaid?: string[];
+  /** Items its files or apps name without declaring them: for people to look at. */
+  mentioned?: string[];
   /** Requested pages showing this one inside them (ids): each page has its own access list, so it is needed as well. */
   embeddedIn: string[];
   /** Named in the request itself. Not recorded in older ones. */
@@ -80,10 +86,11 @@ export interface PageRequestRow { instance: string; status: string; data: PageRe
 
 export const PAGE_REQUEST_OPEN = 'PENDING';
 const MAX_PAGES = 20, MAX_PEOPLE = 50;
+const needsOf = (p: RequestedPage): string[] => [...new Set(Object.values(p.requires).flat())];
 /** What the pages of a request read, together. */
-const listItems = (d: PageRequestData): string[] => [...new Set(d.pages.flatMap(p => Object.values(p.requires).flat()))];
+const listItems = (d: PageRequestData): string[] => [...new Set(d.pages.flatMap(needsOf))];
 /** Whether it can be acted on at all: read in full, and every app says what it needs. */
-export const ready = (d: PageRequestData): boolean => !d.problems.length && !d.pages.some(p => p.undeclared.length);
+export const ready = (d: PageRequestData): boolean => !d.problems.length && !d.pages.some(p => p.undeclared.length || p.unsaid);
 /** How far back requests are looked for: long enough to catch up after Amber was down over a long weekend. */
 const LOOKBACK_MS = 7 * 24 * 3600_000;
 const COMMENT_MAX = 3000, NOTE_MAX = 800;
@@ -114,6 +121,8 @@ export interface PageRequestDeps {
   resolveApp(p: PageRow, name: string): CommandRow;
   /** Pages shown inside this one; no `page` = it cannot be shown any more. */
   embedded(p: PageRow): { ref: string; page?: PageRow }[];
+  /** What the page itself declares, with these versions of its apps. */
+  check(p: PageRow, apps: CommandRow[]): { said: Declared; missing: string[]; mentioned: Record<string, string[]> };
   /** Services that ask apps to declare what they need. */
   declaring(): string[];
   /** Adds people to the pages, all or none; says why not. `still` is asked right before. */
@@ -291,7 +300,7 @@ export class PageRequests {
     const finished = (d.timeline ?? []).filter((e: any) => e?.type === 'PASS' && e.open_id && e.task_id
       && tasks.some(t => t.id === e.task_id && t.open_id === e.open_id && (t.status === 'APPROVED' || t.status === 'DONE'))) as any[];
     if (row.status === 'APPROVED' && !progress.openedAt) {
-      const off = data.problems.length ? '单子有问题，见审批单的评论' : !ready(data) ? '有应用还没有声明用到的表' : !finished.length || tasks.some(t => t.status === 'PENDING' || t.status === 'REJECTED') ? '审批没有经过管理员办理' : undefined;
+      const off = data.problems.length ? '单子有问题，见审批单的评论' : !ready(data) ? '有报表缺少声明' : !finished.length || tasks.some(t => t.status === 'PENDING' || t.status === 'REJECTED') ? '审批没有经过管理员办理' : undefined;
       if (off && !finished.length) log('nobody finished the last node', instance, tasks.map(t => t.status).join(), (d.timeline ?? []).map((e: any) => e?.type).join());
       if (off) return this.tell(instance, 'refused', [...handlers, data.initiator], async () => this.card(row, serial, '没有加进报表名单', 'red', `审批已通过，但${off}。请处理后重新提交一张单。`));
       // Whoever finished it must have had this very list before that (Amber may have been away, the list may have changed,
@@ -380,8 +389,8 @@ export class PageRequests {
     const items = listItems(data), list = await this.listText(data);
     const md = [...await this.lines(row, serial), `**发起人**：${data.initiator ? (await this.names([data.initiator]))[0] : '（没有读到）'}`];
     if (!ok || !items.length) md.push(...cardNotes(data));   // else they are in the list
-    if (!ok) md.push('', '**先不要办理**：', ...(data.problems.length ? data.problems.map(p => `- ${clean(p)}`) : ['- 有应用没有声明用到的表，要等创建人补上']), '');
-    else if (!items.length) md.push('', `这些报表打开时不查数据库，不用开通数据权限。核对后${why === 'confirm' ? '点下面的按钮' : '在审批单里点「已办理」'}，Amber 就把人加进报表名单。`);
+    if (!ok) md.push('', '**先不要办理**：', ...(data.problems.length ? data.problems.map(p => `- ${clean(p)}`) : ['- 有报表没有声明用到的表，要等创建人补上']), '');
+    else if (!items.length) md.push('', `这些报表没有用到要授权的表，不用开通数据权限${data.pages.some(p => p.said) ? '（声明见审批单的评论）' : ''}。核对后${why === 'confirm' ? '点下面的按钮' : '在审批单里点「已办理」'}，Amber 就把人加进报表名单。`);
     else md.push('', ...(this.cfg.handleNote ? [this.cfg.handleNote] : []), '```', ...list, '```', why === 'confirm' ? '审批已经办理，但办理前没有收到这份清单。**确认每个人的权限都开通后，再点下面的按钮**，Amber 就把人加进报表名单。' : '**确认每个人的权限都开通后，再点「已办理」**：Amber 不会再核对，会直接把人加进报表名单。');
     md.push(`[打开审批单](${requestUrl(row.instance)})`);
     return pageRequestCard(why === 'confirm' ? '有一张报表审批等你核对清单' : ok ? '有一张报表审批等你办理' : '有一张报表审批暂时不能办理', ok ? 'blue' : 'red', md.join('\n'), row.instance, why === 'confirm' ? listOf(data) : undefined);
@@ -411,8 +420,17 @@ export class PageRequests {
     let changed = false;
     const problems: string[] = [];
     const pages = row.data.pages.map(p => {
-      const now = p.undeclared.length ? this.store.getPage(p.id) : undefined;
+      const now = p.undeclared.length || p.unsaid ? this.store.getPage(p.id) : undefined;
       if (now?.status !== 'active') return p;
+      if (p.unsaid) {
+        // Nothing was known of it before, so it is read again as a whole; only what an app had declared must still hold.
+        const lost: string[] = [], next = { ...this.describe(now, lost), embeddedIn: p.embeddedIn, ...(p.asked ? { asked: true } : {}) };
+        if (lost.length || next.unsaid || next.undeclared.length) return p;
+        changed = true;
+        const off = p.apps.find(a => Object.entries(a.requires).some(([s, was]) => !same(was, next.apps.find(x => x.name === a.name)?.requires[s])));
+        if (off) { problems.push(`报表「${short(p.label)}」的应用「${short(off.name)}」补声明时，原来声明的内容也变了`); return p; }
+        return next;
+      }
       const next: RequestedPage = { ...p, apps: [...p.apps], requires: { ...p.requires }, undeclared: [] };
       const ids = new Map<string, string>();
       for (const u of p.undeclared) {
@@ -509,17 +527,25 @@ export class PageRequests {
 
   private describe(p: PageRow, problems: string[]): RequestedPage {
     const out: RequestedPage = { id: p.id, name: p.name, label: this.deps.label(p), version: p.version, ownerUnionId: p.ownerUnionId, apps: [], requires: {}, undeclared: [], embeddedIn: [] };
+    const used: CommandRow[] = [];
     for (const a of p.apps) {
       let c: CommandRow;
       try { c = this.deps.resolveApp(p, a.name); } catch { problems.push(`报表「${short(out.label)}」用到的应用「${short(a.name)}」已经不可用，请联系创建人`); continue; }
       const app: RequestedPage['apps'][number] = { name: c.name, commandId: c.id, specHash: c.specHash, requires: {} };
       out.apps.push(app);
+      used.push(c);
       for (const s of this.deps.declaring()) {
-        if (!c.script.services?.[s]) continue;
         const needs = declaredFor(this.store, c, s);
+        if (!needs && !c.script.services?.[s]) continue;
         if (!needs) out.undeclared.push({ app: c.name, commandId: c.id, service: s });
         else { app.requires[s] = needs; out.requires[s] = [...new Set([...(out.requires[s] ?? []), ...needs])]; }
       }
+    }
+    // With an app gone the request cannot go on anyway.
+    if (used.length === p.apps.length) {
+      const { said, missing, mentioned } = this.deps.check(p, used), names = namedList(mentioned);
+      for (const n of Object.keys(said.declares ?? {})) out.requires[n] = [...new Set([...(out.requires[n] ?? []), ...listed(said, n)])];
+      Object.assign(out, Object.keys(said).length ? { said } : {}, missing.length ? { unsaid: missing } : {}, names.length ? { mentioned: names } : {});
     }
     return out;
   }
@@ -529,7 +555,7 @@ export class PageRequests {
 const short = (s: string) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > 60 ? `${t.slice(0, 60)}…` : t; };
 
 /** Whom and what a request is for, as its list shows it: to tell whether that is still what someone saw. */
-const listOf = (d: PageRequestData) => createHash('sha256').update(JSON.stringify([d.people, d.pages.map(p => [p.id, p.requires, p.undeclared]), d.problems])).digest('hex').slice(0, 12);
+const listOf = (d: PageRequestData) => createHash('sha256').update(JSON.stringify([d.people, d.pages.map(p => [p.id, p.requires, p.undeclared, ...(p.said || p.unsaid ? [p.said ?? null] : [])]), d.problems])).digest('hex').slice(0, 12);
 const clean = (s: string) => sanitizeMarkdown(s.replace(/\s+/g, ' ').trim(), 200);
 
 /** The lines after the first are set in, so that none passes for a line of Amber's own. */
@@ -541,7 +567,7 @@ const zhNumber = (n: number) => { const c = '零一二三四五六七八九', t 
 export function findings(d: PageRequestData): string {
   const lines: string[] = [], asked = d.pages.filter(p => p.asked ?? !p.embeddedIn?.length);
   if (d.problems.length) lines.push('【Amber 检查】这张单不能按现在的内容处理，请重新提交。');
-  else if (!ready(d)) lines.push('【Amber 检查】暂时不能办理：有应用没有声明用到的表，请报表创建人补上声明。补好后会自动更新检查结果，不用重新提交。');
+  else if (!ready(d)) lines.push('【Amber 检查】暂时不能办理：有报表没有声明用到的表，请报表创建人补上声明。补好后会自动更新检查结果，不用重新提交。');
   else lines.push(`【Amber 检查】报表和人员都已核对，共 ${asked.length} 张报表。`);
   // Amber cannot tell what a page carries in its own files, so this is said of every page, where a long comment is not cut.
   if (d.pages.length) lines.push('注意：直接写在网页里的数据，能打开报表就能看到，不受数据权限限制。');
@@ -549,10 +575,16 @@ export function findings(d: PageRequestData): string {
   if (notes.length) lines.push('', ...notes);
   if (d.problems.length) lines.push('', '问题：', ...d.problems.map(p => `- ${p}`));
   const needs = (p: RequestedPage) => {
-    const names = [...new Set(Object.values(p.requires).flat())];
+    const names = needsOf(p);
     if (names.length) lines.push(`- 用到的表：${names.join('、')}`);
     if (p.undeclared.length) lines.push(`- 没有声明的应用：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
-    if (!names.length && !p.undeclared.length) lines.push('- 用到的表：无，打开时不查数据库');
+    if (p.unsaid) lines.push(`- 缺少声明：${p.apps.length ? '有应用没有声明过数据从哪来' : '页面不调用应用，看不出数据从哪来'}，请创建人让智能体补上声明后重新发布`);
+    const none = Object.values(p.said?.declares ?? {}).filter(v => typeof v === 'string');
+    if (none.length) lines.push(`- 智能体声明：${none.map(short).join('；')}`);
+    else if (!names.length && !p.undeclared.length && !p.unsaid) lines.push('- 用到的表：无，应用已声明');
+    const unused = Object.values(p.said?.notUsed ?? {}).flat();
+    if (unused.length) lines.push(`- 智能体写明没有用到：${unused.slice(0, 10).join('、')}${unused.length > 10 ? ` 等 ${unused.length} 项` : ''}`);
+    if (p.mentioned?.length) lines.push(`- 请核对：页面或应用代码里出现了没有声明的表 ${p.mentioned.slice(0, 10).join('、')}${p.mentioned.length > 10 ? ` 等 ${p.mentioned.length} 张` : ''}`);
   };
   // What was asked for, and under each what is shown inside it (which is opened with it).
   for (const [i, p] of asked.entries()) {

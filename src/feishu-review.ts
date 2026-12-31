@@ -56,7 +56,7 @@ function docMarkdown(c: CommandRow, opts: DocOpts): string {
     change,
     `## 说明\n\n${c.description || '（无）'}`,
     `## 参数\n\n${params}`,
-    requires ? `## 声明\n\n应用声明它需要这些服务里的哪些内容。每次调用都原样交给服务，由服务核对。\n\n${requires}` : '',
+    requires ? `## 声明\n\n应用声明它需要这些服务里的哪些内容。每次调用都原样交给服务，由服务核对。没有调用这个服务、只写了声明的，由提交的智能体填写，没有核对过。\n\n${requires}` : '',
     code,
     trial,
     '## 审批记录\n\n审批在飞书「审批」里进行；结果由 Amber 追加到这里。',

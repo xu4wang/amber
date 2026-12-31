@@ -720,6 +720,10 @@ export class Store {
     return out;
   }
 
+  listAllActive(): CommandRow[] {
+    return (this.db.prepare(`SELECT * FROM commands WHERE status = 'active'`).all() as Record<string, unknown>[]).map(r => this.toRow(r));
+  }
+
   listActiveGlobal(): CommandRow[] {
     return (this.db.prepare(`SELECT * FROM commands WHERE global = 1 AND status = 'active' ORDER BY name`).all() as Record<string, unknown>[]).map(r => this.toRow(r));
   }
