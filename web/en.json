@@ -740,7 +740,7 @@
  "没有未读消息": "No unread messages",
  "还没有消息": "No messages yet",
  "没有保存成功，请再试一次": "Not saved. Please try again.",
- "权限总览": "Access overview",
+ "报表权限": "Report access",
  "权限读取失败，请刷新再试": "Could not read who has access. Please refresh and try again",
  "飞书审批": "Feishu approval",
  "，{0} 申请": ", requested by {0}",

@@ -1013,7 +1013,7 @@ function renderTree() {
   if (o.shared) html += node('shared', `${tr`分享给我的`}<span class="count">${o.shared.length}</span>`, o.shared.map(pg => pageLeaf(pg, 'shared')).join('') || `<div class="empty-leaf">${tr`还没有人从私聊分享报表给你`}</div>`);
   // Everyone's: an admin sees all reports there, anyone else their own and what is shared with them.
   ITEMS.set('people', { kind: 'people' });
-  html += `<div class="leaf root" data-key="people" data-search="权限总览 授权 缩权 变更记录 access"><svg viewBox="0 0 16 16">${ICON.access}</svg><span class="name">${tr`权限总览`}</span></div>`;
+  html += `<div class="leaf root" data-key="people" data-search="报表权限 授权 缩权 变更记录 access"><svg viewBox="0 0 16 16">${ICON.access}</svg><span class="name">${tr`报表权限`}</span></div>`;
   html += folder(tr`全局应用`, 'global', o.global, []);
   if (STORE && STORE.ok) {
     html += node('store', `Amber Store<span class="count">${STORE.apps.length}</span>`, STORE.apps.map(a => {
@@ -1622,7 +1622,7 @@ function hostsPane() {
   form.querySelector('[data-hosts=default]').addEventListener('click', () => save({ global: D }));
 }
 
-// 权限总览: who may open which reports, by person or by report, and every change of that. An admin sees all reports; anyone else their own, and themselves on those shared with them.
+// 报表权限: who may open which reports, by person or by report, and every change of that. An admin sees all reports; anyone else their own, and themselves on those shared with them.
 let ACCESS = { tab: 'now', who: '', page: '', maker: '', kind: '' };
 async function accessPane() {
   const pane = document.getElementById('pane');
@@ -1646,7 +1646,7 @@ async function accessPane() {
     const log = r.log.filter(e => (!A.who || e.personId === A.who) && (!A.page || e.pageId === A.page) && (!A.kind || e.kind === A.kind));
     const none = n => `<tr><td colspan="${n}" class="note">${tr`没有记录`}</td></tr>`;
     pane.innerHTML = `${backBtn}
-      <div class="pane-head"><h1>${tr`权限总览`}</h1></div>
+      <div class="pane-head"><h1>${tr`报表权限`}</h1></div>
       <div class="tabs"><button type="button" data-acc="now" class="${A.tab === 'now' ? 'on' : ''}">${tr`当前权限`}</button><button type="button" data-acc="log" class="${A.tab === 'log' ? 'on' : ''}">${tr`变更记录`}</button></div>
       <div class="audit-filter acc-bar">${list('who', tr`全部人员`, people)}${list('page', tr`全部报表`, pages)}
         ${A.tab === 'now' ? `${list('maker', tr`全部创建人`, makers)}<span>${tr`共 ${now.length} 条`}</span><button class="btn small" id="acc-off" type="button" disabled>${tr`移除权限`}</button>`

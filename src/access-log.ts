@@ -1,4 +1,4 @@
-// 权限总览: who may open which reports and how they came to, and every change of that. Each change of a page's list is
+// 报表权限: who may open which reports and how they came to, and every change of that. Each change of a page's list is
 // an audit record (page.access) holding the list as it then became; who was added or taken off is worked out from the one before.
 import type { PageAccess } from './db.ts';
 

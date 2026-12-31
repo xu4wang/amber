@@ -1105,7 +1105,7 @@ export class PageService {
     this.store.audit(by, 'page.access', { id: p.id, name: p.name, access, members, ...more });
   }
 
-  /** 权限总览: what `viewer` may look at. An admin: all pages, with everyone on their lists. Anyone else: their own pages the
+  /** 报表权限: what `viewer` may look at. An admin: all pages, with everyone on their lists. Anyone else: their own pages the
    *  same way (`whole`), and those shared with them, of which they see only themselves. */
   async overseen(viewer: string): Promise<{ page: PageRow; whole: boolean; canTakeOff: boolean }[]> {
     const admin = !!this.deps.isAdmin?.(viewer), out: { page: PageRow; whole: boolean; canTakeOff: boolean }[] = [];

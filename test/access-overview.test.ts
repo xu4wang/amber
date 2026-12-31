@@ -1,4 +1,4 @@
-// 权限总览: who may open which reports and how, every change of it, and taking someone off several reports at once.
+// 报表权限: who may open which reports and how, every change of it, and taking someone off several reports at once.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { listVersion } from './env.ts';
@@ -16,7 +16,7 @@ test('changes are worked out from the lists as they were after each', () => {
     [5, 'add', null, 'on_o', ''], [6, 'remove', 'a', 'on_o', ''], [6, 'remove', 'c', 'on_o', ''], [6, 'remove', null, 'on_o', '']]);
 });
 
-test('权限总览: an admin sees everyone, a creator their own reports, and people are taken off with a reason', async () => {
+test('报表权限: an admin sees everyone, a creator their own reports, and people are taken off with a reason', async () => {
   const s = await setup(), { env, bob, carol, login, post, get } = s, { alice } = env;   // alice: admin
   const see = async (c: string) => JSON.parse((await get(c, '/web/api/access')).text);
   try {

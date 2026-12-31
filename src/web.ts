@@ -1117,7 +1117,7 @@ function keepDirs(store: Store, chatId: string, seen: string[], unionId: string)
   return [...all].filter(p => !mayRemove(store, chatId, p, unionId));
 }
 
-/** 权限总览: who is on the lists of the pages this person may look at, and every change of that, newest first. Of a page only
+/** 报表权限: who is on the lists of the pages this person may look at, and every change of that, newest first. Of a page only
  *  shared with them they see themselves, nobody else. */
 async function accessOverview(store: Store, deps: WebDeps, svc: PageService, viewer: string) {
   const pages = await svc.overseen(viewer), of = new Map(pages.map(x => [x.page.id, x])), opens = store.lastOpens();
