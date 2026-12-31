@@ -9,6 +9,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Store, CommandRow, ScheduleRow, PageRow, PageUsage } from './db.ts';
+import { HOME } from './db.ts';
 import type { Caller } from './engine.ts';
 import { runCommand, ownDev, devOnly, devRunnable, AmberError, ENV_NOT_GLOBAL, secretVault, lineOf, runParams, configParams, configValues, validateArgs } from './engine.ts';
 import type { Signer } from './identity.ts';
@@ -562,6 +563,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           if (!app || (app.status !== 'listed' && app.maintainerUnionId !== who.unionId && !deps.isAdmin(who.unionId))) return json(res, 404, { ok: false, error: 'not_found', message: '没有这个应用' });
           return json(res, 200, { ok: true, ...deps.apps!.source(app) });
         }
+        if (req.method === 'GET' && url.pathname === '/web/api/schedule-groups') return json(res, 200, { ok: true, groups: await deps.scheduler.groupsFor(who.unionId) });
         if (req.method === 'GET' && url.pathname === '/web/api/triggers' && deps.triggers) {
           // Your triggers, and what a new one can be about: the events you may hear of, your apps, your groups with Amber.
           const mine = store.listAll().filter(c => c.ownerUnionId === who.unionId && (c.status === 'active' || c.status === 'pending'));
@@ -719,7 +721,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           for (const [k, v] of Object.entries(body.args ?? {})) if (v !== null && v !== undefined && String(v) !== '') args[k] = String(v).slice(0, 2000);
           const { parseRule } = await import('./schedule-rule.ts');
           const sch = await deps.scheduler.create({ cmd: t.cmd, chatId: t.chatId, chatType: t.chatType, replyTo: null, inThread: false, creator: { ...person, chatId: t.chatId, chatType: t.chatType },
-            args, rule: parseRule(String(body.at ?? ''), String(body.tz || defaultTz())), requestedBy: 'web', via: { via: 'web' } });
+            args, rule: parseRule(String(body.at ?? ''), String(body.tz || defaultTz())), ...(Array.isArray(body.to) ? { to: body.to.map(String) } : {}), requestedBy: 'web', via: { via: 'web' } });
           return json(res, 200, { ok: true, scheduleId: sch.id, rule: describeRule(sch.rule), next: formatAt(sch.nextRunAt, sch.rule.tz) });
         }
         if (deps.pages && url.pathname === '/web/api/access/remove') {
@@ -1018,6 +1020,12 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           const r = await deps.retire(t.cmd.id, { unionId: who.unionId }, (await deps.nameOf(who.unionId)) ?? '创建人', { delist: body.delist === true });
           return json(res, 200, { ok: true, ...r });
         }
+        if ((m = /^\/web\/api\/schedules\/([A-Za-z0-9-]{1,40})\/targets$/.exec(url.pathname))) {
+          const sch = store.getSchedule(m[1]);
+          if (!sch || !deps.scheduler.canManage(sch, who.unionId)) return json(res, 404, { ok: false, error: 'not_found', message: '没有这个定时任务，或你不是它的创建人' });
+          await deps.scheduler.setTargets(sch, Array.isArray(body.to) ? body.to.map(String) : [], who.unionId);
+          return json(res, 200, { ok: true });
+        }
         if ((m = /^\/web\/api\/schedules\/([A-Za-z0-9-]{1,40})\/(pause|resume|delete|run)$/.exec(url.pathname))) {
           const sch = store.getSchedule(m[1]);
           if (!sch || !deps.scheduler.canManage(sch, who.unionId)) return json(res, 404, { ok: false, error: 'not_found', message: '没有这个定时任务，或你不是它的创建人' });
@@ -1092,9 +1100,9 @@ function storeInfo(c: CommandRow, viewer: string | undefined, store: Store, apps
   };
 }
 
-const LAST: Record<string, string> = { ok: '成功', ok_silent: '成功（无输出）', failed: '失败', missed: '错过', skipped_overlap: '跳过', busy_retry: '排队中（同时运行已满）', busy_skipped: '跳过（同时运行一直满）', delivery_failed: '结果发送失败', server_error: '未执行（Amber 服务端问题）', unreachable: '未执行（执行端暂时连不上）', unreachable_notified: '未执行（执行端连不上）' };
+const LAST: Record<string, string> = { ok: '成功', ok_silent: '成功（无输出）', failed: '失败', missed: '错过', skipped_overlap: '跳过', busy_retry: '排队中（同时运行已满）', busy_skipped: '跳过（同时运行一直满）', delivery_failed: '结果发送失败', delivery_partial: '成功，但有的群没发到', server_error: '未执行（Amber 服务端问题）', unreachable: '未执行（执行端暂时连不上）', unreachable_notified: '未执行（执行端连不上）' };
 
-function schView(store: Store, s: ScheduleRow, viewer?: string, isAdmin?: (u: string) => boolean) {
+async function schView(store: Store, deps: WebDeps, s: ScheduleRow, viewer?: string, isAdmin?: (u: string) => boolean) {
   return {
     mine: viewer ? s.creatorUnionId === viewer : false,
     canManage: !!viewer && (s.creatorUnionId === viewer || !!isAdmin?.(viewer)),
@@ -1102,6 +1110,8 @@ function schView(store: Store, s: ScheduleRow, viewer?: string, isAdmin?: (u: st
     id: s.id, command: store.getCommand(s.commandId)?.name ?? s.commandId, rule: describeRule(s.rule), status: s.status, pauseReason: s.pauseReason,
     next: s.status === 'active' ? formatAt(s.nextRunAt, s.rule.tz) : null, last: s.lastRunAt ? `${formatAt(s.lastRunAt, s.rule.tz)} ${LAST[s.lastStatus ?? ''] ?? ''}` : null,
     args: s.args, thread: s.inThread,
+    // Where results go; null: only its own chat.
+    to: s.targets && await Promise.all(s.targets.map(async t => t === HOME ? { id: HOME } : { id: t, name: (await deps.chatName(t)) ?? t })),
   };
 }
 
@@ -1182,7 +1192,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
     return {
       chatId, name: (await deps.chatName(chatId)) ?? chatId,
       commands: commands.map(c => ({ ...cmdView(c, unionId, deps.isAdmin, store, deps.apps, deps.flow), orphan: orphans.has(c.id) })),
-      schedules: schedules.map(s => schView(store, s, unionId, deps.isAdmin)),
+      schedules: await Promise.all(schedules.map(s => schView(store, deps, s, unionId, deps.isAdmin))),
       pages,
       dirs,
       keepDirs: admin ? [] : keepDirs(store, chatId, [...dirs, ...commands.map(c => store.folderOf(chatId, appFolderKey(c))), ...pages.map(p => p.folder)], unionId),
@@ -1206,7 +1216,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
     center: { pages: centerPages, dirs: store.dirsOf(CENTER) },
     p2p: {
       commands: [...store.listActiveP2pByOwner(unionId), ...devOnly(store, { unionId, chatId: `p2p:${unionId}`, chatType: 'p2p', channel: 'web' })].map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps, deps.flow)),
-      schedules: store.schedulesByCreator(unionId).filter(s => s.chatType === 'p2p').map(s => schView(store, s, unionId)),
+      schedules: await Promise.all(store.schedulesByCreator(unionId).filter(s => s.chatType === 'p2p').map(s => schView(store, deps, s, unionId))),
       pages: allPages.filter(p => p.chatType === 'p2p' && p.ownerUnionId === unionId && !inCenter.has(pageFolderKey(p.id))).map(p => pageView(store, deps, p, unionId)),
       dirs: store.dirsOf(p2pDirs(unionId)),
     },

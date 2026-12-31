@@ -39,6 +39,8 @@ export interface Deps {
   notifyAdmins?(card: object): Promise<void>;
   /** A group's name, for telling someone where a result came from. */
   chatName?(chatId: string): Promise<string | undefined>;
+  /** The groups Amber is in; `external`: it has people from outside the company. */
+  botGroups?(): Promise<{ chatId: string; name: string; external?: boolean }[]>;
 }
 
 /** What the agent says about where it is. Nothing here is trusted as identity. */

@@ -2,7 +2,7 @@
 // as that person. It is bound to the exact reviewed version (spec hash): if the command is retired
 // or changes, the schedule pauses instead of running something nobody approved for it.
 import type { Store, ScheduleRow, RequestRow, CommandRow } from './db.ts';
-import { computeSpecHash, canSchedule } from './db.ts';
+import { computeSpecHash, canSchedule, HOME } from './db.ts';
 import type { Caller, Block } from './engine.ts';
 import { findVisible, runCommand, validateArgs, AmberError, runParams, missingConfig, missingConfigMessage, SERVER_FAULTS } from './engine.ts';
 import { validateRule, nextRun, describeRule, formatAt, defaultTz } from './schedule-rule.ts';
@@ -27,6 +27,8 @@ export const UNREACHABLE_NOTIFY_MS = 30 * 60_000;
 export const UNREACHABLE_PAUSE_MS = 24 * 3600_000;
 export const UNREACHABLE_PAUSED = '执行端超过 24 小时连不上';
 export const MAX_PER_CHAT = 20;
+/** How many places one schedule may report to. */
+export const MAX_TARGETS = 20;
 export const NOT_SCHEDULABLE = '执行前需要本人确认，不能定时执行';
 
 /** Once a week the admins get a list of the schedules that run more than once an hour and take this long on average
@@ -38,6 +40,8 @@ const HEAVY_NEXT = 'heavy_schedules_next';
 const heavyRule = (): Rule => ({ kind: 'weekly', weekday: 1, time: '10:00', tz: defaultTz() });
 
 export const CREATOR_LEFT = '创建人已不在群里';
+export const NOWHERE = '没有可以发送的群了';
+const DELIVERY_FAULTS = new Set(['delivery_failed', 'delivery_partial']);
 /** Too many runs at once (the person's or the machine's cap, or the executor's own): the app did not run, so it is not
  *  the app failing. A due run waits and tries again this often, this many times, then this run is skipped (12-11: the
  *  数捞仔 reports start within half an hour of each other and their executor takes 4 at once). */
@@ -211,6 +215,17 @@ export class Scheduler {
           return;
         }
       }
+      // Groups added by the creator: only while they are in them. Asked before the app runs, so it does not run for nobody.
+      const { to, dropped } = await this.liveTargets(s);
+      if (dropped.length || !to.length) {
+        const names = (await this.groupNames(dropped)).join('、');
+        this.store.setScheduleTargets(s.id, to);
+        this.store.audit(null, 'schedule.targets', { id: s.id, removed: dropped, reason: 'creator_left' });
+        if (!to.length) this.pause(s, NOWHERE);
+        await this.notifyCreator(s, `${to.length ? '定时任务少发了几个群' : '定时任务已暂停'}：${name}`, `定时任务 ${s.id}（${ruleText}）${names ? `不再发送到：${names}。你已经不在群里，或者它变成了外部群。` : '没有执行。'}${to.length ? '其他地方照常发送。' : '\n\n没有其他要发送的地方，任务已暂停。请在网站上修改「发送到」后恢复。'}`);
+        if (!to.length) return;
+        s.targets = to;
+      }
       let r, serverFault = false, thrown: unknown;
       try {
         r = await runCommand(this.store, cmd, s.args, caller, { city: () => this.deps.cityOf(s.creatorUnionId), signer: this.deps.signer }, { viaForm: true });
@@ -303,26 +318,89 @@ export class Scheduler {
 
   /** Posts a run's output where the schedule reports, and privately to each person it @s. */
   private async deliver(s: ScheduleRow, name: string, ruleText: string, r: { runId: string; elapsedMs: number }, blocks: Block[], failed?: { error: string }): Promise<void> {
-    const mentions = await this.deps.mentionsFor(s.chatId, s.chatType, blocks);
-    const card = scheduleResultCard(name, s.creatorOpenId ?? undefined, blocks, r.runId, r.elapsedMs, s.id, ruleText, mentions, failed);
-    try {
-      await this.deps.send(s.chatType === 'p2p' ? { unionId: s.creatorUnionId } : s.replyTo ? { replyTo: s.replyTo, inThread: s.inThread } : { chatId: s.chatId }, card);
-    } catch (e: any) {
-      log('schedule result delivery failed', s.id, e?.response?.data?.code ?? e?.message);
-      if (!failed) this.store.updateSchedule(s.id, { lastStatus: 'delivery_failed' });
+    const to = s.targets ?? [HOME], missed: string[] = [];
+    // Who was @ed, once each however many of the groups they are in: the card and group they are told of.
+    const told = new Map<string, { card: object; chatId: string }>();
+    for (const t of to) {
+      const home = t === HOME, chatId = home ? s.chatId : t, chatType = home ? s.chatType : 'group';
+      // An @ is looked up in the group the card goes to: only its own members.
+      const mentions = await this.deps.mentionsFor(chatId, chatType, blocks);
+      const card = scheduleResultCard(name, s.creatorOpenId ?? undefined, blocks, r.runId, r.elapsedMs, s.id, ruleText, mentions, failed);
+      for (const p of mentions?.people() ?? []) if (!told.has(p)) told.set(p, { card, chatId });
+      try {
+        await this.deps.send(!home ? { chatId } : s.chatType === 'p2p' ? { unionId: s.creatorUnionId } : s.replyTo ? { replyTo: s.replyTo, inThread: s.inThread } : { chatId: s.chatId }, card);
+      } catch (e: any) {
+        missed.push(t);
+        log('schedule result delivery failed', s.id, chatId, e?.response?.data?.code ?? e?.message);
+      }
+    }
+    if (missed.length && !failed) this.store.updateSchedule(s.id, { lastStatus: missed.length < to.length ? 'delivery_partial' : 'delivery_failed' });
+    if (s.targets) {
+      this.store.audit(null, 'schedule.deliver', { id: s.id, runId: r.runId, to, ...(missed.length ? { failed: missed } : {}) });
+      // Told once, not on every run, until all of them got it again.
+      if (missed.length && !DELIVERY_FAULTS.has(s.lastStatus ?? '')) await this.notifyCreator(s, `定时任务的结果没有发到所有群：${name}`,
+        `定时任务 ${s.id}（${ruleText}）已执行，但没有发到：${(await this.groupNames(missed, s)).join('、')}。${missed.length < to.length ? '其他地方已发送。' : ''}\n\n请检查 Amber 机器人是否还在群里、群里是否允许它发言。恢复前不再重复通知。`);
     }
     // Each person the result @s (a group member, by the rules of the @ itself) also gets it privately: an alert @ing
     // someone in a busy group is easy to miss. Bots are woken by the @ in the group and get nothing more.
-    const people = mentions?.people() ?? [];
-    if (people.length) {
-      const dm = scheduleMentionedCard(card, await this.deps.chatName?.(s.chatId).catch(() => undefined));
+    if (told.size) {
       const sent: string[] = [], notSent: string[] = [];
-      for (const openId of people) {
-        try { await this.deps.send({ openId }, dm); sent.push(openId); }
+      for (const [openId, x] of told) {
+        try { await this.deps.send({ openId }, scheduleMentionedCard(x.card, await this.deps.chatName?.(x.chatId).catch(() => undefined))); sent.push(openId); }
         catch (e: any) { notSent.push(openId); log('schedule mention dm failed', s.id, openId, e?.response?.data?.code ?? e?.message); }
       }
       this.store.audit(null, 'schedule.mention_dm', { id: s.id, runId: r.runId, sent, ...(notSent.length ? { failed: notSent } : {}) });
     }
+  }
+
+  /** The targets of a schedule that still hold: its own chat, and the groups its creator is (as far as Amber can tell) still in. */
+  private async liveTargets(s: ScheduleRow): Promise<{ to: string[]; dropped: string[] }> {
+    const to = s.targets ?? [HOME], others = to.filter(t => t !== HOME);
+    if (!others.length) return { to, dropped: [] };
+    const outside = new Set((await this.groups()).filter(g => g.external).map(g => g.chatId));
+    const gone = new Set<string>();
+    await Promise.all(others.map(async t => { if (outside.has(t) || await this.deps.isMember(t, s.creatorUnionId) === false) gone.add(t); }));
+    return { to: to.filter(t => !gone.has(t)), dropped: [...gone] };
+  }
+
+  private async groups(): Promise<{ chatId: string; name: string; external?: boolean }[]> { return (await this.deps.botGroups?.().catch(() => [])) ?? []; }
+
+  private groupNames(ids: string[], s?: ScheduleRow): Promise<string[]> {
+    return Promise.all(ids.map(async t => t === HOME && s?.chatType === 'p2p' ? '你和 Amber 的私聊' : `「${(await this.deps.chatName?.(t === HOME && s ? s.chatId : t).catch(() => undefined)) ?? '（没有取到群名）'}」`));
+  }
+
+  /** The groups a person may have results sent to: Amber and they are both in it, and nobody from outside the company. */
+  async groupsFor(unionId: string): Promise<{ chatId: string; name: string }[]> {
+    const all = (await this.groups()).filter(g => !g.external);
+    const inIt = await Promise.all(all.map(g => this.deps.isMember(g.chatId, unionId)));
+    return all.filter((_, i) => inIt[i] === true).map(g => ({ chatId: g.chatId, name: g.name || g.chatId }));
+  }
+
+  /** What someone chose as targets, checked for them; null = the schedule's own chat only (kept as it always was). */
+  private async checkTargets(to: string[], unionId: string, homeChat: string): Promise<string[] | null> {
+    const list = [...new Set(to.map(t => t === homeChat ? HOME : t))].sort((a, b) => Number(b === HOME) - Number(a === HOME));
+    if (!list.length) throw new AmberError('bad_target', '至少选一个发送的地方');
+    if (list.length > MAX_TARGETS) throw new AmberError('bad_target', `最多发送到 ${MAX_TARGETS} 个群`);
+    const others = list.filter(t => t !== HOME);
+    if (!others.length) return null;
+    const may = new Set((await this.groupsFor(unionId)).map(g => g.chatId)), bad = others.filter(t => !may.has(t));
+    if (bad.length) throw new AmberError('bad_target', '有的群不能选：要你和 Amber 机器人都在群里，而且不是外部群。请重新选择');
+    return list;
+  }
+
+  /** For whoever takes over a schedule: its targets, less the groups they may not send to; its own chat when none is left. */
+  async keepTargets(s: ScheduleRow, unionId: string): Promise<string[] | undefined> {
+    if (!s.targets) return undefined;
+    const may = new Set((await this.groupsFor(unionId)).map(g => g.chatId)), to = s.targets.filter(t => t === HOME || may.has(t));
+    return to.length ? to : undefined;
+  }
+
+  /** Changes where results go. They are read with the creator's access: the creator decides, not an admin. */
+  async setTargets(s: ScheduleRow, to: string[], actor: string): Promise<void> {
+    if (s.creatorUnionId !== actor) throw new AmberError('forbidden', '只有定时任务的创建人可以修改发送到哪里');
+    const targets = await this.checkTargets(to, actor, s.chatId);
+    this.store.setScheduleTargets(s.id, targets);
+    this.store.audit(actor, 'schedule.targets', { id: s.id, to: targets ?? [HOME], before: s.targets ?? [HOME] });
   }
 
   /** Called when a person confirms a "schedule" request. The clicker becomes the creator. */
@@ -334,7 +412,7 @@ export class Scheduler {
   }
 
   /** Creates a schedule for `creator` (a person identified by Feishu: a card click or a website session). */
-  async create(o: { cmd: CommandRow; chatId: string; chatType: 'group' | 'p2p'; replyTo: string | null; inThread: boolean; creator: Caller; args: Record<string, string>; rule: unknown; requestedBy: string; via: Record<string, unknown> }): Promise<ScheduleRow> {
+  async create(o: { cmd: CommandRow; chatId: string; chatType: 'group' | 'p2p'; replyTo: string | null; inThread: boolean; creator: Caller; args: Record<string, string>; rule: unknown; to?: string[]; requestedBy: string; via: Record<string, unknown> }): Promise<ScheduleRow> {
     const { cmd, creator } = o;
     if (cmd.status !== 'active' || computeSpecHash(cmd) !== cmd.specHash) throw new AmberError('changed', '应用未生效或与审核版本不一致');
     if (!canSchedule(cmd.options)) throw new AmberError('not_schedulable', `这个应用${NOT_SCHEDULABLE}`);
@@ -345,11 +423,12 @@ export class Scheduler {
     await validateArgs(runParams(cmd.params), o.args, { city: () => this.deps.cityOf(creator.unionId) });
     const unset = missingConfig(this.store, cmd);
     if (unset.length) throw new AmberError('missing_config', missingConfigMessage(unset));
+    const targets = o.to ? await this.checkTargets(o.to, creator.unionId, o.chatId) : null;
     const s = this.store.insertSchedule({
       commandId: cmd.id, specHash: cmd.specHash, chatId: o.chatId, chatType: o.chatType, replyTo: o.replyTo, inThread: o.inThread,
-      creatorUnionId: creator.unionId, creatorOpenId: creator.openId ?? null, args: o.args, rule, nextRunAt: nextRun(rule, Date.now()), requestedBy: o.requestedBy,
+      creatorUnionId: creator.unionId, creatorOpenId: creator.openId ?? null, args: o.args, rule, nextRunAt: nextRun(rule, Date.now()), requestedBy: o.requestedBy, targets,
     });
-    this.store.audit(creator.unionId, 'schedule.create', { id: s.id, commandId: cmd.id, specHash: cmd.specHash, rule, args: o.args, ...o.via });
+    this.store.audit(creator.unionId, 'schedule.create', { id: s.id, commandId: cmd.id, specHash: cmd.specHash, rule, args: o.args, ...(targets ? { to: targets } : {}), ...o.via });
     log('schedule created', s.id, cmd.name, describeRule(rule));
     return s;
   }
@@ -415,6 +494,7 @@ export class Scheduler {
   }
 
   resume(s: ScheduleRow, actor: string): ScheduleRow {
+    if (s.targets && !s.targets.length) throw new AmberError('bad_target', `${NOWHERE}，请先修改「发送到」`);
     const cmd = this.store.getCommand(s.commandId);
     if (!cmd || cmd.status !== 'active' || cmd.specHash !== s.specHash) throw new AmberError('changed', '应用已下线或已更新，不能恢复；请让 agent 用新版本重新创建');
     this.unreachableSince.delete(s.id);
@@ -435,7 +515,7 @@ export class Scheduler {
 
   view(s: ScheduleRow, viewer?: string): ScheduleView & { command: string; args: Record<string, string>; rule: Rule; nextRunAt: number; lastStatus: string | null; lastRunId: string | null } {
     const cmd = this.store.getCommand(s.commandId);
-    const last = s.lastRunAt ? `上次 ${formatAt(s.lastRunAt, s.rule.tz)} ${({ ok: '成功', ok_silent: '成功（无输出）', failed: '失败', missed: '错过（Amber 未运行）', skipped_overlap: '跳过（上次未结束）', busy_retry: '排队中（同时运行的应用已满，稍后重试）', busy_skipped: '跳过（同时运行的应用一直是满的）', delivery_failed: '结果发送失败', server_error: '未执行（Amber 服务端问题）', unreachable: '未执行（执行端暂时连不上）', unreachable_notified: '未执行（执行端连不上）' } as Record<string, string>)[s.lastStatus ?? ''] ?? ''}` : '还没运行过';
+    const last = s.lastRunAt ? `上次 ${formatAt(s.lastRunAt, s.rule.tz)} ${({ ok: '成功', ok_silent: '成功（无输出）', failed: '失败', missed: '错过（Amber 未运行）', skipped_overlap: '跳过（上次未结束）', busy_retry: '排队中（同时运行的应用已满，稍后重试）', busy_skipped: '跳过（同时运行的应用一直是满的）', delivery_failed: '结果发送失败', delivery_partial: '成功，但有的群没发到', server_error: '未执行（Amber 服务端问题）', unreachable: '未执行（执行端暂时连不上）', unreachable_notified: '未执行（执行端连不上）' } as Record<string, string>)[s.lastStatus ?? ''] ?? ''}` : '还没运行过';
     return {
       id: s.id, name: cmd?.name ?? s.commandId, command: cmd?.name ?? s.commandId, ruleText: describeRule(s.rule), nextText: formatAt(s.nextRunAt, s.rule.tz),
       status: s.status, pauseReason: s.pauseReason, creatorOpenId: s.creatorOpenId, lastText: last, canManage: viewer ? this.canManage(s, viewer) : false, mine: !!viewer && viewer === s.creatorUnionId,

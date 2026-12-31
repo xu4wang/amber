@@ -229,7 +229,11 @@ export interface ScheduleRow {
   creatorUnionId: string; creatorOpenId: string | null; args: Record<string, string>; rule: import('./schedule-rule.ts').Rule;
   status: ScheduleStatus; pauseReason: string | null; nextRunAt: number; lastRunId: string | null; lastRunAt: number | null;
   lastStatus: string | null; failCount: number; requestedBy: string | null; createdAt: number;
+  /** Where results go: HOME (its own chat, chatId above) and/or chat_ids of other groups. null = HOME only. */
+  targets: string[] | null;
 }
+/** In a schedule's targets: the chat the schedule lives in. */
+export const HOME = 'home';
 
 export class Store {
   db: DatabaseSync;
@@ -579,6 +583,7 @@ export class Store {
       updated_at INTEGER NOT NULL,
       reminded_at INTEGER
     )`);
+    if (!(this.db.prepare('PRAGMA table_info(schedules)').all() as { name: string }[]).some(c => c.name === 'targets_json')) this.db.exec('ALTER TABLE schedules ADD COLUMN targets_json TEXT');
     const runCols = (this.db.prepare(`PRAGMA table_info(runs)`).all() as { name: string }[]).map(c => c.name);
     if (!runCols.includes('schedule_id')) this.db.exec('ALTER TABLE runs ADD COLUMN schedule_id TEXT');
     // Which page app a run came from (channel 'page'). Runs from before the column: matched once to their page.call
@@ -1004,12 +1009,17 @@ export class Store {
 
   // ---------- schedules (D32)
 
-  insertSchedule(s: Omit<ScheduleRow, 'id' | 'createdAt' | 'status' | 'pauseReason' | 'lastRunId' | 'lastRunAt' | 'lastStatus' | 'failCount'>): ScheduleRow {
-    const row: ScheduleRow = { ...s, id: randomUUID().slice(0, 8), createdAt: Date.now(), status: 'active', pauseReason: null, lastRunId: null, lastRunAt: null, lastStatus: null, failCount: 0 };
-    this.db.prepare(`INSERT INTO schedules (id, command_id, spec_hash, chat_id, chat_type, reply_to, in_thread, creator_union_id, creator_open_id, args_json, rule_json, status, next_run_at, requested_by, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.id, row.commandId, row.specHash, row.chatId, row.chatType, row.replyTo, row.inThread ? 1 : 0,
-      row.creatorUnionId, row.creatorOpenId, JSON.stringify(row.args), JSON.stringify(row.rule), row.status, row.nextRunAt, row.requestedBy, row.createdAt);
+  insertSchedule(s: Omit<ScheduleRow, 'id' | 'createdAt' | 'status' | 'pauseReason' | 'lastRunId' | 'lastRunAt' | 'lastStatus' | 'failCount' | 'targets'> & { targets?: string[] | null }): ScheduleRow {
+    const row: ScheduleRow = { ...s, targets: s.targets ?? null, id: randomUUID().slice(0, 8), createdAt: Date.now(), status: 'active', pauseReason: null, lastRunId: null, lastRunAt: null, lastStatus: null, failCount: 0 };
+    this.db.prepare(`INSERT INTO schedules (id, command_id, spec_hash, chat_id, chat_type, reply_to, in_thread, creator_union_id, creator_open_id, args_json, rule_json, status, next_run_at, requested_by, created_at, targets_json)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.id, row.commandId, row.specHash, row.chatId, row.chatType, row.replyTo, row.inThread ? 1 : 0,
+      row.creatorUnionId, row.creatorOpenId, JSON.stringify(row.args), JSON.stringify(row.rule), row.status, row.nextRunAt, row.requestedBy, row.createdAt, row.targets && JSON.stringify(row.targets));
     return row;
+  }
+
+  /** Where a schedule's results go from now on; null = its own chat only. */
+  setScheduleTargets(id: string, targets: string[] | null): void {
+    this.db.prepare('UPDATE schedules SET targets_json = ? WHERE id = ?').run(targets && JSON.stringify(targets), id);
   }
 
   private toSchedule(r: Record<string, unknown>): ScheduleRow {
@@ -1019,6 +1029,7 @@ export class Store {
       args: JSON.parse(String(r.args_json)), rule: JSON.parse(String(r.rule_json)), status: r.status as ScheduleStatus, pauseReason: (r.pause_reason as string) ?? null,
       nextRunAt: Number(r.next_run_at), lastRunId: (r.last_run_id as string) ?? null, lastRunAt: r.last_run_at ? Number(r.last_run_at) : null,
       lastStatus: (r.last_status as string) ?? null, failCount: Number(r.fail_count), requestedBy: (r.requested_by as string) ?? null, createdAt: Number(r.created_at),
+      targets: r.targets_json ? JSON.parse(String(r.targets_json)) : null,
     };
   }
 
