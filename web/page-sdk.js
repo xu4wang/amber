@@ -1265,14 +1265,14 @@
 .amber-filters .go{margin-left:auto;border:0;border-radius:4px;padding:5px 16px;background:#3370ff;color:#fff;cursor:pointer;font:inherit}
 .amber-explain-btn{margin-left:auto;border:1px solid ${LINE};border-radius:4px;background:#fff;color:#3370ff;font:inherit;font-size:12px;line-height:20px;padding:0 8px;cursor:pointer}
 .amber-explain-btn:hover{background:#eaf0ff}
-.amber-explain{position:fixed;top:0;right:0;bottom:0;z-index:2147483000;width:min(440px,100vw);box-sizing:border-box;overflow:auto;background:#fff;color:#1f2329;border-left:1px solid ${LINE};box-shadow:-6px 0 24px rgba(0,0,0,.12);padding:16px 18px;font-size:13px;line-height:1.65}
+.amber-explain{position:fixed;top:0;right:0;bottom:0;z-index:2147483000;width:min(560px,100vw);box-sizing:border-box;overflow:auto;background:#fff;color:#1f2329;border-left:1px solid ${LINE};box-shadow:-6px 0 24px rgba(0,0,0,.12);padding:16px 18px;font-size:13px;line-height:1.65}
 .amber-explain header{position:sticky;top:-16px;z-index:1;display:flex;align-items:center;gap:8px;margin:-16px -18px 0;padding:12px 14px 10px 18px;background:#fff;border-bottom:1px solid ${LINE};font-size:16px;font-weight:600}
 .amber-explain header button{flex:none;display:flex;align-items:center;gap:4px;height:36px;margin-left:auto;padding:0 12px 0 8px;border:1px solid ${LINE};border-radius:6px;background:#fff;font:inherit;font-size:14px;font-weight:500;color:#1f2329;cursor:pointer}
 .amber-explain header button svg{width:20px;height:20px}.amber-explain header button:hover{background:#f5f6f8}.amber-explain .b{margin-top:12px}
 .amber-explain:focus{outline:none}
 .amber-explain h4{margin:16px 0 6px;font-size:13px}.amber-explain p{margin:6px 0}.amber-explain .m{color:${MUTED};font-size:12px}
-.amber-explain .c{background:#f5f6f8;border-radius:6px;padding:10px 12px;margin-top:12px}
-.amber-explain .bad{color:#b42318}.amber-explain ul{margin:4px 0;padding-left:18px}
+.amber-explain .c{white-space:pre-line;background:#f5f6f8;border-radius:6px;padding:10px 12px;margin-top:12px}
+.amber-explain .h{margin-top:10px}.amber-explain .bad{color:#b42318}.amber-explain ul{margin:4px 0;padding-left:18px}
 .amber-explain table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .amber-explain th,.amber-explain td{padding:6px 4px;border-bottom:1px solid ${LINE};text-align:right}.amber-explain th:first-child,.amber-explain td:first-child{text-align:left}
 .amber-explain th{color:${MUTED};font-weight:500}.amber-explain .up{color:#00b42a}.amber-explain .down{color:#f53f3f}
@@ -1545,7 +1545,8 @@
   /**
    * 归因: Amber.explain({ title: '上账金额', app: '指标归因', args: { metric: 'bill' }, format }) runs the app as the viewer and shows, at the
    * right, where the change came from. The app prints a ```json block:
-   *   { cur, prev, curLabel, prevLabel, format, conclusion, normal, breakdowns: [{ name: '业务类型', rows: [{ name, cur, prev }] }], check: ['…'] }
+   *   { cur, prev, curLabel, prevLabel, format, conclusion, normal, breakdowns: [{ name: '业务类型', rows: [{ name, cur, prev }] }], check: ['…'],
+   *     highlights: ['周末…'], trend: [{ label: '12-17 周四', cur, prev }] }   (both optional: points worked out by the app, and a line for each period)
    * Every number comes from the app; `conclusion` is text (shown as it is, never as HTML), `check` what a person should look into.
    */
   let explainBox, explainNo = 0, explainKey;
@@ -1583,9 +1584,12 @@
       return `<h4>按${esc(b.name)}</h4><table><thead><tr><th>${esc(b.name)}</th><th>${esc(d.prevLabel || '对比期')}</th><th>${esc(d.curLabel || '本期')}</th><th>变化</th></tr></thead><tbody>${top.map(x => `<tr><td>${esc(x.name)}</td><td>${num(x.prev)}</td><td>${num(x.cur)}</td><td>${signed(x.cur - x.prev)}</td></tr>`).join('')}</tbody></table>`;
     };
     body.innerHTML = `<p>${esc(d.prevLabel || '对比期')} ${num(d.prev)} → ${esc(d.curLabel || '本期')} <b>${num(d.cur)}</b>，${signed(d.cur - d.prev)}（${rate(d.cur, d.prev)}）</p>
-      <div class="c">${d.normal ? '<b>在正常波动范围内。</b> ' : ''}${esc(d.conclusion || '')}</div>${asList(d.breakdowns).map(part).join('')}
+      <div class="c">${d.normal ? '<b>在正常波动范围内。</b> ' : ''}${esc(d.conclusion || '')}</div>
+      ${asList(d.highlights).length ? `<ul class="h">${asList(d.highlights).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${asList(d.trend).length ? '<h4>每日走势</h4><div class="t"></div>' : ''}${asList(d.breakdowns).map(part).join('')}
       ${asList(d.check).length ? `<h4>需要人工核实</h4><ul>${asList(d.check).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       <p class="m">数字由程序计算，结论文字由大模型写，只说明变化出在哪里，不代表原因。</p>`;
+    if (asList(d.trend).length) Amber.chart(body.querySelector('.t'), { type: 'line', data: d.trend, x: 'label', y: ['cur', 'prev'], labels: { cur: d.curLabel || '本期', prev: d.prevLabel || '对比期' }, format: f, height: 200 });
     return d;
   };
 
