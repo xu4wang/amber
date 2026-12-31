@@ -1009,7 +1009,8 @@ function renderTree() {
   html += node('groups', `${tr`我的群聊`}<span class="count">${groupApps}</span>`,
     o.groups.map(g => folder(g.name, 'group:' + g.chatId, g.commands, g.schedules, g.pages || [], g.dirs || [], !g.outside, g.keepDirs || [])).join('') || `<div class="empty-leaf">${tr`还没有群里的应用`}</div>`);
   // Pages others shared with you out of their private chats; those of groups are under the group.
-  if (o.shared && o.shared.length) html += node('shared', `${tr`分享给我的`}<span class="count">${o.shared.length}</span>`, o.shared.map(pg => pageLeaf(pg, 'shared')).join(''));
+  // Shown while empty too: gone, it looks like something broke.
+  if (o.shared) html += node('shared', `${tr`分享给我的`}<span class="count">${o.shared.length}</span>`, o.shared.map(pg => pageLeaf(pg, 'shared')).join('') || `<div class="empty-leaf">${tr`还没有人从私聊分享报表给你`}</div>`);
   html += folder(tr`全局应用`, 'global', o.global, []);
   if (STORE && STORE.ok) {
     html += node('store', `Amber Store<span class="count">${STORE.apps.length}</span>`, STORE.apps.map(a => {
