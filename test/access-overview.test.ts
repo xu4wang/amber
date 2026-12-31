@@ -39,6 +39,7 @@ test('权限总览: an admin sees everyone, a creator their own reports, and peo
     assert.deepEqual(c0.people.map((p: any) => [p.id, p.pages.map((x: any) => [x.title, x.own, x.canTakeOff]).sort()]), [[carol.unionId, [['r1', false, false], ['r2', false, false]]]]);
     assert.deepEqual(c0.log.map((e: any) => e.personId), [carol.unionId, carol.unionId]);
     assert.equal(JSON.stringify(c0).includes(alice.unionId), false);
+    assert.ok(c0.people[0].pages.every((x: any) => x.ownerId === bob.unionId));
 
     const off = (c: string, pages: string[], person = carol.unionId) => post(c, '/web/api/access/remove', { items: pages.map(page => ({ page, person })), reason: ' 转岗 ' });
     assert.equal((await off(carolC, ids)).body.error, 'forbidden');

@@ -1131,7 +1131,7 @@ async function accessOverview(store: Store, deps: WebDeps, svc: PageService, vie
   for (const e of events) if (e.kind === 'add' && e.person) last.set(`${e.pageId} ${e.person}`, e);
   const people = new Map<string, object[]>();
   for (const { page: p, whole, canTakeOff } of pages) {
-    const row = { id: p.id, title: svc.label(p), owner: await nameOf(p.ownerUnionId) };
+    const row = { id: p.id, title: svc.label(p), owner: await nameOf(p.ownerUnionId), ownerId: p.ownerUnionId };
     const add = (u: string, x: object) => people.set(u, [...(people.get(u) ?? []), { ...row, lastOpen: opens.get(`${p.id} ${u}`) ?? null, ...x }]);
     if (whole) add(p.ownerUnionId, { own: true, at: p.createdAt, open: true });
     if (p.access === 'owner') continue;
