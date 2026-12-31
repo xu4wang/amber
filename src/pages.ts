@@ -1105,6 +1105,36 @@ export class PageService {
     this.store.audit(by, 'page.access', { id: p.id, name: p.name, access, members, ...more });
   }
 
+  /** 报表权限 (admins): takes people off anyone's pages, all of them or none. Adding stays with approvals. */
+  async takeOff(items: { page: string; person: string }[], actor: string, reason: string): Promise<{ told: number }> {
+    const may = () => !!this.deps.isAdmin?.(actor);
+    if (!may()) throw new AmberError('forbidden', '只有管理员可以在这里移除权限');
+    if (!items.length || items.length > 500) throw new AmberError('bad_request', '请选要移除的权限，一次最多 500 条');
+    const plans: { p: PageRow; plan: AccessPlan; told: string[] }[] = [], off = new Map<string, Set<string>>();
+    for (const x of items) off.set(x.page, (off.get(x.page) ?? new Set()).add(x.person));
+    const changed = () => new AmberError('conflict', '名单刚刚有变化，请刷新后再改');
+    for (const [id, people] of off) {
+      const p = this.store.getPage(id);
+      if (!p || p.status !== 'active') throw new AmberError('not_found', '报表已经不在了，请刷新后再试');
+      if (p.access === 'owner' || [...people].some(u => !p.members.includes(u))) throw changed();
+      const members = p.members.filter(u => !people.has(u));
+      // Nobody left on the list of a page shared by name: the owner's alone.
+      const plan = accessPlan(p, members.length || p.access === 'group' ? p.access : 'owner', members);
+      plans.push({ p, plan, told: (await this.takenOff(p, plan)).filter(u => people.has(u)) });
+    }
+    this.store.atomically(() => {
+      for (const { p } of plans) {
+        const now = this.store.getPage(p.id);
+        if (!now || now.status !== 'active' || accessVersion(now) !== accessVersion(p) || !may()) throw changed();
+      }
+      for (const { p, plan, told } of plans) {
+        this.grant(p, actor, plan.access, plan.members, { ...(reason ? { reason } : {}), ...(told.length ? { told } : {}) }, plan.direct);
+        for (const u of told) this.store.addMessage({ unionId: u, kind: 'page_removed', pageId: p.id, title: this.label(p), actor });
+      }
+    });
+    return { told: new Set(plans.flatMap(x => x.told)).size };
+  }
+
   /** The display name ('' = back to amber.json's) and description people see on the website. At once, also for a page
    *  others use: neither touches its files or what it may call. */
   edit(id: string, actor: string, isAdmin: boolean, rawTitle: unknown, rawDescription: unknown): PageRow {

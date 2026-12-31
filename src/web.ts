@@ -17,6 +17,7 @@ import { envsHash, effectiveAccess, credentialPaths, type ExecutorHub } from './
 import type { AppStore } from './apps.ts';
 import type { Flow } from './flow.ts';
 import { outputBlocks, type PageService } from './pages.ts';
+import { accessEvents, type AccessEvent } from './access-log.ts';
 import type { TriggerService } from './triggers.ts';
 import type { LarkOAuth, LarkUserVault, AuthOutcome } from './lark-user.ts';
 import type { Assistant } from './assist.ts';
@@ -415,6 +416,10 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           return json(res, 200, { ok: true, messages: out, unread: store.unreadMessages(who.unionId), requestUrl: deps.pages?.requestUrl ?? null });
         }
         if (req.method === 'GET' && url.pathname === '/web/api/overview') return json(res, 200, { ok: true, ...(await overview(store, deps, who.unionId)), timezones: timezones() });
+        if (deps.pages && req.method === 'GET' && url.pathname === '/web/api/access') {
+          if (!deps.isAdmin(who.unionId)) return json(res, 404, { ok: false, error: 'not_found' });
+          return json(res, 200, { ok: true, ...await accessOverview(store, deps, deps.pages) });
+        }
         if (req.method === 'GET' && url.pathname === '/web/api/audit') {
           // The audit log (admins only): newest first, filtered by category, text or person; 50 at a time.
           if (!deps.isAdmin(who.unionId)) return json(res, 404, { ok: false, error: 'not_found' });
@@ -716,6 +721,10 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           const sch = await deps.scheduler.create({ cmd: t.cmd, chatId: t.chatId, chatType: t.chatType, replyTo: null, inThread: false, creator: { ...person, chatId: t.chatId, chatType: t.chatType },
             args, rule: parseRule(String(body.at ?? ''), String(body.tz || defaultTz())), requestedBy: 'web', via: { via: 'web' } });
           return json(res, 200, { ok: true, scheduleId: sch.id, rule: describeRule(sch.rule), next: formatAt(sch.nextRunAt, sch.rule.tz) });
+        }
+        if (deps.pages && url.pathname === '/web/api/access/remove') {
+          const items = Array.isArray(body.items) ? body.items.map((x: any) => ({ page: String(x?.page ?? ''), person: String(x?.person ?? '') })) : [];
+          return json(res, 200, { ok: true, ...await deps.pages.takeOff(items, who.unionId, String(body.reason ?? '').trim().slice(0, 200)) });
         }
         if (url.pathname === '/web/api/messages/read') {
           const all = body.all === true, id = Number(body.id);
@@ -1111,6 +1120,37 @@ function keepDirs(store: Store, chatId: string, seen: string[], unionId: string)
   return [...all].filter(p => !mayRemove(store, chatId, p, unionId));
 }
 
+/** 报表权限 (admins): who is on the lists of all pages, and every change of that, newest first. */
+async function accessOverview(store: Store, deps: WebDeps, svc: PageService) {
+  const pages = store.listPages().filter(p => p.status === 'active'), of = new Map(pages.map(p => [p.id, p])), opens = store.lastOpens();
+  const events = accessEvents(store.accessRecords()).filter(e => of.has(e.pageId));
+  const names = new Map<string, Promise<string>>();
+  const nameOf = (u: string) => { if (!names.has(u)) names.set(u, deps.nameOf(u).catch(() => undefined).then(n => n ?? u)); return names.get(u)!; };
+  const asker = new Map<string, string | undefined>();
+  const askerOf = (i: string) => { if (!asker.has(i)) asker.set(i, store.getPageRequest(i)?.data.initiator); return asker.get(i); };
+  const basis = async (e: AccessEvent) => { const who = e.request && askerOf(e.request); return { request: !!e.request, asker: who ? await nameOf(who) : null, reason: e.reason ?? null }; };
+  const last = new Map<string, AccessEvent>();   // how each person came to each page
+  for (const e of events) if (e.kind === 'add' && e.person) last.set(`${e.pageId} ${e.person}`, e);
+  const people = new Map<string, object[]>();
+  for (const p of pages) {
+    const row = { id: p.id, title: svc.label(p), owner: await nameOf(p.ownerUnionId), ownerId: p.ownerUnionId };
+    const add = (u: string, x: object) => people.set(u, [...(people.get(u) ?? []), { ...row, lastOpen: opens.get(`${p.id} ${u}`) ?? null, ...x }]);
+    add(p.ownerUnionId, { own: true, at: p.createdAt, open: true });
+    if (p.access === 'owner') continue;
+    for (const u of p.members) if (u !== p.ownerUnionId) {
+      const e = last.get(`${p.id} ${u}`);
+      add(u, { own: false, byOwner: e?.by === p.ownerUnionId, at: e?.at ?? null, open: await svc.canView(p, u), ...(e ? await basis(e) : {}) });
+    }
+  }
+  const out = await Promise.all([...people].map(async ([id, l]) => ({ id, name: await nameOf(id), pages: l })));
+  return {
+    people: out.sort((a, b) => a.name.localeCompare(b.name, 'zh')),
+    // Pages still open to a whole group: whoever is in it is not on a list.
+    groups: pages.filter(p => p.access === 'group').map(p => svc.label(p)),
+    log: await Promise.all(events.reverse().slice(0, 2000).map(async e => ({ at: e.at, kind: e.kind, page: svc.label(of.get(e.pageId)!), pageId: e.pageId, person: e.person && await nameOf(e.person), personId: e.person, by: e.by && await nameOf(e.by), ...await basis(e) }))),
+  };
+}
+
 async function overview(store: Store, deps: WebDeps, unionId: string) {
   const groups: { chatId: string; name: string; commands: unknown[]; schedules: unknown[]; pages: unknown[]; dirs: string[]; keepDirs: string[] }[] = [];
   const admin = deps.isAdmin(unionId);
@@ -1128,13 +1168,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
     if (!admin) {
       const m = await deps.isMember(chatId, unionId);
       if (m === undefined) membershipUnknown = true;
-      if (m !== true) {
-        // Not in the group (or not known): only the pages shared with this person by name, which they open without it.
-        const shared = allPages.filter(p => p.chatId === chatId && !inCenter.has(pageFolderKey(p.id)) && (p.access === 'people' || p.access === 'group' || p.direct.includes(unionId)) && p.members.includes(unionId))
-          .map(p => pageView(store, deps, p, unionId));
-        if (!shared.length) return null;
-        return { chatId, name: (await deps.chatName(chatId)) ?? chatId, commands: [], schedules: [], pages: shared, dirs: [], keepDirs: [], outside: true };
-      }
+      if (m !== true) return null;   // pages of it shared with this person by name are under 分享给我的
     }
     const commands = [...store.listActiveByChat(chatId).filter(c => c.scopeType === 'group' && (admin || c.ownerUnionId === unionId)),
       ...devOnly(store, { unionId, chatId, chatType: 'group', channel: 'web' })];
@@ -1156,6 +1190,10 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
   }));
   for (const g of found) if (g) groups.push(g);
   groups.sort((a, b) => a.name.localeCompare(b.name, 'zh', { numeric: true }) || a.chatId.localeCompare(b.chatId));   // as pages are
+  // 分享给我的: every page of someone else's this person was given by name and may open, made in a group or in a private chat.
+  // Those of a group they are in are listed there too. The owner's folders in a private chat are the owner's own.
+  const shared = (await Promise.all(allPages.map(async p => p.ownerUnionId !== unionId && p.members.includes(unionId) && !inCenter.has(pageFolderKey(p.id)) && await deps.pages!.canView(p, unionId)
+    ? { ...pageView(store, deps, p, unionId), folder: '' } : null))).filter(x => x !== null);
   // 报表中心: the pages moved there that this person may open (admins see all of them, to manage).
   const centerFiled = inCenter;
   const centerPages = [];
@@ -1172,9 +1210,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
       pages: allPages.filter(p => p.chatType === 'p2p' && p.ownerUnionId === unionId && !inCenter.has(pageFolderKey(p.id))).map(p => pageView(store, deps, p, unionId)),
       dirs: store.dirsOf(p2pDirs(unionId)),
     },
-    // Shared by name out of someone else's private chat: no group to list them under. The owner's folders there are the owner's own.
-    shared: allPages.filter(p => p.chatType === 'p2p' && p.ownerUnionId !== unionId && p.access === 'people' && p.members.includes(unionId) && !inCenter.has(pageFolderKey(p.id)))
-      .map(p => ({ ...pageView(store, deps, p, unionId), folder: '' })),
+    shared,
     groups,
     global: store.listActiveGlobal().map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps, deps.flow)),
     trash: await Promise.all((deps.trash?.list(unionId) ?? []).map(async t => ({ kind: t.kind, id: t.id, name: t.name, at: t.at, until: t.at + TRASH_KEEP_MS, may: deps.trash!.may(t, unionId),

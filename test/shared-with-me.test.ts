@@ -62,3 +62,31 @@ test('我的群聊: groups are listed by name, as pages are', async () => {
     assert.deepEqual(o.groups.map((g: any) => g.name), ['1号群', '风控2群', '风控10群', 'KMate']);
   } finally { await env.close?.(); }
 });
+
+test('分享给我的: pages of groups too; a group one is not in is not listed for them', async () => {
+  const env = await makeEnv();
+  const { fake, bob, carol } = env;   // bob owns the pages; carol is in one of the two groups
+  const web = `http://127.0.0.1:${env.webPort}`;
+  const login = async (u: any) => { await env.dm(u, '登录'); return (await fetch(urlButton(fake.sent.at(-1)!.card)!, { redirect: 'manual' })).headers.get('set-cookie')!.split(';')[0]; };
+  const see = async (cookie: string) => (await (await fetch(`${web}/web/api/overview`, { headers: { cookie } })).json()) as any;
+  try {
+    const ids: string[] = [];
+    for (const [chatId, members] of [['oc_in', ['BOT', bob.unionId, carol.unionId]], ['oc_out', ['BOT', bob.unionId]]] as const) {
+      fake.chats.set(chatId, { mode: 'group', name: chatId, members: new Set(members) });
+      await env.api('POST', '/v1/pages', { chatId, chatType: 'group', user: bob.email, label: 'TestBot', name: 'p-' + chatId.slice(3), files: [file('index.html', '<h1>x</h1>'), file('amber.json', '{}')] });
+      const c = fake.sent.at(-1)!;
+      await env.click(bob, c.id, button(c.card, 'pg_ok')!);
+      ids.push(env.amber.store.pageByName(chatId, 'p-' + chatId.slice(3))!.id);
+    }
+    const carolC = await login(carol);
+    assert.deepEqual((await see(carolC)).shared, []);
+    for (const id of ids) env.amber.store.updatePage(id, { access: 'people', members: [carol.unionId] });
+    let o = await see(carolC);
+    assert.deepEqual(o.shared.map((p: any) => p.id).sort(), [...ids].sort());
+    assert.deepEqual(o.groups.map((g: any) => [g.chatId, g.pages.map((p: any) => p.id)]), [['oc_in', [ids[0]]]]);
+    // 'members' also takes being in the group: what she could not open is not listed.
+    env.amber.store.updatePage(ids[1], { access: 'members', members: [carol.unionId] });
+    o = await see(carolC);
+    assert.deepEqual(o.shared.map((p: any) => p.id), [ids[0]]);
+  } finally { await env.close?.(); }
+});
