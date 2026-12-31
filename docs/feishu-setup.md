@@ -92,7 +92,7 @@ curl -s "https://open.feishu.cn/open-apis/approval/v4/approvals/<approval_code>"
 "pageRequests": { "code": "approval_code", "pagesField": "页面名称控件的 id", "peopleField": "联系人控件的 id", "commentAs": "ou_…" }
 ```
 
-Amber 每 60 秒查一次新的审批单，找到页面和它们声明需要的内容（`requires`），按读到时的情况记下来，之后页面改版也不影响这份记录。有应用没声明时，这张单标为暂时不能办理，创建人补上声明后自动更新，不用重新提交。
+Amber 每 60 秒查一次新的审批单，找到页面和它们声明需要的内容（`requires`），按读到时的情况记下来，之后页面改版也不影响这份记录。有应用没声明，或者页面没有写明[数据来源](pages.md)（`amber.json` 的 `sources`）时，这张单标为暂时不能办理，创建人补上声明后自动更新，不用重新提交。
 
 服务开始要求声明之前就在用的应用，可以由管理员一次补齐，不用重新提交和审核。写一个文件，用 `amber cli declare 文件.json` 检查，加 `--apply` 导入：
 

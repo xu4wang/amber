@@ -1,6 +1,8 @@
 import * as lark from '@larksuiteoapi/node-sdk';
 import { PageService } from './pages.ts';
 import { PageRequests, requestFormUrl } from './page-requests.ts';
+import { askingServices } from './page-sources.ts';
+import { declaredFor } from './late-declarations.ts';
 import { TriggerService } from './triggers.ts';
 import { emitEvent, appEvent } from './events.ts';
 import { randomUUID } from 'node:crypto';
@@ -132,10 +134,11 @@ export class AmberBot {
     this.agent = new AgentGate(store, deps);
     this.pages = new PageService(store, cfg.dataDir, {
       send: deps.send, patch: deps.patch, isMember: deps.isMember, rosterOf: c => this.rosterOf(c), rosterNow: c => this.memberCache.get(c), isAdmin: u => this.isAdmin(u), cityOf: deps.cityOf, facts: { signer: this.signer }, webUrl: () => cfg.webBaseUrl,
+      asking: () => askingServices(cfg.services), declared: (c, s) => declaredFor(store, c, s),
       uploadImage: async png => { const r = await this.client.im.v1.image.create({ data: { image_type: 'message', image: png } }) as any; return r?.image_key ?? r?.data?.image_key; },
     });
     if (cfg.pageRequests) this.pageRequests = new PageRequests(this.client, store, cfg.pageRequests, {
-      label: p => this.pages.label(p), resolveApp: (p, n) => this.pages.resolveApp(p, n), embedded: p => this.pages.embedded(p),
+      label: p => this.pages.label(p), resolveApp: (p, n) => this.pages.resolveApp(p, n), embedded: p => this.pages.embedded(p), sources: (p, apps) => this.pages.sourceCheck(p, apps),
       declaring: () => Object.entries(cfg.services).filter(([, d]) => d.requires).map(([n]) => n),
       open: (ids, people, by) => this.pages.open(ids, people, by), url: p => this.pages.url(p as any), nameOf: u => this.nameOf(u), send: (to, card, once) => this.flow.send(to, card, once),
     });

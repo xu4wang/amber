@@ -38,6 +38,7 @@ import { diffFile, type FileDiff } from './textdiff.ts';
 import { emitEvent } from './events.ts';
 import type { Flow, ClaimPages } from './flow.ts';
 import { normFolder, pageFolderKey, CENTER, isNewDir } from './folder.ts';
+import { mentioned, mustSay, readSources, type AskingService, type PageSources } from './page-sources.ts';
 import { checkBase, devLabel, type CurrentVersion } from './base.ts';
 
 export const MAX_PAGE_FILES = 200;
@@ -127,6 +128,10 @@ export interface PageDeps {
   isAdmin?(unionId: string): boolean;
   cityOf(unionId: string): Promise<string | undefined>;
   facts: Pick<CallerFacts, 'signer'>;
+  /** Services that ask apps to declare what they need: with any, a page says where data comes from that no such app brings. */
+  asking?(): AskingService[];
+  /** What this version of an app declared for a service, itself or filled in later. */
+  declared?(c: CommandRow, service: string): string[] | undefined;
   /** Where the shell is (Amber's website), e.g. http://amber.example.com. */
   webUrl: () => string;
   /** Uploads a PNG for cards; returns its image key. */
@@ -187,6 +192,10 @@ const title = (v: unknown, what: string): string | undefined => {
 export function pageTitleOf(files: { path: string; bytes: Buffer }[]): string | undefined {
   return title(manifestOf(files).title, 'title')?.replace(/\s+/g, ' ');
 }
+
+/** amber.json "sources": see page-sources.ts. */
+export const sourcesOf = (files: { path: string; bytes: Buffer }[], asking?: AskingService[]): PageSources | undefined => readSources(manifestOf(files).sources, asking);
+const sourcesText = (s: PageSources): string => 'items' in s ? s.items.join('、') : `不含数仓数据（${s.none}）`;
 
 /** amber.json "embeddable": {"title", "params": [...], "receive": [...], "emit": [...]} or true. */
 export function embeddableOf(files: { path: string; bytes: Buffer }[]): Embeddable | undefined {
@@ -538,11 +547,13 @@ export class PageService {
     const embeds = (v: number) => this.embedsIn(p, v).map(e => { const t = this.embedTarget(p, e.page); return t ? this.label(t) : e.page; });
     const minus = (a: string[], b: string[]) => a.filter(x => !b.includes(x));
     const live = p.apps.map(a => a.name);
+    const said = (v: number) => { const s = this.sourcesIn(p, v); return s ? sourcesText(s) : ''; };
     const line = (what: string, names: string[]) => names.length ? [`${what}：${names.join('、')}`] : [];
     return {
       dev: p.dev && { version: p.dev.version, at: p.dev.at, requestedBy: p.dev.requestedBy, url: `/p/${p.id}/dev/`,
         changes: [...line('新增调用应用', minus(p.dev.apps, live)), ...line('不再调用应用', minus(live, p.dev.apps)),
-          ...line('新增嵌入页面', minus(embeds(p.dev.version), embeds(p.version))), ...line('不再嵌入页面', minus(embeds(p.version), embeds(p.dev.version)))] },
+          ...line('新增嵌入页面', minus(embeds(p.dev.version), embeds(p.version))), ...line('不再嵌入页面', minus(embeds(p.version), embeds(p.dev.version))),
+          ...(said(p.dev.version) !== said(p.version) ? [`数据来源改为：${said(p.dev.version) || '没有声明'}`] : [])] },
       devs: p.devs.map(d => {
         const live = d.version === p.version, current = d.n === p.dev?.n;
         return { no: d.n, at: d.at, requestedBy: d.requestedBy, current, ...(current ? { state: this.inReview(p) ? 'pending' : 'dev' } : {}), ...(live ? { live } : {}), ...(live || p.history.some(h => h.version === d.version) ? { published: d.version } : {}) };
@@ -663,6 +674,7 @@ export class PageService {
     // Told to the agent, which can change it, before its owner is asked. Pages by what the agent called them: no names it does not know.
     const deep = this.deepEmbeds({ id: existing?.id ?? '', chatId: ctx.chatId }, embeds, embeddable, (_, ref) => ref);
     if (deep.length) throw new AmberError('bad_page', `不能发布：${deep.join('；')}`);
+    const { sources, note } = this.uploadSources(ctx, files, apps, existing);
     const label = existing?.title ?? pageTitleOf(files) ?? name;
     // The agent may believe it renamed the page: the name set on the website stays.
     const kept = existing?.title && pageTitleOf(files) && pageTitleOf(files) !== existing.title ? `\n显示名仍是网站上设置的「${existing.title}」，amber.json 里的 title 不会显示；要改名，请在网站的「页面信息」里编辑，或清空那里的显示名。` : '';
@@ -679,7 +691,7 @@ export class PageService {
       this.prune(existing.id);
       this.store.audit(null, 'page.dev_save', { id: existing.id, name, version, apps, files: files.length, bytes, requestedBy: ctx.requestedBy, machine: ctx.machine, claimedUser: ctx.user.email });
       return { status: 'dev_saved', pageId: existing.id, url: this.url(existing), devUrl: this.devUrl(existing), version, dev: dev.n, hash: dev.hash, ...libNote(files),
-        message: `已存为${devLabel(dev.n)}，别人还看不到，他们用的仍是原来的版本。请 ${ctx.user.email} 打开开发版查看，没问题就点页面顶部的「发布」：${this.devUrl(existing)}${libNote(files).warning ?? ''}${kept}` };
+        message: `已存为${devLabel(dev.n)}，别人还看不到，他们用的仍是原来的版本。请 ${ctx.user.email} 打开开发版查看，没问题就点页面顶部的「发布」：${this.devUrl(existing)}${note}${libNote(files).warning ?? ''}${kept}` };
     }
     // Content-only update of a live page: no confirmation needed (the apps it may call did not change).
     if (existing?.status === 'active' && !existing.pending && sameApps(existing.apps.map(a => a.name), apps) && embedsKey(this.liveEmbeds(existing)) === embedsKey(embeds)) {
@@ -688,7 +700,7 @@ export class PageService {
       this.goLive(existing, version, existing.apps, null, 'update', ctx.requestedBy, { dev: null });
       if (folder !== undefined && !this.inCenter(existing.id)) this.fileInChat(existing.chatId, existing.id, folder);
       this.store.audit(null, 'page.update', { id: existing.id, name, version, files: files.length, bytes, requestedBy: ctx.requestedBy, machine: ctx.machine, claimedUser: ctx.user.email });
-      return { status: 'updated', pageId: existing.id, url: this.url(existing), version, hash: this.hashOf(existing.id, version), ...libNote(files), message: `页面已更新（第 ${version} 版），刷新页面就能看到：${this.url(existing)}${libNote(files).warning ?? ''}${kept}` };
+      return { status: 'updated', pageId: existing.id, url: this.url(existing), version, hash: this.hashOf(existing.id, version), ...libNote(files), message: `页面已更新（第 ${version} 版），刷新页面就能看到：${this.url(existing)}${note}${libNote(files).warning ?? ''}${kept}` };
     }
     // Agents are not trusted: cap how many confirmation cards they can make Amber post into one chat.
     const recent = (this.asked.get(ctx.chatId) ?? []).filter(t => Date.now() - t < 10 * 60_000);
@@ -712,9 +724,9 @@ export class PageService {
       this.store.updatePage(id, { pending: { ...pending, imageKey, held: true } });
       this.store.audit(null, 'page.publish_request', { id, name, version, apps, files: files.length, bytes, chatId: ctx.chatId, requestedBy: ctx.requestedBy, machine: ctx.machine, target: ctx.user.unionId, with: drafts.map(c => c.id) });
       for (const c of drafts) await this.flow.refreshClaimCard(c.id);
-      return { status: 'awaiting', pageId: id, hash, ...libNote(files), message: `页面已放进应用${drafts.map(c => `「${c.name}」`).join('、')}的认领卡，没有另外发卡片。${ctx.user.email} 在那张卡片上试运行后点「直接生效（仅自己用）」或「提交审核」，页面会和应用一起生效。${libNote(files).warning ?? ''}${kept}` };
+      return { status: 'awaiting', pageId: id, hash, ...libNote(files), message: `页面已放进应用${drafts.map(c => `「${c.name}」`).join('、')}的认领卡，没有另外发卡片。${ctx.user.email} 在那张卡片上试运行后点「直接生效（仅自己用）」或「提交审核」，页面会和应用一起生效。${note}${libNote(files).warning ?? ''}${kept}` };
     }
-    const card = publishCard({ id, version, imageKey, name, label, apps, embeds: embedNames, requestedBy: ctx.requestedBy, ownerOpenId: ctx.user.openId, files: files.length, bytes, update: !!existing });
+    const card = publishCard({ id, version, imageKey, name, label, apps, embeds: embedNames, ...(sources ? { sources: sourcesText(sources) } : {}), requestedBy: ctx.requestedBy, ownerOpenId: ctx.user.openId, files: files.length, bytes, update: !!existing });
     const to = ctx.chatType === 'p2p' ? { unionId: ctx.user.unionId } : ctx.replyTo ? { replyTo: ctx.replyTo, inThread: ctx.inThread } : { chatId: ctx.chatId };
     let messageId: string | undefined;
     try { messageId = await this.deps.send(to, card); } catch (e: any) {
@@ -723,7 +735,7 @@ export class PageService {
     }
     if (this.store.getPage(id)?.pending?.version === version) this.store.updatePage(id, { pending: { ...pending, imageKey, messageId: messageId ?? null } });
     this.store.audit(null, 'page.publish_request', { id, name, version, apps, files: files.length, bytes, chatId: ctx.chatId, requestedBy: ctx.requestedBy, machine: ctx.machine, target: ctx.user.unionId });
-    return { status: 'awaiting', pageId: id, hash, ...libNote(files), message: `已在飞书发出确认卡片，等 ${ctx.user.email} 点「确认发布」。${apps.length ? `页面会调用：${apps.join('、')}。` : ''}${embedNames.length ? `页面嵌入：${embedNames.join('、')}。` : ''}${libNote(files).warning ?? ''}${kept}` };
+    return { status: 'awaiting', pageId: id, hash, ...libNote(files), message: `已在飞书发出确认卡片，等 ${ctx.user.email} 点「确认发布」。${apps.length ? `页面会调用：${apps.join('、')}。` : ''}${embedNames.length ? `页面嵌入：${embedNames.join('、')}。` : ''}${note}${libNote(files).warning ?? ''}${kept}` };
   }
 
   /** A screenshot of an upload waiting for confirmation, for its card. Best effort: no browser, no picture. */
@@ -817,12 +829,12 @@ export class PageService {
       seen: held.map(p => `${p.id}:${p.pending!.version}`).join(),
       elements: held.flatMap(p => {
         const u = p.pending!, label = this.label(p, u.version), others = this.draftsOf(p, u.apps).filter(d => d.id !== c.id).map(d => d.name);
-        const names = (l: string[]) => l.map(n => `「${sanitizeMarkdown(n, 40)}」`).join('、'), rest = u.apps.filter(a => a !== c.name), embeds = this.embedNames(p, u.version);
+        const names = (l: string[]) => l.map(n => `「${sanitizeMarkdown(n, 40)}」`).join('、'), rest = u.apps.filter(a => a !== c.name), embeds = this.embedNames(p, u.version), sources = this.sourcesIn(p, u.version);
         return [
           { tag: 'hr' },
           { tag: 'markdown', content: `**同时${p.status === 'pending' ? '发布' : '更新'}页面**：${sanitizeMarkdown(label, 40)}（${label === p.name ? '' : `英文名 ${p.name}，`}${u.files} 个文件，${sizeText(u.bytes ?? 0)}）\n`
             + `点「直接生效」或「提交审核」后，页面和应用一起生效${others.length ? `（还要等${names(others)}也认领）` : ''}。${p.status === 'pending' ? '页面只有你能打开，之后可以在网站上设置谁能访问。' : ''}`
-            + (rest.length ? `\n页面还会调用：${names(rest)}。` : '') + (embeds.length ? `\n页面会嵌入：${names(embeds)}。` : '') },
+            + (rest.length ? `\n页面还会调用：${names(rest)}。` : '') + (embeds.length ? `\n页面会嵌入：${names(embeds)}。` : '') + (sources ? `\n数据来源：${sanitizeMarkdown(sourcesText(sources), 1000)}。` : '') },
           ...(u.imageKey ? [previewImage(u.imageKey)] : []),
         ];
       }),
@@ -865,6 +877,43 @@ export class PageService {
   private async release(p: PageRow, by: string | null): Promise<void> {
     this.cancel(p, by);
     for (const d of this.draftsOf(p, p.pending!.apps)) await this.flow.refreshClaimCard(d.id);
+  }
+
+  // ---------- where the data comes from (page-sources.ts)
+
+  /** What the live version (or `version`) says, if it says anything Amber can read. */
+  sourcesIn(p: Pick<PageRow, 'id' | 'version'>, version = p.version): PageSources | undefined { try { return sourcesOf(this.manifestFiles(p.id, version)); } catch { return undefined; } }
+  /** For a page and the versions of its apps: whether it still has to say, and what its files or their code name besides. */
+  sourceCheck(p: Pick<PageRow, 'id' | 'version'>, apps: CommandRow[]): { sources?: PageSources; missing: boolean; mentioned: string[] } {
+    const asking = this.deps.asking?.() ?? [], sources = this.sourcesIn(p);
+    return { ...(sources ? { sources } : {}), missing: !sources && mustSay(apps, asking), mentioned: this.mentions([...this.filesOf(p.id, p.version)].map(([path, bytes]) => ({ path, bytes })), apps, sources) };
+  }
+  private mentions(files: { path: string; bytes: Buffer }[], apps: CommandRow[], sources: PageSources | undefined): string[] {
+    const asking = this.deps.asking?.() ?? [];
+    if (!asking.length) return [];
+    const of = (c: CommandRow) => asking.flatMap(a => (c.script.services?.[a.name] && this.deps.declared?.(c, a.name)) || []);
+    const said = (s: PageSources | undefined) => s && 'items' in s ? s.items : [];
+    const known = new Set([...this.store.listAllActive().flatMap(of), ...this.store.listPages().filter(p => p.status === 'active').flatMap(p => said(this.sourcesIn(p)))]);
+    // An app that declares is held to it by the service: only the code of the others tells something.
+    const code = apps.filter(c => mustSay([c], asking)).map(c => c.script.code);
+    return mentioned([...files.filter(f => f.path !== 'amber.json' && /\.(html?|m?js|json|csv|txt|md)$/i.test(f.path)).map(f => f.bytes.toString('utf8')), ...code], known, [...said(sources), ...apps.flatMap(of)]);
+  }
+  /** An upload: refused when it has to say and does not. A page from before this was asked goes on being updated, and is told. */
+  private uploadSources(ctx: PublishCtx, files: { path: string; bytes: Buffer }[], names: string[], existing: PageRow | undefined): { sources?: PageSources; note: string } {
+    const asking = this.deps.asking?.() ?? [], sources = sourcesOf(files, asking);
+    if (!asking.length) return { ...(sources ? { sources } : {}), note: '' };
+    const { bound, missing } = this.bind({ chatId: ctx.chatId, chatType: ctx.chatType } as PageRow, ctx.user, names);
+    const drafts = this.draftsOf({ chatId: ctx.chatId, ownerUnionId: ctx.user.unionId }, names);
+    const apps = [...bound.filter(b => !drafts.some(d => d.name === b.name)).map(b => this.store.getCommand(b.commandId)!), ...drafts];
+    // Apps that cannot be found stop the page when it is confirmed; nothing is known of them here.
+    const must = mustSay(apps, asking) && (apps.length > 0 || !missing.length);
+    const how = `请在 amber.json 里写 "sources"：用到数仓数据（包括直接写在网页里的、从提前生成的文件里读的）就列出全部来源表 ["库名.表名", …]，先查清生成数据的代码再写；确实不含，就写一句说明，例如 "sources": "数据来自飞书多维表格，不含数仓数据"`;
+    if (must && !sources) {
+      if (existing?.status !== 'active' || this.sourcesIn(existing)) throw new AmberError('no_sources', `不能发布：没有声明数据来源。${apps.length ? '页面用到的应用没有全部通过数据服务查数' : '页面不调用任何应用'}，看不出数据从哪来。${how}`);
+      return { note: `\n注意：这个页面还没有声明数据来源，声明前不能通过审批给新的人授权。${how}，然后重新发布。` };
+    }
+    const extra = this.mentions(files, apps, sources);
+    return { ...(sources ? { sources } : {}), note: (sources ? `\n数据来源：${sourcesText(sources)}。` : '') + (extra.length ? `\n注意：页面或应用代码里出现了这些表，但没有声明：${extra.slice(0, 20).join('、')}。请核对，用到了就补进 ${sources || must ? 'amber.json 的 sources' : '应用的 requires（直接写在网页里的数据，写进 amber.json 的 sources）'} 后重新发布。` : '') };
   }
 
   // ---------- embeds: read from the amber.json of the version in question
@@ -1276,7 +1325,7 @@ const sameApps = (a: string[], b: string[]) => a.length === b.length && [...a].s
 const sizeText = (bytes: number) => bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`;
 const previewImage = (key: string) => ({ tag: 'img', img_key: key, alt: { tag: 'plain_text', content: '页面预览' }, preview: true, scale_type: 'fit_horizontal' });
 
-function publishCard(o: { id: string; version: number; imageKey?: string; name: string; label: string; apps: string[]; embeds: string[]; requestedBy: string; ownerOpenId?: string; files: number; bytes: number; update: boolean }): object {
+function publishCard(o: { id: string; version: number; imageKey?: string; name: string; label: string; apps: string[]; embeds: string[]; sources?: string; requestedBy: string; ownerOpenId?: string; files: number; bytes: number; update: boolean }): object {
   return {
     schema: '2.0', config: { update_multi: true },
     header: { title: { tag: 'plain_text', content: `Amber · ${o.update ? '页面要调用新的应用或嵌入新的页面' : '发布页面'}：${o.label}` }, template: 'orange' },
@@ -1284,6 +1333,7 @@ function publishCard(o: { id: string; version: number; imageKey?: string; name: 
       { tag: 'markdown', content: `${sanitizeMarkdown(o.requestedBy, 40)} 要以 ${person(o.ownerOpenId)} 的名义${o.update ? '更新' : '发布'}页面「${sanitizeMarkdown(o.label, 40)}」（${o.label === o.name ? '' : `英文名 ${o.name}，`}${o.files} 个文件，${sizeText(o.bytes)}）。\n\n`
         + (o.apps.length ? `页面会调用这些应用：${o.apps.map(a => `「${sanitizeMarkdown(a, 40)}」`).join('、')}。每次调用都以打开页面的人自己的身份执行。` : '页面不调用任何应用。')
         + (o.embeds.length ? `\n\n页面会嵌入这些页面：${o.embeds.map(a => `「${sanitizeMarkdown(a, 40)}」`).join('、')}。打开的人没有某个页面的权限时，那一块显示无权限提示。` : '')
+        + (o.sources ? `\n\n数据来源：${sanitizeMarkdown(o.sources, 1000)}。请核对是否写全，别人申请看这个页面时按它开通权限。` : '')
         + (o.update ? '' : '\n\n确认后只有你能打开，之后可以在网站上设置群里谁能访问。') },
       ...(o.imageKey ? [previewImage(o.imageKey)] : []),
       { tag: 'column_set', flex_mode: 'flow', columns: [
