@@ -13,10 +13,13 @@ export type Asking = Record<string, { requires?: string; requiresPattern?: strin
 
 /** What a version declared for a service: itself, or filled in later for exactly this version. */
 export function declaredFor(store: Store, c: CommandRow, service: string): string[] | undefined {
+  const said = c.script.declares?.[service], extra = Array.isArray(said) ? said : [];
   const own = c.script.services?.[service]?.requires;
-  if (own) return own;
+  if (own) return [...new Set([...own, ...extra])];
   const late = store.getLateDeclaration(c.id, service);
-  return late && late.specHash === c.specHash ? late.requires : undefined;
+  if (late && late.specHash === c.specHash) return [...new Set([...late.requires, ...extra])];
+  // Calling it without saying what for is not made up for by what else it declares.
+  return said && !c.script.services?.[service] ? extra : undefined;
 }
 
 /** Checks a file { batch, confirmedBy (union_id), ref (where they confirmed), service, apps: { <command id>: { specHash, requires } } }.

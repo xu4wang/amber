@@ -8,7 +8,7 @@ import { findings, pageRequestsOf, ready, splitNames } from '../src/page-request
 import { setServices } from '../src/runner.ts';
 
 const CFG = { code: 'PAGES', pagesField: 'w-pages', peopleField: 'w-people', commentAs: 'ou_alice' };
-const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表' }, other: { audience: 'other', tcpPort: 2 } };
+const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表', declares: { none: '不涉及查询数仓表', how: '写来源表', names: true } }, other: { audience: 'other', tcpPort: 2 } };
 
 async function setup(over: object = {}): Promise<Env> {
   return makeEnv({ services: SERVICES, pageRequests: { ...CFG, ...over } } as any);
@@ -20,7 +20,7 @@ function page(env: Env, id: string, name: string, apps: string[] = [], o: { titl
   store.updatePage(id, { status: 'active', version: 1, apps: apps.map(a => ({ name: a, chatId: GROUP, line: a, global: false })) as any });
   const dir = join(env.cfg.dataDir, 'pages', id, 'v1');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'amber.json'), JSON.stringify({ apps, ...(o.title ? { title: o.title } : {}), ...(o.embeds ? { embeds: o.embeds.map(page => ({ page, key: page })) } : {}), ...(o.embeddable ? { embeddable: {} } : {}) }));
+  writeFileSync(join(dir, 'amber.json'), JSON.stringify({ apps, ...(apps.length ? {} : { declares: { stock: '不涉及查询数仓表' } }), ...(o.title ? { title: o.title } : {}), ...(o.embeds ? { embeds: o.embeds.map(page => ({ page, key: page })) } : {}), ...(o.embeddable ? { embeddable: {} } : {}) }));
 }
 function ask(env: Env, from: any, pages: string, people: any[], id = env.fake.id('INST'), code = CFG.code): string {
   env.fake.approvals.set(id, { approvalCode: code, status: 'PENDING', tasks: [], openId: from.openId, form: JSON.stringify([
@@ -67,7 +67,7 @@ test('page requests: someone asks for colleagues; the tables come from what the 
     assert.deepEqual([c.instance, c.as], [id, 'ou_alice']);
     assert.match(c.text, /\n\n1\. 报表一：交易日报\n- 用到的表：库\.商户、库\.交易、库\.汇率/);
     assert.match(c.text, /^【Amber 检查】暂时不能办理：.*\n[^]*没有声明的应用：老/);
-    assert.match(c.text, /\n\n3\. 报表三：plain\n- 用到的表：无，打开时不查数据库/);
+    assert.match(c.text, /\n\n3\. 报表三：plain\n- 智能体声明：不涉及查询数仓表/);
     // Nobody gets anything from asking, whatever becomes of the approval.
     env.fake.approvals.get(id)!.status = 'APPROVED';
     await poll(env);
@@ -267,9 +267,9 @@ test('page requests: pages shown inside a requested page are part of the request
     assert.deepEqual(d.pages[2].requires, { stock: ['库.甲'] });
     assert.match(env.fake.comments[0].text, /^【Amber 检查】报表和人员都已核对，共 2 张报表。\n注意：直接写在网页里的数据，能打开报表就能看到/);
     // What was named, then under each page those inside it; one that is both stands in both places.
-    assert.equal(env.fake.comments[0].text.split('\n').slice(3).join('\n'), ['1. 报表一：named', '- 用到的表：无，打开时不查数据库', '',
-      '2. 报表二：总览', '- 用到的表：无，打开时不查数据库',
-      '2.1 嵌套子报表一：named', '- 用到的表：无，打开时不查数据库', '2.2 嵌套子报表二：inner', '- 用到的表：库.甲', '2.3 嵌套子报表三：part', '- 用到的表：无，打开时不查数据库'].join('\n'));
+    assert.equal(env.fake.comments[0].text.split('\n').slice(3).join('\n'), ['1. 报表一：named', '- 智能体声明：不涉及查询数仓表', '',
+      '2. 报表二：总览', '- 智能体声明：不涉及查询数仓表',
+      '2.1 嵌套子报表一：named', '- 智能体声明：不涉及查询数仓表', '2.2 嵌套子报表二：inner', '- 用到的表：库.甲', '2.3 嵌套子报表三：part', '- 智能体声明：不涉及查询数仓表'].join('\n'));
     // One that cannot be shown any more, or is gone, stops the request.
     page(env, 'aaaaaaa6', 'closed');
     page(env, 'aaaaaaa7', 'broken', [], { embeds: ['aaaaaaa6', 'aaaaaaa9'] });

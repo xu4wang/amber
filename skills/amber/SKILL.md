@@ -89,6 +89,11 @@ amber global 天气 --user user@example.com          # 设为全局 / amber loca
   `validation_error` 等失败也是 200，原因在 `error_code` 或 `issues[].code`。401 = 凭证无效，409 = 凭证已用过，429 = 定时执行限流。
   试运行最多返回 500 行（输入里 `trial` 为 true），行数不够时只提示、不要报失败；正式运行不限行数，但单次返回最多 16MB（链接模式的执行端 4MB），
   超过时这次查询拿不到数据（502，`too_large`），明细要用 `ORDER BY` + `LIMIT`/`OFFSET` 分页，能在 SQL 里汇总的先汇总。`truncated` 为 true 时要在输出里说明。完整说明见文档「可信身份」的「已接入的服务：data-mcp」一节。
+- **声明数据来源（新应用、新版本都必须写）**：应用没有通过 data-mcp 查数时（例如读快照、台账、提前生成的文件，或只调外部接口），在 `script` 里写 `declares`，不写会被拒绝：
+  - 数据是从数仓表来的（包括快照、文件背后的表）：`"declares": {"data-mcp": ["库名.表名", …]}`，列出**全部**来源表
+  - 确实没有用到：`"declares": {"data-mcp": "不涉及查询数仓表"}`
+  - 先查生成这些数据的脚本和 SQL 再写，写真实表名。这件事你自己做好，不用让用户确认；**不要为了提交成功写「不涉及」**，查不清来源时先问维护数据的人
+  - 被拒绝并列出「出现了、但没有声明」的表时，逐张查清：用到了就加进 `declares`，确实没用到就写进 `"notUsed": {"data-mcp": ["库名.表名", …]}`
 - **输出**：往标准输出打印 Markdown。可以用普通 Markdown 和表格，以及：
   - ` ```vega-lite `：图表（柱状图、折线图、饼图（mark: arc，theta=数值、color=类别）会转成飞书原生图表；其他图只在网站上显示）
   - ` ```table `：数据表，`{"columns":[{"name","label","type":"text|number"}],"rows":[…],"total":N}`
@@ -187,6 +192,7 @@ text = json.load(urllib.request.build_opener(urllib.request.ProxyHandler({})).op
 1. 写一个目录：`index.html` 加样式、脚本、图片，样式自己定。页面里用 `<script src="/sdk/amber-page.js"></script>` 加载 Amber 接口
 2. 数据一律通过已审核的 Amber 应用拿：`const r = await Amber.run('应用名', {参数: '值'})`，返回 `{markdown, blocks, json}`；`await Amber.render(元素, r)` 画成和卡片一样的显示；打开飞书链接用 `Amber.open(url)`；`Amber.me()` 拿访问者名字。图表、表格、指标卡、筛选栏一律用 SDK 自带的 `Amber.chart` / `Amber.table` / `Amber.kpis` / `Amber.filters`（统一样式），不要自己引图表库或手画；做报表看板时先读 amber-dashboard skill。需要的应用还没有，就按上面「提交成新应用」写一个（给页面用的数据，表格用 ```table，复杂结构多输出一个 ```json 块）
 3. 目录里放 `amber.json`：`{"apps": ["应用名", ...]}`，写明页面会调用哪些应用（只能是这个人自己在这个会话里的应用，或全局应用）；再写上 `"title": "公司经营看板"`，这是大家看到的页面名，可以用中文，最多 40 字，改它不用重新确认；用户在网站「页面信息」里自己填过显示名时，以网站上的为准，返回信息会说明，照实转告
+   **数据来源**：页面不调用应用（数据写在网页里），或者用到的旧应用没声明过时，每次发布都要在 amber.json 里写 `declares`，写法和应用的一样（见上面「声明数据来源」）。能用 data-mcp 实时查的，优先改成实时查询，不要把数据写进网页
 4. 发布：`amber page publish ./目录 --name <小写字母数字和->` 加 `--user <邮箱>`；用户指定了目录就先 `amber folders` 核对名字，再加 `--folder 财务/上账`（再次发布时带上会移过去，不带就留在原处）。第一次发布、或者 amber.json 里的应用变了，用户要在飞书卡片上点「确认发布」；只改页面内容就直接生效，告诉用户刷新页面。**页面已经有别人在用时**（分享了、在报表中心、被别的页面嵌入），返回的是「已存为开发版」：别人还看不到，要明确告诉用户这一点，不要说「已更新」，并把开发版链接给他，请他看过后点页面顶部的「发布」（你不能代发布）；改错了让他在网站上这个页面的「版本历史」里回滚。确认卡片上会附页面首屏截图（截图时不会调用应用），所以让首屏不用操作就能看出这个页面是做什么的。页面要用的应用还是新提交、没认领的草稿时（提交时带了同一个 `--user`），不另外发卡片：页面写在应用的认领卡上，用户在那一张卡上操作就行。先提交应用，再发布页面，中间不用等用户点
 5. 嵌入别的页面：被嵌页面在它的 amber.json 写 `"embeddable": {"params": [...], "receive": [...], "emit": [...]}`；嵌入方写 `"embeds": [{"key", "page": "<页面 id 或同会话页面名>", "params": {"被嵌参数": "本页参数"}, "receive": true, "emit": true}]`，页面里用 `Amber.embed(元素, key)` 画出来，`Amber.setParams` / `Amber.setFilter` / `Amber.filterBar` 管共享参数和联动；被嵌页面用 `Amber.onParams` / `Amber.onFilter` / `Amber.emit`。详见文档「页面应用」的「嵌入其他页面」。页面自己的每个报表模块（图表、表格、指标卡组，筛选栏除外）都用 `Amber.module(元素, { title, link: true, onLink, export })` 接上同一套工具图标，联动用 `m.filter()` / `m.emit()`
 6. 设计规范：页面干净整洁，该有的功能有就行。做报表类看板（数据看板、经营报表、从 FineBI 迁移的报表）时**必须先读并严格执行 amber-dashboard skill**（`skills/amber-dashboard/SKILL.md`）：页面结构、每个报表模块的工具图标、禁止出现的东西、分页、发布前自查都在里面。其他页面也照「页面应用」文档的「页面设计规范」做
