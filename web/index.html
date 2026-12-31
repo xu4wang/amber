@@ -936,7 +936,7 @@ const moreBtn = key => `<button type="button" class="more" data-more="${esc(key)
 const node = (id, summary, inner) => `<details class="node" data-node="${esc(id)}"${isOpen(id) ? ' open' : ''}><summary>${summary}</summary>${inner}</details>`;
 
 function pageLeaf(pg, scope) {
-  const key = 'pg:' + (scope === 'center' ? 'c:' : '') + pg.id;   // a page can be in its group and in 报表中心 too
+  const key = 'pg:' + ({ center: 'c:', shared: 's:' }[scope] || '') + pg.id;   // a page can be in its group and in 报表中心 or 分享给我的 too
   ITEMS.set(key, { kind: 'page', pg, scope });
   return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + (pg.folder || '')).toLowerCase())} 页面">${kindIcon('page')}<span class="name">${esc(pg.title)}</span>${moreBtn(key)}</div>`;
 }
@@ -1007,10 +1007,9 @@ function renderTree() {
   html += folder(tr`我的私聊`, 'p2p', o.p2p.commands, o.p2p.schedules, o.p2p.pages || [], o.p2p.dirs || [], true);
   const groupApps = o.groups.reduce((n, g) => n + g.commands.length + (g.pages || []).length, 0);
   html += node('groups', `${tr`我的群聊`}<span class="count">${groupApps}</span>`,
-    o.groups.map(g => folder(g.name, 'group:' + g.chatId, g.commands, g.schedules, g.pages || [], g.dirs || [], !g.outside, g.keepDirs || [])).join('') || `<div class="empty-leaf">${tr`还没有群里的应用`}</div>`);
-  // Pages others shared with you out of their private chats; those of groups are under the group.
+    o.groups.map(g => folder(g.name, 'group:' + g.chatId, g.commands, g.schedules, g.pages || [], g.dirs || [], true, g.keepDirs || [])).join('') || `<div class="empty-leaf">${tr`还没有群里的应用`}</div>`);
   // Shown while empty too: gone, it looks like something broke.
-  if (o.shared) html += node('shared', `${tr`分享给我的`}<span class="count">${o.shared.length}</span>`, o.shared.map(pg => pageLeaf(pg, 'shared')).join('') || `<div class="empty-leaf">${tr`还没有人从私聊分享报表给你`}</div>`);
+  if (o.shared) html += node('shared', `${tr`分享给我的`}<span class="count">${o.shared.length}</span>`, o.shared.map(pg => pageLeaf(pg, 'shared')).join('') || `<div class="empty-leaf">${tr`还没有人分享报表给你`}</div>`);
   // Everyone's: an admin sees all reports there, anyone else their own and what is shared with them.
   ITEMS.set('people', { kind: 'people' });
   html += `<div class="leaf root" data-key="people" data-search="报表权限 授权 缩权 变更记录 access"><svg viewBox="0 0 16 16">${ICON.access}</svg><span class="name">${tr`报表权限`}</span></div>`;

@@ -1167,13 +1167,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
     if (!admin) {
       const m = await deps.isMember(chatId, unionId);
       if (m === undefined) membershipUnknown = true;
-      if (m !== true) {
-        // Not in the group (or not known): only the pages shared with this person by name, which they open without it.
-        const shared = allPages.filter(p => p.chatId === chatId && !inCenter.has(pageFolderKey(p.id)) && (p.access === 'people' || p.access === 'group' || p.direct.includes(unionId)) && p.members.includes(unionId))
-          .map(p => pageView(store, deps, p, unionId));
-        if (!shared.length) return null;
-        return { chatId, name: (await deps.chatName(chatId)) ?? chatId, commands: [], schedules: [], pages: shared, dirs: [], keepDirs: [], outside: true };
-      }
+      if (m !== true) return null;   // pages of it shared with this person by name are under 分享给我的
     }
     const commands = [...store.listActiveByChat(chatId).filter(c => c.scopeType === 'group' && (admin || c.ownerUnionId === unionId)),
       ...devOnly(store, { unionId, chatId, chatType: 'group', channel: 'web' })];
@@ -1195,6 +1189,10 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
   }));
   for (const g of found) if (g) groups.push(g);
   groups.sort((a, b) => a.name.localeCompare(b.name, 'zh', { numeric: true }) || a.chatId.localeCompare(b.chatId));   // as pages are
+  // 分享给我的: every page of someone else's this person was given by name and may open, made in a group or in a private chat.
+  // Those of a group they are in are listed there too. The owner's folders in a private chat are the owner's own.
+  const shared = (await Promise.all(allPages.map(async p => p.ownerUnionId !== unionId && p.members.includes(unionId) && !inCenter.has(pageFolderKey(p.id)) && await deps.pages!.canView(p, unionId)
+    ? { ...pageView(store, deps, p, unionId), folder: '' } : null))).filter(x => x !== null);
   // 报表中心: the pages moved there that this person may open (admins see all of them, to manage).
   const centerFiled = inCenter;
   const centerPages = [];
@@ -1211,9 +1209,7 @@ async function overview(store: Store, deps: WebDeps, unionId: string) {
       pages: allPages.filter(p => p.chatType === 'p2p' && p.ownerUnionId === unionId && !inCenter.has(pageFolderKey(p.id))).map(p => pageView(store, deps, p, unionId)),
       dirs: store.dirsOf(p2pDirs(unionId)),
     },
-    // Shared by name out of someone else's private chat: no group to list them under. The owner's folders there are the owner's own.
-    shared: allPages.filter(p => p.chatType === 'p2p' && p.ownerUnionId !== unionId && p.access === 'people' && p.members.includes(unionId) && !inCenter.has(pageFolderKey(p.id)))
-      .map(p => ({ ...pageView(store, deps, p, unionId), folder: '' })),
+    shared,
     groups,
     global: store.listActiveGlobal().map(c => cmdView(c, unionId, deps.isAdmin, store, deps.apps, deps.flow)),
     trash: await Promise.all((deps.trash?.list(unionId) ?? []).map(async t => ({ kind: t.kind, id: t.id, name: t.name, at: t.at, until: t.at + TRASH_KEEP_MS, may: deps.trash!.may(t, unionId),

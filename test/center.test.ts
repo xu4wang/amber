@@ -112,6 +112,7 @@ test('a group page shared with chosen people is listed for them even when they a
   const login = async (u: any) => { await env.dm(u, '登录'); return (await fetch(urlButton(fake.sent.at(-1)!.card)!, { redirect: 'manual' })).headers.get('set-cookie')!.split(';')[0]; };
   const post = (cookie: string, path: string, body: unknown) => fetch(web + path, { method: 'POST', headers: { cookie, origin: web, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async x => ({ status: x.status, body: await x.json() }));
   const groupOf = async (cookie: string) => (await (await fetch(`${web}/web/api/overview`, { headers: { cookie } })).json()).groups.find((g: any) => g.chatId === GROUP);
+  const sharedOf = async (cookie: string) => (await (await fetch(`${web}/web/api/overview`, { headers: { cookie } })).json()).shared;
   try {
     assert.ok(!fake.chats.get(GROUP)!.members.has(carol.unionId));
     const r = await env.api('POST', '/v1/pages', { chatId: GROUP, chatType: 'group', user: bob.email, label: 'TestBot', name: 'graph', files: [file('index.html', '<h1>x</h1>'), file('amber.json', '{}')] });
@@ -123,14 +124,15 @@ test('a group page shared with chosen people is listed for them even when they a
     assert.equal(await groupOf(carolC), undefined, 'not shared yet: nothing of the group is listed');
 
     assert.equal((await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'people', members: [carol.unionId] })).body.ok, true);
-    const g = await groupOf(carolC);
-    assert.deepEqual(g.pages.map((p: any) => p.id), [id], 'listed under its group');
-    assert.deepEqual([g.commands, g.schedules, g.dirs], [[], [], []], 'and nothing else of a group she is not in');
-    assert.equal(g.pages[0].access, undefined, 'who else may open it: the owner\'s to see');
+    const got = await sharedOf(carolC);
+    assert.deepEqual(got.map((p: any) => p.id), [id], 'listed under 分享给我的');
+    assert.equal(await groupOf(carolC), undefined, 'and nothing of a group she is not in');
+    assert.equal(got[0].access, undefined, 'who else may open it: the owner\'s to see');
 
     // Chosen members of the group, or the whole group, still need the group: not listed.
     await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'members', members: [carol.unionId] });
     assert.equal(await groupOf(carolC), undefined);
+    assert.deepEqual(await sharedOf(carolC), []);
     await post(bobC, `/web/api/pages/${id}/access`, { version: listVersion(env, `/web/api/pages/${id}/access`), access: 'group' });
     assert.equal(await groupOf(carolC), undefined);
   } finally { await env.close?.(); }

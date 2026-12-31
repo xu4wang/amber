@@ -775,7 +775,7 @@
  "没有找到「{0}」": "Nothing found for {0}",
  "清除": "Clear",
  "全群可看": "open to the whole group",
- "还没有人从私聊分享报表给你": "Nobody has shared a report with you from a private chat yet",
+ "还没有人分享报表给你": "Nobody has shared a report with you yet",
  "全部创建人": "All creators",
  "确认缩权": "Confirm removing access",
  "缩权后，下面的人将不能再打开对应的报表（共 {0} 条）：": "These people will no longer be able to open these reports ({0} in total):",
