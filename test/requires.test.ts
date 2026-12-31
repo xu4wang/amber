@@ -126,7 +126,7 @@ test('requires: signed into the token on trial and formal runs; the reviewers se
     assert.notEqual(store.getCommand(v2.id)!.specHash, store.getCommand(r.id)!.specHash);
     await env.approveLatest();
     // The next one leaves the service altogether.
-    const v3 = await env.submit({ ...draft('报表', {}), script: script('print("ok")') });
+    const v3 = await env.submit({ ...draft('报表', {}), script: script('print("ok")', { sources: '不涉及查询数仓表' }) });
     await env.click(env.bob, v3.claimMessageId, { a: 'claim_try', c: v3.id });
     await env.waitFor(() => store.getMeta(v3.id).trialBy);
     await env.click(env.bob, v3.claimMessageId, { a: 'claim_submit', c: v3.id });
@@ -141,7 +141,7 @@ test('submission: who and when, the name of now; only admins see it; taken back 
     const store = env.amber.store, bot = env.amber.bot as any, review = bot.flow.review, start = review.startApproval;
     bot.nameCache.set(env.bob.unionId, '旧名');
     bot.askName = async (u: string) => u === env.bob.unionId ? '小波' : undefined;
-    const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '谁交的', params: [], script: script('print("ok")') });
+    const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '谁交的', params: [], script: script('print("ok")', { sources: '不涉及查询数仓表' }) });
     await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id });
     await env.waitFor(() => store.getMeta(r.id).trialBy);
     review.startApproval = async () => { throw new Error('down'); };
@@ -165,7 +165,7 @@ test('submission: reviewers that cannot be resolved, or a record that cannot be 
   const env = await makeEnv();
   try {
     const store = env.amber.store, flow = (env.amber.bot as any).flow, ids = flow.reviewerOpenIds;
-    const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '退回', params: [], script: script('print("ok")') });
+    const r = await env.submit({ chatId: GROUP, chatType: 'group', name: '退回', params: [], script: script('print("ok")', { sources: '不涉及查询数仓表' }) });
     await env.click(env.bob, r.claimMessageId, { a: 'claim_try', c: r.id });
     await env.waitFor(() => store.getMeta(r.id).trialBy);
     const submit = () => env.click(env.bob, r.claimMessageId, { a: 'claim_submit', c: r.id });

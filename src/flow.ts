@@ -10,6 +10,7 @@ import { normalizeOptions, canSchedule } from './db.ts';
 import { computeSpecHash, keptVersions } from './db.ts';
 import { checkBase, devLabel, type CurrentVersion } from './base.ts';
 import { validateScript, describeServices, describeRequires, missingRequires, parseEnv } from './runner.ts';
+import { namedText } from './page-sources.ts';
 import { getLimits, fmtDuration, LONG_RUN_MS } from './limits.ts';
 import { describeSecrets } from './secrets.ts';
 import type { FeishuReview } from './feishu-review.ts';
@@ -333,6 +334,8 @@ export class Flow {
     try { d.script = validateScript(d.script); } catch (e) { throw new AmberError('bad_script', (e as Error).message); }
     const undeclared = missingRequires(d.script);
     if (undeclared) throw new AmberError('requires_missing', undeclared);
+    const named = this.namesIn(d.script);
+    if (named.length) throw new AmberError('sources_incomplete', namedText('应用代码', named, 'script'));
     // An app may ask for at most the maximum run time the admin set (it would be cut short anyway).
     const lim = getLimits(this.store);
     if (d.script.timeoutMs !== undefined && d.script.timeoutMs > lim.maxTimeoutSec * 1000) throw new AmberError('bad_script', `timeoutMs 最多 ${lim.maxTimeoutSec * 1000}（管理员设置的最长运行时间是 ${fmtDuration(lim.maxTimeoutSec)}）`);
@@ -472,6 +475,9 @@ export class Flow {
     const undeclared = missingRequires(c.script);
     if (undeclared) throw new AmberError('requires_missing', `这个${c.status === 'draft' ? '草稿缺少声明，请先点「丢弃」，再' : '版本缺少声明，不能提交审核。请'}让 agent 补上后重新提交。${undeclared}`);
   }
+
+  /** Known tables an app's code names without declaring them (pages.ts). */
+  namesIn: (s: Script) => string[] = () => [];
 
   /** Page uploads that call an app still to be claimed: shown on its claim card and settled with it (pages.ts). */
   pages: { on(c: CommandRow): ClaimPages | undefined; join(c: CommandRow): Promise<void>; claimed(c: CommandRow, by: Pick<Caller, 'unionId' | 'openId'>, how: 'live' | 'review' | 'drop'): Promise<unknown[]> } =

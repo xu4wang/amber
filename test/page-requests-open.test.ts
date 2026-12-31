@@ -16,7 +16,7 @@ function page(env: Env, id: string, name: string, apps: string[] = [], over: obj
   store.updatePage(id, { status: 'active', version: 1, apps: apps.map(a => ({ name: a, chatId: GROUP, line: a, global: false })) as any, ...over });
   const dir = join(env.cfg.dataDir, 'pages', id, 'v1');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'amber.json'), JSON.stringify({ apps, ...(apps.length ? {} : { sources: '测试页面，没有数据' }) }));
+  writeFileSync(join(dir, 'amber.json'), JSON.stringify({ apps, ...(apps.length ? {} : { sources: '不涉及查询数仓表' }) }));
 }
 function ask(env: Env, pages: string, people: any[]): string {
   const id = env.fake.id('INST');

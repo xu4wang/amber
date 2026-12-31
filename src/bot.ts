@@ -1,7 +1,6 @@
 import * as lark from '@larksuiteoapi/node-sdk';
 import { PageService } from './pages.ts';
 import { PageRequests, requestFormUrl } from './page-requests.ts';
-import { askingServices } from './page-sources.ts';
 import { declaredFor } from './late-declarations.ts';
 import { TriggerService } from './triggers.ts';
 import { emitEvent, appEvent } from './events.ts';
@@ -134,7 +133,7 @@ export class AmberBot {
     this.agent = new AgentGate(store, deps);
     this.pages = new PageService(store, cfg.dataDir, {
       send: deps.send, patch: deps.patch, isMember: deps.isMember, rosterOf: c => this.rosterOf(c), rosterNow: c => this.memberCache.get(c), isAdmin: u => this.isAdmin(u), cityOf: deps.cityOf, facts: { signer: this.signer }, webUrl: () => cfg.webBaseUrl,
-      asking: () => askingServices(cfg.services), declared: (c, s) => declaredFor(store, c, s),
+      declared: (c, s) => declaredFor(store, c, s),
       uploadImage: async png => { const r = await this.client.im.v1.image.create({ data: { image_type: 'message', image: png } }) as any; return r?.image_key ?? r?.data?.image_key; },
     });
     if (cfg.pageRequests) this.pageRequests = new PageRequests(this.client, store, cfg.pageRequests, {
@@ -152,6 +151,7 @@ export class AmberBot {
     this.flow.isListed = c => !!this.apps.appOfOriginal(c);
     this.flow.inUse = c => !!store.activeByName(c.chatId, c.line)?.global || !!this.apps.appOfOriginal(c) || this.pages.usesApp(c);
     this.pages.flow = this.flow;
+    this.flow.namesIn = s => this.pages.namesIn(s);
     this.flow.pages = { on: c => this.pages.onClaimCard(c), join: c => this.pages.join(c), claimed: (c, by, how) => this.pages.onAppClaimed(c, by, how) };
     this.flow.trying = id => this.trialsRunning.has(id);
     this.flow.onApproved = c => this.pages.onAppApproved(c);

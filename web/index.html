@@ -2501,7 +2501,8 @@ async function loadSource() {
       <dt>${tr`执行位置`}</dt><dd>${tr`执行端 ${esc(sc.env)}`}</dd>` : ''}${(sc.secrets || []).length ? `
       <dt>${tr`密钥`}</dt><dd>${esc(sc.secrets.join(tr`、`))}${tr`（值不在代码里，运行时由 Amber 交给脚本${sc.secretsOptional ? tr`；可以只设置一部分，脚本只拿到已设置的` : ''}）`}</dd>` : ''}
 ${Object.entries(sc.services).filter(([, u]) => u.requires).map(([n, u]) => `
-      <dt>${tr`${esc(n)} 声明`}</dt><dd>${u.requires.length ? u.requires.map(t => `<code>${esc(t)}</code>`).join(tr`、`) : tr`无`}</dd>`).join('')}
+      <dt>${tr`${esc(n)} 声明`}</dt><dd>${u.requires.length ? u.requires.map(t => `<code>${esc(t)}</code>`).join(tr`、`) : tr`无`}</dd>`).join('')}${sc.sources ? `
+      <dt>${tr`数据来源`}</dt><dd>${Array.isArray(sc.sources) ? sc.sources.map(t => `<code>${esc(t)}</code>`).join(tr`、`) : esc(sc.sources)}</dd>` : ''}
       <dt>${tr`语言`}</dt><dd>${esc(sc.lang)}</dd>
       <dt>${tr`版本`}</dt><dd>${tr`第 ${x.version} 版 · <code>${esc(x.specHash)}`}</code></dd>
       ${x.status === 'active' ? `<dt>${tr`生效时间`}</dt><dd>${fmtTime(x.createdAt)}</dd>` : ''}

@@ -1,45 +1,34 @@
-// Where a page's data comes from, when Amber cannot tell from its apps. An app calling a service that asks for `requires`
-// (config) says what it needs with its own version. A page that calls no app, or an app that calls no such service, may
-// still show that service's data: written into the page, or read from a file made earlier. Such a page says so itself, in
-// the amber.json of each version: "sources": ["库名.表名", …], or a sentence on why there is none.
-// Amber keeps and shows this; it cannot prove it. What it can do is notice names it knows that the page does not mention.
+// Where the data of an app or a page comes from, when no service can tell. An app calling a service that asks for
+// `requires` (config) is held to what it declares there. An app that calls none, or a page that calls no app, may still
+// show that service's data: read from a file made earlier, or written into the page. Each says so itself, written by the
+// agent that submits it, with every version ("sources", runner.ts). An app does in `script`, a page in its amber.json: a
+// page has to when it calls no app, or an app from before this was asked.
+// Amber keeps and shows this; it cannot prove it. What it can do is notice names it knows that are not declared, and
+// have the agent declare them or say they are not used ("sourcesNotUsed").
 import type { CommandRow } from './db.ts';
 import { AmberError } from './engine.ts';
-import { requiresOf } from './runner.ts';
+import { askingNames, sourcesFrom } from './runner.ts';
 
-export type PageSources = { items: string[] } | { none: string };
-/** A service that asks apps to declare what they need. */
-export interface AskingService { name: string; what: string; pattern?: string }
-export const askingServices = (services: Record<string, { requires?: string; requiresPattern?: string }>): AskingService[] =>
-  Object.entries(services).flatMap(([name, d]) => d.requires ? [{ name, what: d.requires, ...(d.requiresPattern ? { pattern: d.requiresPattern } : {}) }] : []);
-
-const NONE_MIN = 6, NONE_MAX = 200;
-/** amber.json "sources", checked. Absent = not said. */
-export function readSources(v: unknown, asking: AskingService[] = []): PageSources | undefined {
-  const bad = (why: string) => new AmberError('bad_page', `amber.json 的 sources ${why}`);
-  if (v === undefined || v === null) return undefined;
-  if (typeof v === 'string') {
-    const none = v.replace(/\s+/g, ' ').trim();
-    if (none.length < NONE_MIN || none.length > NONE_MAX) throw bad(`写成文字时，要用 ${NONE_MIN}–${NONE_MAX} 个字说明数据从哪来、为什么不含数仓数据`);
-    return { none };
-  }
-  if (!Array.isArray(v) || !v.length) throw bad('要写成表名数组 ["库名.表名", …]；不含数仓数据时写一句说明，不能写空数组');
-  let items: string[];
-  try { items = requiresOf('sources', v); } catch (e) { throw bad(`不对：${(e as Error).message}`); }
-  if (asking.length && asking.every(a => a.pattern)) {
-    const odd = items.filter(x => !asking.some(a => new RegExp(`^(?:${a.pattern})$`, 'u').test(x)));
-    if (odd.length) throw bad(`里这些写法不对：${odd.slice(0, 5).join('、')}（要写成「库名.表名」）`);
-  }
-  return { items };
+export type PageSources = ReturnType<typeof sourcesFrom>;
+/** From amber.json. */
+export function readSources(manifest: { sources?: unknown; sourcesNotUsed?: unknown }): PageSources {
+  try { return sourcesFrom(manifest ?? {}); } catch (e) { throw new AmberError('bad_page', `amber.json 的 ${(e as Error).message}`); }
 }
+export const listed = (s: PageSources): string[] => Array.isArray(s.sources) ? s.sources : [];
+export const sourcesText = (s: PageSources): string => Array.isArray(s.sources) ? s.sources.join('、') : s.sources ?? '';
 
-/** Whether a page has to say it itself: some of what it shows does not come from an app that declares. */
-export const mustSay = (apps: Pick<CommandRow, 'script'>[], asking: AskingService[]): boolean =>
-  asking.length > 0 && (!apps.length || apps.some(c => !asking.some(a => c.script.services?.[a.name])));
+/** Whether an app says nothing of where its data comes from. */
+export const silent = (c: Pick<CommandRow, 'script'>): boolean => !c.script.sources && !askingNames().some(n => c.script.services?.[n]);
+/** Whether a page has to say it itself. */
+export const mustSay = (apps: Pick<CommandRow, 'script'>[]): boolean => askingNames().length > 0 && (!apps.length || apps.some(silent));
+
+export const namedText = (where: string, names: string[], file: 'script' | 'amber.json'): string =>
+  `不能提交：${where}里出现了这些表，但没有声明：${names.slice(0, 30).join('、')}${names.length > 30 ? ` 等 ${names.length} 张` : ''}。请查清后在 ${file} 里写明：用到了（包括数据是从它来的）就加进 "sources"；确实没用到就写进 "sourcesNotUsed": ["库名.表名", …]`;
 
 /** Names in the page or in the code of its apps that look like known items and are not declared. `known`: every item
  *  declared anywhere. Matched by the last part (a table's name without its database) when that is telling enough, and by
- *  the first part followed by a name. A hint for people, never a reason to refuse: it may stand in a comment. */
+ *  the first part followed by a name. It may stand in a comment: then the
+ *  agent says so. */
 export function mentioned(texts: string[], known: Iterable<string>, declared: string[]): string[] {
   const last = (s: string) => s.slice(s.lastIndexOf('.') + 1), telling = (s: string) => s.length >= 8 && /^\w+$/.test(s) && s.includes('_');
   const byLast = new Map<string, string>(), firsts = new Set<string>();
