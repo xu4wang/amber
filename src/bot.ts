@@ -127,6 +127,7 @@ export class AmberBot {
       nameOf: u => this.nameOf(u),
       mentionsFor: (chatId, chatType, blocks) => this.mentionsFor(chatId, chatType, blocks),
       chatName: chatId => this.chatName(chatId),
+      botGroups: () => this.botGroups(),
     };
     this.agent = new AgentGate(store, deps);
     this.pages = new PageService(store, cfg.dataDir, {
@@ -464,7 +465,7 @@ export class AmberBot {
       if (value.s !== '1') continue;
       try {
         const n = await this.scheduler.create({ cmd: now, chatId: s.chatId, chatType: s.chatType, replyTo: s.replyTo, inThread: s.inThread,
-          creator: { ...caller, chatId: s.chatId, chatType: s.chatType, channel: 'bot' }, args: s.args, rule: s.rule, requestedBy: '重新分配', via: { reassignFrom: s.id } });
+          creator: { ...caller, chatId: s.chatId, chatType: s.chatType, channel: 'bot' }, args: s.args, rule: s.rule, to: await this.scheduler.keepTargets(s, caller.unionId), requestedBy: '重新分配', via: { reassignFrom: s.id } });
         // Paused because the creator left: that is what this fixes, so it runs again. Paused for any other reason
         // (by hand, after failures): it stays paused.
         if (s.status === 'paused' && s.pauseReason !== CREATOR_LEFT) this.scheduler.pauseBy(n, caller.unionId, s.pauseReason ?? '原来已暂停');
@@ -478,10 +479,10 @@ export class AmberBot {
     return closedCard(`已接手：${c.name}`, 'green', `你现在是「${c.name}」的创建人。在网站上可以查看和修改它的配置项、密钥。${note}`);
   }
 
-  private groupsCache?: { at: number; list: { chatId: string; name: string }[] };
+  private groupsCache?: { at: number; list: { chatId: string; name: string; external?: boolean }[] };
 
   /** Groups Amber is in (#4: where someone may install an app). Kept for a minute. */
-  async botGroups(): Promise<{ chatId: string; name: string }[]> {
+  async botGroups(): Promise<{ chatId: string; name: string; external?: boolean }[]> {
     const c = this.groupsCache;
     if (c && Date.now() - c.at < 10 * 60_000) return c.list;
     // Up to an hour old: answer now, refresh behind.
@@ -489,7 +490,7 @@ export class AmberBot {
     if (!this.groupsInflight) this.groupsInflight = this.fetchBotGroups().finally(() => { this.groupsInflight = undefined; });
     return this.groupsInflight;
   }
-  private groupsInflight?: Promise<{ chatId: string; name: string }[]>;
+  private groupsInflight?: Promise<{ chatId: string; name: string; external?: boolean }[]>;
 
   /** The website asks Feishu about every group Amber is in (who is in it): fetched ahead, so nobody waits on a cold cache. */
   async warmRosters(): Promise<void> {
@@ -499,12 +500,12 @@ export class AmberBot {
     } catch (e: any) { log('roster warm-up failed', e?.message); }
   }
 
-  private async fetchBotGroups(): Promise<{ chatId: string; name: string }[]> {
-    const list: { chatId: string; name: string }[] = [];
+  private async fetchBotGroups(): Promise<{ chatId: string; name: string; external?: boolean }[]> {
+    const list: { chatId: string; name: string; external?: boolean }[] = [];
     let pageToken: string | undefined;
     for (let i = 0; i < 20; i++) {
       const r = await this.client.request({ method: 'GET', url: '/open-apis/im/v1/chats', params: { page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) } }) as any;
-      for (const c of r?.data?.items ?? []) if (c.chat_id) list.push({ chatId: String(c.chat_id), name: String(c.name ?? '') });
+      for (const c of r?.data?.items ?? []) if (c.chat_id) list.push({ chatId: String(c.chat_id), name: String(c.name ?? ''), ...(c.external === true ? { external: true } : {}) });
       if (!r?.data?.has_more) break;
       pageToken = r.data.page_token;
     }

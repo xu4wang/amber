@@ -12,6 +12,7 @@ export class FakeFeishu {
   images = new Map<string, Buffer>();
   approvals = new Map<string, { approvalCode: string; status: string; tasks: { open_id: string; status: string; node_name?: string; node_id?: string; id?: string }[]; timeline?: object[]; title?: string; form?: string; openId?: string; reverted?: boolean; endTime?: number }>();
   docs = new Map<string, string[]>();          // doc id -> markdown chunks
+  external = new Set<string>();               // groups with people from outside the company
   membersApiAllowed = true;
   memberListEndless = false;                   // members API keeps saying has_more (a huge group)
   chatBots = new Map<string, { name: string; openId: string }[]>();   // other bots in a group, besides Amber
@@ -121,7 +122,7 @@ export class FakeFeishu {
     if (url === '/open-apis/bot/v3/info') return { bot: { open_id: this.botOpenId, app_name: 'amber-test' } };
     let m: RegExpExecArray | null;
     if (url === '/open-apis/im/v1/chats') {
-      return { data: { items: [...this.chats].filter(([, c]) => c.mode === 'group' && c.members.has('BOT')).map(([id, c]) => ({ chat_id: id, name: c.name })), has_more: false } };
+      return { data: { items: [...this.chats].filter(([, c]) => c.mode === 'group' && c.members.has('BOT')).map(([id, c]) => ({ chat_id: id, name: c.name, external: this.external.has(id) })), has_more: false } };
     }
     if ((m = /^\/open-apis\/im\/v1\/chats\/([^/]+)\/members$/.exec(url))) {
       if (!this.membersApiAllowed) this.fail(99991672, 'Access denied');

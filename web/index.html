@@ -355,6 +355,29 @@ details.node details.node { margin-left: 13px; padding-left: 0; border-left: 2px
 .field-main { flex: 1 1 320px; min-width: 0; }
 .field-main input { width: 100%; }
 .field-main .note { margin: 6px 0 0; }
+.sendto { margin: 4px 0 16px; }
+.sendto .remind { margin: 12px 0 0; }
+#to-box { margin-bottom: 20px; }
+.sendto .field { margin-bottom: 0; }
+.st-l { display: flex; gap: 12px; flex: 1 1 360px; min-width: 0; max-width: 620px; }
+.st-l > span { flex: none; min-width: 36px; padding-top: 9px; font-size: 13px; color: var(--ink); }
+.ms { position: relative; min-width: 0; flex: 1 1 320px; max-width: 560px; }
+.ms-in { min-height: 40px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg); padding: 5px 34px 5px 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; cursor: pointer; position: relative; }
+.ms-in::after { content: ''; position: absolute; right: 14px; top: 13px; width: 8px; height: 8px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.ms-in:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ms-t { display: inline-flex; align-items: center; background: var(--accent-soft, var(--soft)); border-radius: 4px; padding: 2px 2px 2px 10px; font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
+.sendto .ms-t button { flex: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; box-shadow: none; color: inherit; cursor: pointer; width: 24px; min-width: 0; height: 24px; min-height: 0; margin: 0; padding: 0; font-size: 14px; font-weight: 400; letter-spacing: 0; line-height: 1; }
+.ms-pop { position: absolute; left: 0; right: 0; z-index: 30; background: var(--card); border: 1px solid var(--line-2); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .14); padding: 8px; }
+.ms-pop[hidden] { display: none; }
+.sendto .ms-pop > input { width: 100%; max-width: none; min-width: 0; margin: 0; }
+.ms-list { max-height: 260px; overflow: auto; margin-top: 4px; }
+.sendto .ms-o { display: flex; align-items: center; justify-content: flex-start; gap: 10px; min-width: 0; padding: 8px; border-radius: 4px; cursor: pointer; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+.ms-o:hover { background: var(--bg); }
+.sendto .ms-o input { flex: none; width: 16px; min-width: 0; height: 16px; margin: 0; padding: 0; }
+.ms-none { margin: 8px; }
+.ms-f { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--line); margin-top: 4px; padding: 8px 4px 0; }
+.ms-f .note, .ms-tip { margin: 0; }
+.ms-tip { margin-top: 6px; }
 .audit-filter { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
 .audit-filter select, .audit-filter input { height: 40px; padding: 0 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; border-radius: 4px; }
 .audit-filter input { flex: 1 1 260px; }
@@ -1195,7 +1218,8 @@ function cmdPane(key, { c, scope }) {
         <div class="params"><label>${tr`时间 *`}<input name="__at" placeholder="${tr`例如：工作日 09:00`}"></label>
           <label>${tr`时区`}<select name="__tz">${(DATA.timezones || []).map(z => `<option value="${esc(z.tz)}">${esc(say(z.label))}</option>`).join('')}</select></label></div>
         <p class="note">${tr`常用写法（点一下填入）：${AT_EXAMPLES().map(x => `<button type="button" class="chip ex" data-ex="${esc(x)}">${esc(x)}</button>`).join(' ')}<br>分钟间隔只能是 5、10、15、20、30。`}</p>
-        <p class="note">${scope.startsWith('group:') ? tr`每次都以你的身份自动执行，结果发到这个群，没有输出时不发。` : tr`每次都以你的身份自动执行，结果发到你和 Amber 的私聊，没有输出时不发。`}</p>
+        <div class="sendto" data-sendto></div>
+        <p class="note">${tr`每次都以你的身份自动执行，没有输出时不发。`}</p>
         <p class="note" style="color:var(--accent-ink)">${tr`⚠️ 请注意：查询量大或执行久的，不要设得太频繁；会发消息或改数据的，每次都会再做一遍。`}</p>
         <div class="actions"><button class="btn primary" data-do="sch"${miss.length ? ' disabled' : ''}>${tr`创建定时任务`}</button></div>
         <div class="sch-msg note" style="margin-top:8px"></div></form>` : `<form data-form="sch" style="display:none"><p class="note">${tr`这个应用执行前需要本人确认，不能定时执行。<br>如需定时，请让你的 agent 提交一个去掉「执行前需要确认」的新版本（同名提交），审核通过后就能在这里创建。`}</p></form>`}
@@ -1205,6 +1229,8 @@ function cmdPane(key, { c, scope }) {
     ${!c.canRun ? '' : `<div class="result-area"><div class="res-head">${tr`<b>执行结果</b>`} <span class="note" id="last-at"></span></div>
     <div class="output wait" id="out">${last ? '' : tr`还没有执行过。`}</div></div>`}`;
   if (c.canRun && c.larkUser) loadLarkAuth();
+  const to = pane.querySelector('[data-sendto]');
+  if (to) sendBox(to, scope, null);
   if (RUNNING.has(key)) runningNow(pane.querySelector('[data-do=run]'));
   else if (c.canRun) { if (last) showOutput(document.getElementById('out'), last.r, last.meta); else loadLast(key, c, scope); }
   if (!c.canRun) loadSource();
@@ -1414,12 +1440,13 @@ async function loadLarkAuth() {
 /** After 「立即运行一次」: what happened, and where the result went. */
 function ranText(status, { s, scope }) {
   const g = DATA.groups.find(x => 'group:' + x.chatId === scope);
-  const where = !g ? tr`你和 Amber 的私聊` : s.thread ? tr`群「${g.name}」的话题里` : tr`群「${g.name}」`;
+  const where = s.to ? sendNames(s, scope) : !g ? tr`你和 Amber 的私聊` : s.thread ? tr`群「${g.name}」的话题里` : tr`群「${g.name}」`;
   if (status === 'failed') return [false, tr`运行失败，详情见「最近运行」`];
   if (status === 'server_error') return [false, tr`这次没有执行：Amber 服务端问题，稍后再试`];
   if (/^unreachable/.test(status)) return [false, tr`这次没有执行：执行端暂时连不上，稍后再试`];
   if (/^busy/.test(status)) return [false, tr`这次没有执行：同时运行的应用太多，稍后再试`];
   if (status === 'delivery_failed') return [false, tr`已运行，但结果没能发到${where}，可以在「最近运行」里看`];
+  if (status === 'delivery_partial') return [false, tr`已运行，但有的群没有发到，原因已私聊你`];
   if (status === 'ok_silent') return [true, tr`✅ 已运行。这次没有输出，所以没有发消息`];
   return [true, tr`✅ 已运行，结果发到了${where}`];
 }
@@ -1433,6 +1460,8 @@ function schPane({ s, scope }) {
       <div class="field"><label>${tr`状态`}</label><span style="color:${s.status === 'active' ? 'var(--ok)' : 'var(--warn)'}">${s.status === 'active' ? tr`运行中` : tr`已暂停` + (s.pauseReason ? tr`：` + esc(say(s.pauseReason)) : '')}</span></div>
       ${s.status === 'active' ? `<div class="field"><label>${tr`下次运行`}</label><span>${esc(say(s.next))}</span></div>` : ''}
       <div class="field"><label>${tr`上次运行`}</label><span>${esc(say(s.last) || tr`还没运行过`)}</span></div>
+      <div class="field" id="to-row"><label>${tr`发送到`}</label><span>${esc(sendText(s, scope))}${s.mine ? ` <button type="button" class="lnk" id="to-edit">${tr`修改`}</button>` : ''}</span></div>
+      <div id="to-box" hidden><div class="sendto" data-sendto></div><div class="actions"><button type="button" class="btn primary" id="to-save">${tr`保存`}</button><button type="button" class="btn" id="to-no">${tr`取消`}</button><span class="note" id="to-msg"></span></div></div>
       <div class="field"><label>${tr`参数`}</label><span>${args ? `<code>${args}</code>` : tr`（默认）`}</span></div>
       ${s.canManage ? `<div class="actions">
         ${s.status === 'active' ? `<button class="btn" data-sch="${esc(s.id)}:pause">${tr`暂停`}</button>` : `<button class="btn primary" data-sch="${esc(s.id)}:resume">${tr`恢复`}</button>`}
@@ -1441,6 +1470,62 @@ function schPane({ s, scope }) {
     </div>
     ${s.canManage ? `<div class="box" id="sch-runs" data-id="${esc(s.id)}"><h3>${tr`执行记录`}</h3><p class="note">${tr`加载中……`}</p></div>` : ''}`;
   if (s.canManage) loadSchRuns(s, { page: 1, status: '' });
+  const edit = document.getElementById('to-edit'), row = document.getElementById('to-row'), box = document.getElementById('to-box');
+  const flip = on => { box.hidden = !on; row.style.display = on ? 'none' : ''; };
+  if (!edit) return;
+  edit.onclick = () => { flip(true); sendBox(box.querySelector('[data-sendto]'), scope, s.to); };
+  document.getElementById('to-no').onclick = () => flip(false);
+  document.getElementById('to-save').onclick = async ev => {
+    const btn = ev.currentTarget, msg = document.getElementById('to-msg');
+    btn.disabled = true;
+    const r = await post(`/web/api/schedules/${encodeURIComponent(s.id)}/targets`, { to: box.querySelector('[data-sendto]').value() });
+    btn.disabled = false;
+    if (!r.ok) { msg.style.color = 'var(--warn)'; msg.textContent = r.message || r.error; return; }
+    await reload('s:' + s.id);
+  };
+}
+// 发送到: where a schedule's results go. 'home' is the chat the app is in; the others are groups both Amber and the person are in.
+const homeName = scope => scope.startsWith('group:') ? (DATA.groups.find(x => 'group:' + x.chatId === scope)?.name || tr`这个群`) : tr`你和 Amber 的私聊`;
+const sendNames = (s, scope) => (s.to || [{ id: 'home' }]).map(t => t.id === 'home' ? homeName(scope) : t.name).join(tr`、`);
+const sendText = (s, scope) => s.to || scope.startsWith('group:') ? tr`群聊：${sendNames(s, scope) || tr`没有选`}` : sendNames(s, scope);
+function sendBox(el, scope, to) {
+  const group = scope.startsWith('group:'), home = { id: 'home', name: group ? tr`${homeName(scope)}（当前群）` : homeName(scope) };
+  let all = [home, ...(to || []).filter(t => t.id !== 'home')], on = (to || [home]).map(t => t.id), state = 'loading';
+  el.innerHTML = `<div class="field"><label>${tr`发送到`}</label><div class="st-l"><span>${tr`群聊`}</span><div class="ms">
+      <div class="ms-in" role="button" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-label="${tr`群聊`}"></div>
+      <div class="ms-pop" hidden><input type="text" placeholder="${tr`搜索`}" aria-label="${tr`搜索`}"><div class="ms-list"></div><p class="note ms-none"></p><div class="ms-f"><span class="note"></span><button type="button" class="btn small">${tr`确定`}</button></div></div>
+      <p class="note ms-tip">${group ? tr`默认发送到这个应用所在的群，也可以选择发送到多个群。` : tr`默认发送到你和 Amber 的私聊，也可以选择发送到多个群。`}<br>${tr`要发送到其他群，必须先把 Amber 机器人拉进那个群。`}</p></div></div></div>
+    <div class="remind"><span>${tr`这些群的成员，都能看到用你的权限查出来的结果。`}</span></div>`;
+  const box = el.querySelector('.ms-in'), pop = el.querySelector('.ms-pop'), find = pop.querySelector('input'), list = pop.querySelector('.ms-list'), none = pop.querySelector('.ms-none');
+  const show = () => {
+    box.innerHTML = on.length ? on.map(id => `<span class="ms-t">${esc(all.find(o => o.id === id).name)}<button type="button" data-off="${esc(id)}" aria-label="${tr`移除`}">×</button></span>`).join('') : `<span class="note">${tr`请选择`}</span>`;
+    el.querySelector('.remind').style.display = on.some(id => id !== 'home') ? '' : 'none';
+  };
+  const filter = () => {
+    const q = find.value.trim().toLowerCase();
+    let n = 0;
+    for (const o of list.children) { const hit = o.textContent.toLowerCase().includes(q); o.style.display = hit ? '' : 'none'; n += hit; }
+    none.textContent = state === 'loading' ? tr`加载中……` : state === 'failed' ? tr`读不到群列表，请刷新页面再试` : n ? '' : tr`没有找到。如果 Amber 机器人不在那个群里，请先把它拉进群。`;
+    none.style.display = none.textContent ? '' : 'none';
+    pop.querySelector('.ms-f .note').textContent = tr`已选 ${on.length} 个`;
+  };
+  const fill = () => { list.innerHTML = all.map(o => `<label class="ms-o"><input type="checkbox" value="${esc(o.id)}"${on.includes(o.id) ? ' checked' : ''}>${esc(o.name)}</label>`).join(''); filter(); };
+  const close = () => { pop.hidden = true; box.setAttribute('aria-expanded', 'false'); };
+  const open = () => { find.value = ''; fill(); pop.hidden = false; pop.style.top = box.offsetHeight + 4 + 'px'; box.setAttribute('aria-expanded', 'true'); find.focus(); };
+  box.onclick = ev => { const b = ev.target.closest('[data-off]'); if (!b) return pop.hidden ? open() : close(); close(); on = on.filter(x => x !== b.dataset.off); show(); };
+  box.onkeydown = ev => { if (ev.target === box && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); box.click(); } };
+  pop.querySelector('.btn').onclick = () => { close(); box.focus(); };
+  pop.onkeydown = ev => { if (ev.key === 'Escape' || (ev.key === 'Enter' && ev.target === find)) { ev.preventDefault(); ev.stopPropagation(); close(); box.focus(); } };
+  find.oninput = filter;
+  list.onchange = ev => { ev.stopPropagation(); const id = ev.target.value; on = ev.target.checked ? [...on, id] : on.filter(x => x !== id); on.sort((a, b) => all.findIndex(o => o.id === a) - all.findIndex(o => o.id === b)); show(); pop.style.top = box.offsetHeight + 4 + 'px'; filter(); };
+  document.addEventListener('mousedown', function out(ev) { if (!el.isConnected) return document.removeEventListener('mousedown', out, true); if (!el.querySelector('.ms')?.contains(ev.target)) el.querySelector('.ms-pop')?.setAttribute('hidden', ''); }, true);
+  el.value = () => on;
+  show();
+  fetch('/web/api/schedule-groups').then(r => r.json()).catch(() => ({ ok: false })).then(r => {
+    state = r.ok ? 'ok' : 'failed';
+    if (r.ok) all = [...all, ...r.groups.filter(g => 'group:' + g.chatId !== scope && !all.some(o => o.id === g.chatId)).map(g => ({ id: g.chatId, name: g.name }))];
+    if (!pop.hidden) fill();
+  });
 }
 // Every run of a schedule, newest first. What a run gave opens below its row: for the creator only, it was read with their access.
 let SCHRUNS = null;
@@ -2779,7 +2864,7 @@ document.addEventListener('click', async ev => {
         SEL = keepSel; markSelected();
       } else {
         const msg = form.querySelector('.sch-msg');
-        const r = await post('/web/api/schedules', { scope, commandId: c.id, args: formArgs(form), at: form.querySelector('[name=__at]').value, tz: form.querySelector('[name=__tz]').value });
+        const r = await post('/web/api/schedules', { scope, commandId: c.id, args: formArgs(form), to: form.querySelector('[data-sendto]').value(), at: form.querySelector('[name=__at]').value, tz: form.querySelector('[name=__tz]').value });
         msg.style.color = r.ok ? 'var(--ok)' : 'var(--warn)';
         msg.textContent = r.ok ? tr`✅ 已创建定时任务 ${r.scheduleId}：${say(r.rule)}，首次运行 ${say(r.next)}` : '❌ ' + (r.message || r.error);
         if (r.ok) await reload(null);
