@@ -1105,6 +1105,40 @@ export class PageService {
     this.store.audit(by, 'page.access', { id: p.id, name: p.name, access, members, ...more });
   }
 
+  /** 权限总览: the pages whose access `viewer` may look at: their own, all of them for an admin. */
+  overseen(viewer: string): PageRow[] {
+    const admin = !!this.deps.isAdmin?.(viewer);
+    return this.store.listPages().filter(p => p.status === 'active' && (admin || p.ownerUnionId === viewer));
+  }
+  /** Takes people off pages, all of them or none. An admin may do so on anyone's page; adding stays with approvals. */
+  async takeOff(items: { page: string; person: string }[], actor: string, reason: string): Promise<{ told: number }> {
+    if (!items.length || items.length > 500) throw new AmberError('bad_request', '请选要移除的权限，一次最多 500 条');
+    const plans: { p: PageRow; plan: AccessPlan; told: string[] }[] = [], off = new Map<string, Set<string>>();
+    for (const x of items) off.set(x.page, (off.get(x.page) ?? new Set()).add(x.person));
+    const may = (p: PageRow) => !!this.deps.isAdmin?.(actor) || this.canGrant(p, actor, false), changed = () => new AmberError('conflict', '名单刚刚有变化，请刷新后再改');
+    for (const [id, people] of off) {
+      const p = this.store.getPage(id);
+      if (!p || p.status !== 'active') throw new AmberError('not_found', '报表已经不在了，请刷新后再试');
+      if (!may(p)) throw new AmberError('forbidden', `你不能移除「${this.label(p)}」的访问权限`);
+      if (p.access === 'owner' || [...people].some(u => !p.members.includes(u))) throw changed();
+      const members = p.members.filter(u => !people.has(u));
+      // Nobody left on the list of a page shared by name: the owner's alone.
+      const plan = accessPlan(p, members.length || p.access === 'group' ? p.access : 'owner', members);
+      plans.push({ p, plan, told: (await this.takenOff(p, plan)).filter(u => people.has(u)) });
+    }
+    this.store.atomically(() => {
+      for (const { p } of plans) {
+        const now = this.store.getPage(p.id);
+        if (!now || now.status !== 'active' || accessVersion(now) !== accessVersion(p) || !may(now)) throw changed();
+      }
+      for (const { p, plan, told } of plans) {
+        this.grant(p, actor, plan.access, plan.members, { ...(reason ? { reason } : {}), ...(told.length ? { told } : {}) }, plan.direct);
+        for (const u of told) this.store.addMessage({ unionId: u, kind: 'page_removed', pageId: p.id, title: this.label(p), actor });
+      }
+    });
+    return { told: new Set(plans.flatMap(x => x.told)).size };
+  }
+
   /** The display name ('' = back to amber.json's) and description people see on the website. At once, also for a page
    *  others use: neither touches its files or what it may call. */
   edit(id: string, actor: string, isAdmin: boolean, rawTitle: unknown, rawDescription: unknown): PageRow {

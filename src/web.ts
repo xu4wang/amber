@@ -17,6 +17,7 @@ import { envsHash, effectiveAccess, credentialPaths, type ExecutorHub } from './
 import type { AppStore } from './apps.ts';
 import type { Flow } from './flow.ts';
 import { outputBlocks, type PageService } from './pages.ts';
+import { accessEvents, type AccessEvent } from './access-log.ts';
 import type { TriggerService } from './triggers.ts';
 import type { LarkOAuth, LarkUserVault, AuthOutcome } from './lark-user.ts';
 import type { Assistant } from './assist.ts';
@@ -415,6 +416,7 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           return json(res, 200, { ok: true, messages: out, unread: store.unreadMessages(who.unionId), requestUrl: deps.pages?.requestUrl ?? null });
         }
         if (req.method === 'GET' && url.pathname === '/web/api/overview') return json(res, 200, { ok: true, ...(await overview(store, deps, who.unionId)), timezones: timezones() });
+        if (deps.pages && req.method === 'GET' && url.pathname === '/web/api/access') return json(res, 200, { ok: true, ...await accessOverview(store, deps, deps.pages, who.unionId) });
         if (req.method === 'GET' && url.pathname === '/web/api/audit') {
           // The audit log (admins only): newest first, filtered by category, text or person; 50 at a time.
           if (!deps.isAdmin(who.unionId)) return json(res, 404, { ok: false, error: 'not_found' });
@@ -716,6 +718,10 @@ export function startWeb(port: number, store: Store, deps: WebDeps): import('nod
           const sch = await deps.scheduler.create({ cmd: t.cmd, chatId: t.chatId, chatType: t.chatType, replyTo: null, inThread: false, creator: { ...person, chatId: t.chatId, chatType: t.chatType },
             args, rule: parseRule(String(body.at ?? ''), String(body.tz || defaultTz())), requestedBy: 'web', via: { via: 'web' } });
           return json(res, 200, { ok: true, scheduleId: sch.id, rule: describeRule(sch.rule), next: formatAt(sch.nextRunAt, sch.rule.tz) });
+        }
+        if (deps.pages && url.pathname === '/web/api/access/remove') {
+          const items = Array.isArray(body.items) ? body.items.map((x: any) => ({ page: String(x?.page ?? ''), person: String(x?.person ?? '') })) : [];
+          return json(res, 200, { ok: true, ...await deps.pages.takeOff(items, who.unionId, String(body.reason ?? '').trim().slice(0, 200)) });
         }
         if (url.pathname === '/web/api/messages/read') {
           const all = body.all === true, id = Number(body.id);
@@ -1109,6 +1115,37 @@ async function groupsOf(deps: WebDeps, unionId: string): Promise<{ chatId: strin
 function keepDirs(store: Store, chatId: string, seen: string[], unionId: string): string[] {
   const all = new Set(seen.filter(Boolean).flatMap(f => f.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))));
   return [...all].filter(p => !mayRemove(store, chatId, p, unionId));
+}
+
+/** 权限总览: everyone on the lists of the pages this person may look at, and every change of those lists, newest first. */
+async function accessOverview(store: Store, deps: WebDeps, svc: PageService, viewer: string) {
+  const pages = svc.overseen(viewer), of = new Map(pages.map(p => [p.id, p])), opens = store.lastOpens();
+  const events = accessEvents(store.accessRecords()).filter(e => of.has(e.pageId));
+  const names = new Map<string, Promise<string>>();
+  const nameOf = (u: string) => { if (!names.has(u)) names.set(u, deps.nameOf(u).catch(() => undefined).then(n => n ?? u)); return names.get(u)!; };
+  const asker = new Map<string, string | undefined>();
+  const askerOf = (i: string) => { if (!asker.has(i)) asker.set(i, store.getPageRequest(i)?.data.initiator); return asker.get(i); };
+  const basis = async (e: AccessEvent) => { const who = e.request && askerOf(e.request); return { request: !!e.request, asker: who ? await nameOf(who) : null, reason: e.reason ?? null }; };
+  const last = new Map<string, AccessEvent>();   // how each person came to each page
+  for (const e of events) if (e.kind === 'add' && e.person) last.set(`${e.pageId} ${e.person}`, e);
+  const people = new Map<string, object[]>();
+  for (const p of pages) {
+    const row = { id: p.id, title: svc.label(p), owner: await nameOf(p.ownerUnionId) };
+    const add = (u: string, x: object) => people.set(u, [...(people.get(u) ?? []), { ...row, lastOpen: opens.get(`${p.id} ${u}`) ?? null, ...x }]);
+    add(p.ownerUnionId, { own: true, at: p.createdAt, open: true });
+    if (p.access === 'owner') continue;
+    for (const u of p.members) if (u !== p.ownerUnionId) {
+      const e = last.get(`${p.id} ${u}`);
+      add(u, { own: false, byOwner: e?.by === p.ownerUnionId, at: e?.at ?? null, open: await svc.canView(p, u), ...(e ? await basis(e) : {}) });
+    }
+  }
+  const out = await Promise.all([...people].map(async ([id, l]) => ({ id, name: await nameOf(id), pages: l })));
+  return {
+    people: out.sort((a, b) => a.name.localeCompare(b.name, 'zh')),
+    // Pages still open to a whole group: whoever is in it is not on a list.
+    groups: pages.filter(p => p.access === 'group').map(p => svc.label(p)),
+    log: await Promise.all(events.reverse().slice(0, 2000).map(async e => ({ at: e.at, kind: e.kind, page: svc.label(of.get(e.pageId)!), pageId: e.pageId, person: e.person && await nameOf(e.person), personId: e.person, by: e.by && await nameOf(e.by), ...await basis(e) }))),
+  };
 }
 
 async function overview(store: Store, deps: WebDeps, unionId: string) {

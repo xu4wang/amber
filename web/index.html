@@ -359,6 +359,10 @@ details.node details.node { margin-left: 13px; padding-left: 0; border-left: 2px
 .audit-filter select, .audit-filter input { height: 40px; padding: 0 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; border-radius: 4px; }
 .audit-filter input { flex: 1 1 260px; }
 table.audit { width: 100%; font-size: 13px; }
+.acc-bar { align-items: center; }
+.acc-bar input { flex: 0 1 220px; }
+.acc-bar #acc-off { margin-left: auto; }
+.acc-list { max-height: 240px; overflow: auto; }
 table.audit td { vertical-align: top; }
 table.audit th { white-space: nowrap; }
 table.audit .nowrap { white-space: nowrap; }
@@ -1045,6 +1049,8 @@ function renderTree() {
     // Always there: 报表中心's folders are kept here even when the admin is in no group.
     ITEMS.set('dirs', { kind: 'dirs' });
     admin += `<div class="leaf" data-key="dirs" data-search="目录管理 文件夹"><span class="name">${tr`目录管理`}</span></div>`;
+    ITEMS.set('people', { kind: 'people' });
+    admin += `<div class="leaf" data-key="people" data-search="权限总览 授权 变更记录 access"><span class="name">${tr`权限总览`}</span></div>`;
     ITEMS.set('audit', { kind: 'audit' });
     admin += `<div class="leaf" data-key="audit" data-search="审计日志 audit"><span class="name">${tr`审计日志`}</span></div>`;
     if (TRIG && TRIG.others) { ITEMS.set('tg:all', { kind: 'tg-all' }); admin += `<div class="leaf" data-key="tg:all" data-search="所有触发器"><span class="name">${tr`所有人的触发器`}</span><span class="sub">${TRIG.others.length}</span></div>`; }
@@ -1064,6 +1070,11 @@ function renderTree() {
     ITEMS.set(key, { kind: 'run', r });
     return `<div class="leaf" data-key="${esc(key)}" data-search="${esc(r.command.toLowerCase())}"><span class="dot ${esc(r.status)}"></span><span class="name">${esc(r.command)}</span><span class="sub">${fmtTime(r.startedAt)} · ${esc(CH[r.channel] || r.channel)}</span></div>`;
   }).join('') || `<div class="empty-leaf">${tr`还没有运行记录`}</div>`);
+  // An admin has it under 系统管理; whoever made a page looks at their own pages here.
+  if (!o.isAdmin && [...ITEMS.values()].some(x => x.kind === 'page' && x.pg.mine)) {
+    ITEMS.set('people', { kind: 'people' });
+    html += `<div class="leaf root" data-key="people" data-search="权限总览 授权 变更记录 access"><svg viewBox="0 0 16 16">${ICON.access}</svg><span class="name">${tr`权限总览`}</span></div>`;
+  }
   // Always there, also while empty: it is where to look for something that is gone.
   ITEMS.set('trash', { kind: 'trash' });
   html += `<div class="leaf root" data-key="trash" data-search="回收站 recycle bin trash"><svg viewBox="0 0 16 16">${ICON.delete}</svg><span class="name">${tr`回收站`}</span><span class="count">${(o.trash || []).length}</span></div>`;
@@ -1107,6 +1118,7 @@ function select(key, push = true) {
   else if (it.kind === 'set-limits') limitsPane();
   else if (it.kind === 'set-hosts') hostsPane();
   else if (it.kind === 'audit') auditPane();
+  else if (it.kind === 'people') accessPane();
   else if (it.kind === 'dirs') dirsPane();
   else if (it.kind === 'trash') trashPane();
   else if (it.kind === 'page') pagePane(it, PGSEC);
@@ -1611,6 +1623,68 @@ function hostsPane() {
   };
   form.addEventListener('submit', ev => { ev.preventDefault(); save({ global: lines(form.global.value), local: lines(form.local.value) }); });
   form.querySelector('[data-hosts=default]').addEventListener('click', () => save({ global: D }));
+}
+
+// 权限总览: who may open which reports, by person or by report, and every change of that. An admin sees all reports, anyone else their own.
+let ACCESS = { tab: 'now', who: '', page: '', kind: '' };
+async function accessPane() {
+  const pane = document.getElementById('pane');
+  const r = await fetch('/web/api/access').then(x => x.json()).catch(() => ({ ok: false }));
+  if (ITEMS.get(SEL)?.kind !== 'people') return;   // something else was opened meanwhile
+  if (!r.ok) { pane.innerHTML = `${backBtn}<p class="note">${tr`权限读取失败，请刷新再试`}</p>`; return; }
+  for (const x of r.people) x.label = r.people.some(y => y !== x && y.name === x.name) ? `${x.name}（${x.id.slice(-4)}）` : x.name;   // two of the same name
+  const A = ACCESS, day = t => { if (!t) return '—'; const d = new Date(t), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
+  const basis = x => x.request ? tr`飞书审批` + (x.asker ? tr`，${esc(x.asker)} 申请` : '') : '';
+  const opt = (v, l, on) => `<option value="${esc(v)}"${v === on ? ' selected' : ''}>${esc(l)}</option>`;
+  const rows = r.people.flatMap(p => p.pages.map(x => ({ ...x, person: p.id, name: p.label })));
+  const people = new Map([...r.log.filter(e => e.personId).map(e => [e.personId, e.person]), ...r.people.map(p => [p.id, p.label])]), pages = new Map([...rows.map(x => [x.id, x.title]), ...r.log.map(e => [e.pageId, e.page])]);
+  // Filters over both tabs, so that a person or a report stays chosen going from one to the other. A name is typed or picked.
+  const list = (k, all, m) => `<input data-acc-f="${k}" list="acc-${k}" aria-label="${all}" placeholder="${all}" value="${esc(m.get(A[k]) || '')}"><datalist id="acc-${k}">${[...m.values()].sort((a, b) => a.localeCompare(b, 'zh')).map(l => `<option value="${esc(l)}"></option>`).join('')}</datalist>${A[k] ? `<button class="btn small" type="button" data-acc-x="${k}" aria-label="${tr`清除`}">×</button>` : ''}`;
+  const draw = () => {
+    if (!people.has(A.who)) A.who = '';
+    if (!pages.has(A.page)) A.page = '';
+    const now = rows.filter(x => (!A.who || x.person === A.who) && (!A.page || x.id === A.page));
+    const log = r.log.filter(e => (!A.who || e.personId === A.who) && (!A.page || e.pageId === A.page) && (!A.kind || e.kind === A.kind));
+    const none = n => `<tr><td colspan="${n}" class="note">${tr`没有记录`}</td></tr>`;
+    pane.innerHTML = `${backBtn}
+      <div class="pane-head"><h1>${tr`权限总览`}</h1></div>
+      <div class="tabs"><button type="button" data-acc="now" class="${A.tab === 'now' ? 'on' : ''}">${tr`当前权限`}</button><button type="button" data-acc="log" class="${A.tab === 'log' ? 'on' : ''}">${tr`变更记录`}</button></div>
+      <div class="audit-filter acc-bar">${list('who', tr`全部人员`, people)}${list('page', tr`全部报表`, pages)}
+        ${A.tab === 'now' ? `<span>${tr`共 ${now.length} 条`}</span><button class="btn small" id="acc-off" type="button" disabled>${tr`移除所选`}</button>`
+        : `<select data-acc-kind aria-label="${tr`类型`}">${opt('', tr`全部类型`, A.kind)}${opt('add', tr`授权`, A.kind)}${opt('remove', tr`移除`, A.kind)}</select>`}</div>
+      ${A.tab === 'now' ? `${r.groups.length ? `<p class="note">${tr`全群可看的报表，不在下面逐人列出：`}${r.groups.map(esc).join(tr`、`)}</p>` : ''}
+        <div class="output"><table class="audit"><thead><tr><th><input type="checkbox" id="acc-all" aria-label="${tr`全选`}"></th><th>${tr`人员`}</th><th>${tr`报表`}</th><th>${tr`创建人`}</th><th>${tr`获得方式`}</th><th>${tr`获得时间`}</th><th>${tr`最近打开`}</th></tr></thead><tbody>${now.map((x, i) => `<tr>
+          <td>${x.own ? '' : `<input type="checkbox" class="acc-one" value="${i}" aria-label="${esc(x.name + ' ' + x.title)}">`}</td><td class="nowrap">${esc(x.name)}</td><td>${esc(x.title)}${x.open ? '' : ` <span class="chip warn">${tr`不在群里，打不开`}</span>`}</td><td class="nowrap">${esc(x.owner)}</td>
+          <td>${x.own ? tr`自己创建` : `${tr`被授权`} <span class="note">${basis(x) || (x.byOwner ? tr`创建人添加` : tr`管理员添加`)}</span>`}</td><td class="nowrap">${day(x.at)}</td><td class="nowrap">${x.lastOpen ? day(x.lastOpen) : tr`没有打开过`}</td></tr>`).join('') || none(7)}</tbody></table></div>`
+      : `<div class="output"><table class="audit"><thead><tr><th>${tr`时间`}</th><th>${tr`类型`}</th><th>${tr`人员`}</th><th>${tr`报表`}</th><th>${tr`操作人`}</th><th>${tr`依据 / 原因`}</th></tr></thead><tbody>${log.map(e => `<tr><td class="nowrap">${day(e.at)} ${fmtTime(e.at).split(' ')[1]}</td><td class="nowrap">${e.kind === 'add' ? tr`授权` : `<span class="chip warn">${tr`移除`}</span>`}</td><td class="nowrap">${e.person === null ? tr`全群` : esc(e.person)}</td><td>${esc(e.page)}</td><td class="nowrap">${e.by ? esc(e.by) : 'Amber'}</td><td>${basis(e) || esc(e.reason || '—')}</td></tr>`).join('') || none(6)}</tbody></table></div>`}`;
+    pane.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => { A.tab = b.dataset.acc; draw(); }));
+    pane.querySelector('[data-acc-kind]')?.addEventListener('change', e => { A.kind = e.target.value; draw(); });
+    pane.querySelectorAll('[data-acc-f]').forEach(i => {
+      const k = i.dataset.accF, m = k === 'who' ? people : pages;
+      // Emptied while it is being used: the browser offers every name, not only the one shown.
+      i.addEventListener('focus', () => { i.value = ''; });
+      i.addEventListener('blur', () => { if (!i.value) i.value = m.get(A[k]) || ''; });
+      i.addEventListener('keydown', e => { if (e.key === 'Escape' || (e.key === 'Enter' && !e.isComposing && !i.value)) { A[k] = ''; draw(); } });
+      i.addEventListener('change', () => { const v = i.value.trim(), hit = [...m].find(([, l]) => l === v); if (!v) return; if (hit) A[k] = hit[0]; else toast(tr`没有找到「${v}」`); draw(); });
+    });
+    pane.querySelectorAll('[data-acc-x]').forEach(b => b.addEventListener('click', () => { A[b.dataset.accX] = ''; draw(); }));
+    if (A.tab !== 'now') return;
+    const all = pane.querySelector('#acc-all'), off = pane.querySelector('#acc-off'), ones = [...pane.querySelectorAll('.acc-one')];
+    const sync = () => { const n = ones.filter(x => x.checked).length; off.disabled = !n; all.checked = n > 0 && n === ones.length; };
+    all.disabled = !ones.length;
+    all.addEventListener('change', () => { ones.forEach(x => { x.checked = all.checked; }); sync(); });
+    ones.forEach(x => x.addEventListener('change', sync));
+    off.addEventListener('click', () => {
+      const l = ones.filter(x => x.checked).map(x => now[Number(x.value)]);
+      dialog(tr`移除 ${l.length} 条权限`, `<ul class="acc-list">${l.map(x => `<li>${esc(x.name)} · ${esc(x.title)}</li>`).join('')}</ul><label>${tr`原因（选填）`}<input data-reason maxlength="200"></label><p class="note">${tr`立即生效。数据表权限不会一起收回。`}</p>`, tr`移除`, async d => {
+        const x = await post('/web/api/access/remove', { items: l.map(y => ({ page: y.id, person: y.person })), reason: d.querySelector('[data-reason]').value });
+        if (!x.ok) throw new Error(x.message || tr`移除失败`);
+        toast(x.told ? tr`已移除，已通知 ${x.told} 人` : tr`已移除`);
+        await reload(SEL);
+      }, true);
+    });
+  };
+  draw();
 }
 
 // The audit log (admins): who did what, newest first. Filter by category or text; 50 at a time.
