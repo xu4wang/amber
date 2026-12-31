@@ -769,14 +769,17 @@
  "依据 / 原因": "Basis / reason",
  "全群": "Whole group",
  "原因（选填）": "Reason (optional)",
- "立即生效。数据表权限不会一起收回。": "Takes effect at once. Access to the data tables is not taken back with it.",
  "移除失败": "Could not remove",
  "已移除": "Removed",
- "移除 {0} 条权限": "Remove {0} access right(s)",
  "已移除，已通知 {0} 人": "Removed, {0} person(s) told",
  "没有找到「{0}」": "Nothing found for {0}",
  "清除": "Clear",
  "全群可看": "open to the whole group",
  "还没有人从私聊分享报表给你": "Nobody has shared a report with you from a private chat yet",
- "全部创建人": "All creators"
+ "全部创建人": "All creators",
+ "确认缩权": "Confirm removing access",
+ "缩权后，下面的人将不能再打开对应的报表（共 {0} 条）：": "These people will no longer be able to open these reports ({0} in total):",
+ "如：转岗、离职、不再负责": "Such as: changed roles, left, no longer in charge",
+ "立即生效，本人会在 Amber 消息里收到通知。之后要恢复，需要重新申请。": "Takes effect at once, and they are told in their Amber messages. To give it back, access has to be requested again.",
+ "只收回报表权限，数据表权限不会一起收回。": "Only access to the report is taken back, not access to the data tables."
 }

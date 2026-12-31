@@ -1679,7 +1679,8 @@ async function accessPane() {
     ones.forEach(x => x.addEventListener('change', sync));
     off.addEventListener('click', () => {
       const l = ones.filter(x => x.checked).map(x => now[Number(x.value)]);
-      dialog(tr`移除 ${l.length} 条权限`, `<ul class="acc-list">${l.map(x => `<li>${esc(x.name)} · ${esc(x.title)}</li>`).join('')}</ul><label>${tr`原因（选填）`}<input data-reason maxlength="200"></label><p class="note">${tr`立即生效。数据表权限不会一起收回。`}</p>`, tr`移除`, async d => {
+      dialog(tr`确认缩权`, `<p>${tr`缩权后，下面的人将不能再打开对应的报表（共 ${l.length} 条）：`}</p><div class="acc-list">${tbl([tr`人员`, tr`报表`], l.map(x => `<td>${esc(x.name)}</td><td>${esc(x.title)}</td>`))}</div>
+        <label>${tr`原因（选填）`}<input data-reason maxlength="200" placeholder="${tr`如：转岗、离职、不再负责`}"></label><p class="note">${tr`立即生效，本人会在 Amber 消息里收到通知。之后要恢复，需要重新申请。`}<br>${tr`只收回报表权限，数据表权限不会一起收回。`}</p>`, tr`确认缩权`, async d => {
         const x = await post('/web/api/access/remove', { items: l.map(y => ({ page: y.id, person: y.person })), reason: d.querySelector('[data-reason]').value });
         if (!x.ok) throw new Error(x.message || tr`移除失败`);
         toast(x.told ? tr`已移除，已通知 ${x.told} 人` : tr`已移除`);
