@@ -35,7 +35,10 @@ test('权限总览: an admin sees everyone, a creator their own reports, and peo
       assert.equal(o.log.length, 3);
     }
     const c0 = await see(carolC);
-    assert.deepEqual([c0.people, c0.log, c0.groups], [[], [], []], 'someone it is only shared with sees nothing here');
+    // Someone it is only shared with: themselves, and nobody else on the same list.
+    assert.deepEqual(c0.people.map((p: any) => [p.id, p.pages.map((x: any) => [x.title, x.own, x.canTakeOff]).sort()]), [[carol.unionId, [['r1', false, false], ['r2', false, false]]]]);
+    assert.deepEqual(c0.log.map((e: any) => e.personId), [carol.unionId, carol.unionId]);
+    assert.equal(JSON.stringify(c0).includes(alice.unionId), false);
 
     const off = (c: string, pages: string[], person = carol.unionId) => post(c, '/web/api/access/remove', { items: pages.map(page => ({ page, person })), reason: ' 转岗 ' });
     assert.equal((await off(carolC, ids)).body.error, 'forbidden');
@@ -50,6 +53,7 @@ test('权限总览: an admin sees everyone, a creator their own reports, and peo
     assert.equal((await s.open(carolC, `/p/${ids[0]}/`)).data, null, 'she can no longer open it');
     assert.equal(env.amber.store.getPage(ids[0])!.members.includes(carol.unionId), false);
     assert.equal(env.amber.store.unreadMessages(carol.unionId), 2);
+    assert.deepEqual((await see(carolC)).people, [], 'taken off: gone from what she sees');
     const o = await see(bobC);
     assert.equal(o.people.some((p: any) => p.id === carol.unionId), false);
     assert.deepEqual(o.log.slice(0, 2).map((e: any) => [e.kind, e.personId, e.reason]), [['remove', carol.unionId, '转岗'], ['remove', carol.unionId, '转岗']]);

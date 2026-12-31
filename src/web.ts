@@ -1117,10 +1117,11 @@ function keepDirs(store: Store, chatId: string, seen: string[], unionId: string)
   return [...all].filter(p => !mayRemove(store, chatId, p, unionId));
 }
 
-/** 权限总览: everyone on the lists of the pages this person may look at, and every change of those lists, newest first. */
+/** 权限总览: who is on the lists of the pages this person may look at, and every change of that, newest first. Of a page only
+ *  shared with them they see themselves, nobody else. */
 async function accessOverview(store: Store, deps: WebDeps, svc: PageService, viewer: string) {
-  const pages = svc.overseen(viewer), of = new Map(pages.map(p => [p.id, p])), opens = store.lastOpens();
-  const events = accessEvents(store.accessRecords()).filter(e => of.has(e.pageId));
+  const pages = await svc.overseen(viewer), of = new Map(pages.map(x => [x.page.id, x])), opens = store.lastOpens();
+  const events = accessEvents(store.accessRecords()).filter(e => of.get(e.pageId)?.whole || (of.has(e.pageId) && e.person === viewer));
   const names = new Map<string, Promise<string>>();
   const nameOf = (u: string) => { if (!names.has(u)) names.set(u, deps.nameOf(u).catch(() => undefined).then(n => n ?? u)); return names.get(u)!; };
   const asker = new Map<string, string | undefined>();
@@ -1129,22 +1130,23 @@ async function accessOverview(store: Store, deps: WebDeps, svc: PageService, vie
   const last = new Map<string, AccessEvent>();   // how each person came to each page
   for (const e of events) if (e.kind === 'add' && e.person) last.set(`${e.pageId} ${e.person}`, e);
   const people = new Map<string, object[]>();
-  for (const p of pages) {
+  for (const { page: p, whole, canTakeOff } of pages) {
     const row = { id: p.id, title: svc.label(p), owner: await nameOf(p.ownerUnionId) };
     const add = (u: string, x: object) => people.set(u, [...(people.get(u) ?? []), { ...row, lastOpen: opens.get(`${p.id} ${u}`) ?? null, ...x }]);
-    add(p.ownerUnionId, { own: true, at: p.createdAt, open: true });
+    if (whole) add(p.ownerUnionId, { own: true, at: p.createdAt, open: true });
     if (p.access === 'owner') continue;
-    for (const u of p.members) if (u !== p.ownerUnionId) {
+    if (!whole && !p.members.includes(viewer)) add(viewer, { own: false, group: true, at: null, open: true });
+    for (const u of p.members) if (u !== p.ownerUnionId && (whole || u === viewer)) {
       const e = last.get(`${p.id} ${u}`);
-      add(u, { own: false, byOwner: e?.by === p.ownerUnionId, at: e?.at ?? null, open: await svc.canView(p, u), ...(e ? await basis(e) : {}) });
+      add(u, { own: false, canTakeOff, byOwner: e?.by === p.ownerUnionId, at: e?.at ?? null, open: await svc.canView(p, u), ...(e ? await basis(e) : {}) });
     }
   }
   const out = await Promise.all([...people].map(async ([id, l]) => ({ id, name: await nameOf(id), pages: l })));
   return {
     people: out.sort((a, b) => a.name.localeCompare(b.name, 'zh')),
     // Pages still open to a whole group: whoever is in it is not on a list.
-    groups: pages.filter(p => p.access === 'group').map(p => svc.label(p)),
-    log: await Promise.all(events.reverse().slice(0, 2000).map(async e => ({ at: e.at, kind: e.kind, page: svc.label(of.get(e.pageId)!), pageId: e.pageId, person: e.person && await nameOf(e.person), personId: e.person, by: e.by && await nameOf(e.by), ...await basis(e) }))),
+    groups: pages.filter(x => x.whole && x.page.access === 'group').map(x => svc.label(x.page)),
+    log: await Promise.all(events.reverse().slice(0, 2000).map(async e => ({ at: e.at, kind: e.kind, page: svc.label(of.get(e.pageId)!.page), pageId: e.pageId, person: e.person && await nameOf(e.person), personId: e.person, by: e.by && await nameOf(e.by), ...await basis(e) }))),
   };
 }
 

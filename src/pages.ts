@@ -1105,10 +1105,16 @@ export class PageService {
     this.store.audit(by, 'page.access', { id: p.id, name: p.name, access, members, ...more });
   }
 
-  /** 权限总览: the pages whose access `viewer` may look at: their own, all of them for an admin. */
-  overseen(viewer: string): PageRow[] {
-    const admin = !!this.deps.isAdmin?.(viewer);
-    return this.store.listPages().filter(p => p.status === 'active' && (admin || p.ownerUnionId === viewer));
+  /** 权限总览: what `viewer` may look at. An admin: all pages, with everyone on their lists. Anyone else: their own pages the
+   *  same way (`whole`), and those shared with them, of which they see only themselves. */
+  async overseen(viewer: string): Promise<{ page: PageRow; whole: boolean; canTakeOff: boolean }[]> {
+    const admin = !!this.deps.isAdmin?.(viewer), out: { page: PageRow; whole: boolean; canTakeOff: boolean }[] = [];
+    for (const page of this.store.listPages()) {
+      if (page.status !== 'active') continue;
+      const whole = admin || page.ownerUnionId === viewer;
+      if (whole || page.members.includes(viewer) || await this.canView(page, viewer)) out.push({ page, whole, canTakeOff: admin || this.canGrant(page, viewer, false) });
+    }
+    return out;
   }
   /** Takes people off pages, all of them or none. An admin may do so on anyone's page; adding stays with approvals. */
   async takeOff(items: { page: string; person: string }[], actor: string, reason: string): Promise<{ told: number }> {

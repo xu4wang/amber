@@ -1070,8 +1070,8 @@ function renderTree() {
     ITEMS.set(key, { kind: 'run', r });
     return `<div class="leaf" data-key="${esc(key)}" data-search="${esc(r.command.toLowerCase())}"><span class="dot ${esc(r.status)}"></span><span class="name">${esc(r.command)}</span><span class="sub">${fmtTime(r.startedAt)} · ${esc(CH[r.channel] || r.channel)}</span></div>`;
   }).join('') || `<div class="empty-leaf">${tr`还没有运行记录`}</div>`);
-  // An admin has it under 系统管理; whoever made a page looks at their own pages here.
-  if (!o.isAdmin && [...ITEMS.values()].some(x => x.kind === 'page' && x.pg.mine)) {
+  // An admin has it under 系统管理; anyone else sees their own pages and what is shared with them.
+  if (!o.isAdmin) {
     ITEMS.set('people', { kind: 'people' });
     html += `<div class="leaf root" data-key="people" data-search="权限总览 授权 变更记录 access"><svg viewBox="0 0 16 16">${ICON.access}</svg><span class="name">${tr`权限总览`}</span></div>`;
   }
@@ -1625,7 +1625,7 @@ function hostsPane() {
   form.querySelector('[data-hosts=default]').addEventListener('click', () => save({ global: D }));
 }
 
-// 权限总览: who may open which reports, by person or by report, and every change of that. An admin sees all reports, anyone else their own.
+// 权限总览: who may open which reports, by person or by report, and every change of that. An admin sees all reports; anyone else their own, and themselves on those shared with them.
 let ACCESS = { tab: 'now', who: '', page: '', kind: '' };
 async function accessPane() {
   const pane = document.getElementById('pane');
@@ -1654,8 +1654,8 @@ async function accessPane() {
         : `<select data-acc-kind aria-label="${tr`类型`}">${opt('', tr`全部类型`, A.kind)}${opt('add', tr`授权`, A.kind)}${opt('remove', tr`移除`, A.kind)}</select>`}</div>
       ${A.tab === 'now' ? `${r.groups.length ? `<p class="note">${tr`全群可看的报表，不在下面逐人列出：`}${r.groups.map(esc).join(tr`、`)}</p>` : ''}
         <div class="output"><table class="audit"><thead><tr><th><input type="checkbox" id="acc-all" aria-label="${tr`全选`}"></th><th>${tr`人员`}</th><th>${tr`报表`}</th><th>${tr`创建人`}</th><th>${tr`获得方式`}</th><th>${tr`获得时间`}</th><th>${tr`最近打开`}</th></tr></thead><tbody>${now.map((x, i) => `<tr>
-          <td>${x.own ? '' : `<input type="checkbox" class="acc-one" value="${i}" aria-label="${esc(x.name + ' ' + x.title)}">`}</td><td class="nowrap">${esc(x.name)}</td><td>${esc(x.title)}${x.open ? '' : ` <span class="chip warn">${tr`不在群里，打不开`}</span>`}</td><td class="nowrap">${esc(x.owner)}</td>
-          <td>${x.own ? tr`自己创建` : `${tr`被授权`} <span class="note">${basis(x) || (x.byOwner ? tr`创建人添加` : tr`管理员添加`)}</span>`}</td><td class="nowrap">${day(x.at)}</td><td class="nowrap">${x.lastOpen ? day(x.lastOpen) : tr`没有打开过`}</td></tr>`).join('') || none(7)}</tbody></table></div>`
+          <td>${!x.canTakeOff ? '' : `<input type="checkbox" class="acc-one" value="${i}" aria-label="${esc(x.name + ' ' + x.title)}">`}</td><td class="nowrap">${esc(x.name)}</td><td>${esc(x.title)}${x.open ? '' : ` <span class="chip warn">${tr`不在群里，打不开`}</span>`}</td><td class="nowrap">${esc(x.owner)}</td>
+          <td>${x.own ? tr`自己创建` : `${tr`被授权`} <span class="note">${x.group ? tr`全群可看` : basis(x) || (x.byOwner ? tr`创建人添加` : tr`管理员添加`)}</span>`}</td><td class="nowrap">${day(x.at)}</td><td class="nowrap">${x.lastOpen ? day(x.lastOpen) : tr`没有打开过`}</td></tr>`).join('') || none(7)}</tbody></table></div>`
       : `<div class="output"><table class="audit"><thead><tr><th>${tr`时间`}</th><th>${tr`类型`}</th><th>${tr`人员`}</th><th>${tr`报表`}</th><th>${tr`操作人`}</th><th>${tr`依据 / 原因`}</th></tr></thead><tbody>${log.map(e => `<tr><td class="nowrap">${day(e.at)} ${fmtTime(e.at).split(' ')[1]}</td><td class="nowrap">${e.kind === 'add' ? tr`授权` : `<span class="chip warn">${tr`移除`}</span>`}</td><td class="nowrap">${e.person === null ? tr`全群` : esc(e.person)}</td><td>${esc(e.page)}</td><td class="nowrap">${e.by ? esc(e.by) : 'Amber'}</td><td>${basis(e) || esc(e.reason || '—')}</td></tr>`).join('') || none(6)}</tbody></table></div>`}`;
     pane.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => { A.tab = b.dataset.acc; draw(); }));
     pane.querySelector('[data-acc-kind]')?.addEventListener('change', e => { A.kind = e.target.value; draw(); });

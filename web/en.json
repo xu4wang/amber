@@ -775,5 +775,6 @@
  "移除 {0} 条权限": "Remove {0} access right(s)",
  "已移除，已通知 {0} 人": "Removed, {0} person(s) told",
  "没有找到「{0}」": "Nothing found for {0}",
- "清除": "Clear"
+ "清除": "Clear",
+ "全群可看": "open to the whole group"
 }
