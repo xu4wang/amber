@@ -8,7 +8,7 @@ import { FakeFeishu } from './fake-feishu.ts';
 import { pageRequestsOf, requestFormUrl } from '../src/page-requests.ts';
 
 const CFG = { code: 'PAGES', pagesField: 'w-pages', peopleField: 'w-people', commentAs: 'ou_alice', required: true, handleNode: 'n2' };
-const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表', sources: { none: '不涉及查询数仓表', how: '写来源表' } } };
+const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表', declares: { none: '不涉及查询数仓表', how: '写来源表', names: true } } };
 const setup = (over: object = {}): Promise<Env> => makeEnv({ services: SERVICES, pageRequests: { ...CFG, ...over } } as any);
 function page(env: Env, id: string, name: string, apps: string[] = [], over: object = {}): void {
   const { store } = env.amber;
@@ -16,7 +16,7 @@ function page(env: Env, id: string, name: string, apps: string[] = [], over: obj
   store.updatePage(id, { status: 'active', version: 1, apps: apps.map(a => ({ name: a, chatId: GROUP, line: a, global: false })) as any, ...over });
   const dir = join(env.cfg.dataDir, 'pages', id, 'v1');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'amber.json'), JSON.stringify({ apps, ...(apps.length ? {} : { sources: '不涉及查询数仓表' }) }));
+  writeFileSync(join(dir, 'amber.json'), JSON.stringify({ apps, ...(apps.length ? {} : { declares: { stock: '不涉及查询数仓表' } }) }));
 }
 function ask(env: Env, pages: string, people: any[]): string {
   const id = env.fake.id('INST');

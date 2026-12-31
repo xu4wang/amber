@@ -8,19 +8,19 @@ import { findings, pageRequestsOf, ready, splitNames } from '../src/page-request
 import { setServices } from '../src/runner.ts';
 
 const CFG = { code: 'PAGES', pagesField: 'w-pages', peopleField: 'w-people', commentAs: 'ou_alice' };
-const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表', sources: { none: '不涉及查询数仓表', how: '写来源表' } }, other: { audience: 'other', tcpPort: 2 } };
+const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表', declares: { none: '不涉及查询数仓表', how: '写来源表', names: true } }, other: { audience: 'other', tcpPort: 2 } };
 
 async function setup(over: object = {}): Promise<Env> {
   return makeEnv({ services: SERVICES, pageRequests: { ...CFG, ...over } } as any);
 }
 /** A live page of bob's calling `apps`; `title` is its display name. */
-function page(env: Env, id: string, name: string, apps: string[] = [], o: { title?: string; owner?: any; embeds?: string[]; embeddable?: boolean; sources?: unknown } = {}): void {
+function page(env: Env, id: string, name: string, apps: string[] = [], o: { title?: string; owner?: any; embeds?: string[]; embeddable?: boolean } = {}): void {
   const { store } = env.amber, owner = o.owner ?? env.bob;
   store.insertPage({ id, name, chatId: GROUP, chatType: 'group', ownerUnionId: owner.unionId, ownerOpenId: owner.openId, pending: null });
   store.updatePage(id, { status: 'active', version: 1, apps: apps.map(a => ({ name: a, chatId: GROUP, line: a, global: false })) as any });
   const dir = join(env.cfg.dataDir, 'pages', id, 'v1');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'amber.json'), JSON.stringify({ apps, ...(apps.length && !('sources' in o) ? {} : { sources: 'sources' in o ? o.sources : '不涉及查询数仓表' }), ...(o.title ? { title: o.title } : {}), ...(o.embeds ? { embeds: o.embeds.map(page => ({ page, key: page })) } : {}), ...(o.embeddable ? { embeddable: {} } : {}) }));
+  writeFileSync(join(dir, 'amber.json'), JSON.stringify({ apps, ...(apps.length ? {} : { declares: { stock: '不涉及查询数仓表' } }), ...(o.title ? { title: o.title } : {}), ...(o.embeds ? { embeds: o.embeds.map(page => ({ page, key: page })) } : {}), ...(o.embeddable ? { embeddable: {} } : {}) }));
 }
 function ask(env: Env, from: any, pages: string, people: any[], id = env.fake.id('INST'), code = CFG.code): string {
   env.fake.approvals.set(id, { approvalCode: code, status: 'PENDING', tasks: [], openId: from.openId, form: JSON.stringify([

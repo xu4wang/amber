@@ -137,7 +137,7 @@ export class AmberBot {
       uploadImage: async png => { const r = await this.client.im.v1.image.create({ data: { image_type: 'message', image: png } }) as any; return r?.image_key ?? r?.data?.image_key; },
     });
     if (cfg.pageRequests) this.pageRequests = new PageRequests(this.client, store, cfg.pageRequests, {
-      label: p => this.pages.label(p), resolveApp: (p, n) => this.pages.resolveApp(p, n), embedded: p => this.pages.embedded(p), sources: (p, apps) => this.pages.sourceCheck(p, apps),
+      label: p => this.pages.label(p), resolveApp: (p, n) => this.pages.resolveApp(p, n), embedded: p => this.pages.embedded(p), check: (p, apps) => this.pages.declareCheck(p, apps),
       declaring: () => Object.entries(cfg.services).filter(([, d]) => d.requires).map(([n]) => n),
       open: (ids, people, by) => this.pages.open(ids, people, by), url: p => this.pages.url(p as any), nameOf: u => this.nameOf(u), send: (to, card, once) => this.flow.send(to, card, once),
     });

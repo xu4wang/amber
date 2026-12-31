@@ -35,42 +35,50 @@ export interface Script {
   /** The output may be handed to the agent that asked (`amber read`), after the person it runs as allows it on a card in
    *  their private chat with Amber (or has allowed that agent for a while). Reviewed with the code: it should only read. */
   toAgent?: boolean;
-  /** Where its data comes from when it calls no service that asks for `requires` (it may read a file made earlier): the
-   *  items of that service behind it, or a sentence that there are none. Written by whoever submits it; Amber shows it and cannot check it (page-sources.ts). */
-  sources?: string[] | string;
-  /** Known names its code mentions without using them. */
-  sourcesNotUsed?: string[];
+  /** What it declares to services it does not call, for those that want to know of every app (config `declares`): a list in
+   *  the service's own words, or a sentence that there is nothing. Amber keeps and shows it, and does not know what it means. */
+  declares?: Record<string, string[] | string>;
+  /** Names it mentions that others declared to that service, and that it does not use. */
+  notUsed?: Record<string, string[]>;
 }
 
-/** `sources` and `sourcesNotUsed` as written, in an app or a page's amber.json: only the form. What they may say is up to
- *  the service that asks (sourcesWrong), and is checked when they come in, never for what is live. */
-export function sourcesFrom(x: { sources?: unknown; sourcesNotUsed?: unknown }): { sources?: string[] | string; sourcesNotUsed?: string[] } {
-  const out: { sources?: string[] | string; sourcesNotUsed?: string[] } = {}, v = x.sources;
-  const items = (name: string, l: unknown[]) => { try { return requiresOf(name, l); } catch (e) { throw new Error((e as Error).message.replace(/^服务 /, '')); } };
-  if (v !== undefined && v !== null) {
-    const text = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
-    if (text && text.length <= 200) out.sources = text;
-    else if (Array.isArray(v) && v.length) out.sources = items('sources', v);
-    else throw new Error('sources 要写成文字的数组，或者一句 200 字以内的说明，不能写空的');
-  }
-  if (x.sourcesNotUsed !== undefined && x.sourcesNotUsed !== null) {
-    if (!Array.isArray(x.sourcesNotUsed)) throw new Error('sourcesNotUsed 要写成文字的数组');
-    if (x.sourcesNotUsed.length) out.sourcesNotUsed = items('sourcesNotUsed', x.sourcesNotUsed);
+export type Declared = Pick<Script, 'declares' | 'notUsed'>;
+/** `declares` and `notUsed` as written, in an app or a page's amber.json: only the form. What they may say is up to the
+ *  service (declaresWrong), and is checked when they come in, never for what is live. */
+export function declaresFrom(x: { declares?: unknown; notUsed?: unknown }): Declared {
+  const out: Declared = {};
+  for (const key of ['declares', 'notUsed'] as const) {
+    const all = x[key];
+    if (all === undefined || all === null) continue;
+    if (typeof all !== 'object' || Array.isArray(all)) throw new Error(`${key} 要写成 {"服务名": ["…"]}`);
+    for (const [service, v] of Object.entries(all)) {
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(service)) throw new Error(`${key} 里的服务名不对：${service.slice(0, 40)}`);
+      const text = key === 'declares' && typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
+      let value: string[] | string;
+      if (text && text.length <= 200) value = text;
+      else if (Array.isArray(v) && v.length) value = requiresOf(service, v, key);
+      else throw new Error(`${key} 里 ${service} 要写成文字的数组${key === 'declares' ? '，或者一句 200 字以内的说明' : ''}，不能写空的`);
+      (out[key] ??= {} as any)[service] = value;
+    }
   }
   return out;
 }
-/** Services that want to know of every app and page whether their data is behind it (config `sources`). */
-export const askingNames = (): string[] => Object.keys(SERVICES).filter(n => SERVICES[n].sources);
-/** In the services' own words, for whoever submits. */
-export const sourcesHow = (): string => askingNames().map(n => SERVICES[n].sources!.how).join('；');
-/** What a service that asks would not take. */
-export function sourcesWrong(s: { sources?: string[] | string; sourcesNotUsed?: string[] }): string | undefined {
-  const asking = askingNames().map(n => SERVICES[n]);
-  if (!asking.length) return undefined;
-  if (typeof s.sources === 'string' && !asking.some(a => (s.sources as string).startsWith(a.sources!.none))) return `sources 写成一句话时，要以「${asking.map(a => a.sources!.none).join('」或「')}」开头。${sourcesHow()}`;
-  const all = [...(Array.isArray(s.sources) ? s.sources : []), ...(s.sourcesNotUsed ?? [])];
-  const odd = asking.every(a => a.requiresPattern) ? all.filter(i => !asking.some(a => new RegExp(`^(?:${a.requiresPattern})$`, 'u').test(i))) : [];
-  return odd.length ? `sources 或 sourcesNotUsed 里这些写法不对：${odd.slice(0, 5).join('、')}。${sourcesHow()}` : undefined;
+/** Services that want to hear from every app and page, also those that do not call them (config `declares`). */
+export const askingAll = (): string[] => Object.keys(SERVICES).filter(n => SERVICES[n].declares);
+/** Of these, the ones an app says nothing to: it neither calls them nor declares. */
+export const silentTo = (s: Pick<Script, 'services' | 'declares'>): string[] => askingAll().filter(n => !s.services?.[n] && !s.declares?.[n]);
+/** What to write, in the services' own words. */
+export const declaresHow = (services: string[]): string => services.map(n => `${n} 的要求：${SERVICES[n].declares!.how}`).join('；');
+/** What a service would not take. */
+export function declaresWrong(d: Declared): string | undefined {
+  for (const n of new Set([...Object.keys(d.declares ?? {}), ...Object.keys(d.notUsed ?? {})])) {
+    const def = SERVICES[n], v = d.declares?.[n];
+    if (!def?.declares) return `declares 或 notUsed 里的服务 ${n} 不需要声明${askingAll().length ? `（需要的有：${askingAll().join('、')}）` : ''}`;
+    if (typeof v === 'string' && !v.startsWith(def.declares.none)) return `declares 里 ${n} 写成一句话时，要以「${def.declares.none}」开头。${declaresHow([n])}`;
+    const odd = def.requiresPattern ? [...(Array.isArray(v) ? v : []), ...(d.notUsed?.[n] ?? [])].filter(i => !new RegExp(`^(?:${def.requiresPattern})$`, 'u').test(i)) : [];
+    if (odd.length) return `declares 或 notUsed 里 ${n} 的这些写法不对：${odd.slice(0, 5).join('、')}。${declaresHow([n])}`;
+  }
+  return undefined;
 }
 
 /** Splits script.env into executor and environment names. */
@@ -94,45 +102,46 @@ export const MAX_REQUIRES = 100;
 /** Goes into a request header and onto a review page: one word each, nothing a page would read as markup. */
 const REQUIRES_ITEM = /^[^\s\p{C}`<>|*[\]\\]{1,200}$/u;
 const MAX_REQUIRES_BYTES = 8000;
-export function requiresOf(name: string, v: unknown): string[] {
-  if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) throw new Error(`服务 ${name} 的 requires 要写成文字的数组`);
+export function requiresOf(name: string, v: unknown, key = 'requires'): string[] {
+  if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) throw new Error(`服务 ${name} 的 ${key} 要写成文字的数组`);
   const list = [...new Set(v as string[])];
   const bad = list.find(x => !REQUIRES_ITEM.test(x));
-  if (bad !== undefined) throw new Error(`服务 ${name} 的 requires 里「${bad.slice(0, 40)}」不对：每项 1–200 个字符，不能有空格、换行和 \` < > | * [ ] \\`);
-  if (list.length > MAX_REQUIRES || Buffer.byteLength(JSON.stringify(list)) > MAX_REQUIRES_BYTES) throw new Error(`服务 ${name} 的 requires 太长：最多 ${MAX_REQUIRES} 项，合计最多 ${MAX_REQUIRES_BYTES} 字节`);
+  if (bad !== undefined) throw new Error(`服务 ${name} 的 ${key} 里「${bad.slice(0, 40)}」不对：每项 1–200 个字符，不能有空格、换行和 \` < > | * [ ] \\`);
+  if (list.length > MAX_REQUIRES || Buffer.byteLength(JSON.stringify(list)) > MAX_REQUIRES_BYTES) throw new Error(`服务 ${name} 的 ${key} 太长：最多 ${MAX_REQUIRES} 项，合计最多 ${MAX_REQUIRES_BYTES} 字节`);
   return list;
 }
 
 /** What a submission must still declare: services that ask for `requires` (config) and did not get it. Asked of drafts
  *  only, when they come in and again when they are claimed: apps already live keep running as they are. */
-export function missingRequires(s: Pick<Script, 'services' | 'sources' | 'sourcesNotUsed'>): string | undefined {
+export function missingRequires(s: Pick<Script, 'services' | 'declares' | 'notUsed'>): string | undefined {
   for (const [n, u] of Object.entries(s.services ?? {})) {
     const what = SERVICES[n]?.requires;
     if (what && !u.requires) return `服务 ${n} 要先声明：${what}。写在 script.services 里：{"${n}": {"requires": ["…"]}}；用不到就写 []`;
   }
-  const asking = askingNames();
-  if (asking.length && !s.sources && !asking.some(n => s.services?.[n])) return `应用没有通过 ${asking.join('、')} 查数，要写明数据来源，写在 script 里。${sourcesHow()}`;
-  return sourcesWrong(s);
+  const silent = silentTo(s);
+  if (silent.length) return `应用没有调用 ${silent.join('、')}，也要向它声明，写在 script.declares 里：{"${silent[0]}": …}。${declaresHow(silent)}`;
+  return declaresWrong(s);
 }
 
 /** For reviewers: what the app declares it needs, per service. Against `prev`: marks what is new and names what is gone,
  *  also for a service the new version no longer uses or no longer declares for (`dropped`). */
-export function describeRequires(s: Pick<Script, 'services' | 'sources'>, prev?: Pick<Script, 'services' | 'sources'>): { service: string; what?: string; items: { name: string; added: boolean }[]; removed: string[]; dropped: boolean }[] {
-  const list = (x?: Pick<Script, 'sources'>) => Array.isArray(x?.sources) ? x.sources : [], now = list(s), was = list(prev);
-  const own = s.sources || prev?.sources ? [{ service: '数据来源', what: typeof s.sources === 'string' ? s.sources : '由提交的智能体填写，Amber 不能核对', items: now.map(name => ({ name, added: !!prev?.sources && !was.includes(name) })), removed: was.filter(x => !now.includes(x)), dropped: !s.sources }] : [];
-  return [...own, ...[...new Set([...serviceNames(s), ...serviceNames(prev ?? {})])].flatMap(service => {
-    const now = s.services?.[service]?.requires, was = prev?.services?.[service]?.requires;
+export function describeRequires(s: Pick<Script, 'services' | 'declares'>, prev?: Pick<Script, 'services' | 'declares'>): { service: string; what?: string; items: { name: string; added: boolean }[]; removed: string[]; dropped: boolean }[] {
+  // The same thing for a service it calls and for one it only declares to; an app may do both.
+  const said = (x: Pick<Script, 'services' | 'declares'> | undefined, n: string) => { const r = x?.services?.[n]?.requires, d = x?.declares?.[n]; return r || d ? [...new Set([...(r ?? []), ...(Array.isArray(d) ? d : [])])] : undefined; };
+  return [...new Set([s, prev ?? {}].flatMap(x => [...serviceNames(x), ...Object.keys(x.declares ?? {})]))].flatMap(service => {
+    const now = said(s, service), was = said(prev, service), text = s.declares?.[service];
     if (!now && !was) return [];
-    return [{ service, what: SERVICES[service]?.requires, items: (now ?? []).map(name => ({ name, added: !!was && !was.includes(name) })), removed: (was ?? []).filter(x => !now?.includes(x)), dropped: !now }];
-  })];
+    const what = s.declares?.[service] ? `没有核对，由提交的智能体填写${typeof text === 'string' ? `：${text}` : ''}` : SERVICES[service]?.requires;
+    return [{ service, what, items: (now ?? []).map(name => ({ name, added: !!was && !was.includes(name) })), removed: (was ?? []).filter(x => !now?.includes(x)), dropped: !now }];
+  });
 }
 
 /** Local services a script may call (config: services). Only these addresses are reachable from the sandbox. */
 /** executor: may be called from scripts on executors, through Amber's relay (D52). */
 /** builtin: answered by Amber itself (the llm service), not forwarded anywhere. */
 /** requires: new submissions must declare what they need from it (ServiceUse.requires); the text says what to write. */
-/** sources: apps and pages that do not call it must say whether its data is behind them (Script.sources). */
-export interface ServiceDef { audience: string; tcpPort?: number; unixSocket?: string; executor?: boolean; links?: boolean; builtin?: boolean; requires?: string; requiresPattern?: string; sources?: { none: string; how: string } }
+/** declares: every other app and page must declare to it as well (Script.declares). */
+export interface ServiceDef { audience: string; tcpPort?: number; unixSocket?: string; executor?: boolean; links?: boolean; builtin?: boolean; requires?: string; requiresPattern?: string; declares?: { none: string; how: string; names?: boolean } }
 let SERVICES: Record<string, ServiceDef> = {};
 export function setServices(s: Record<string, ServiceDef>): void { SERVICES = s; }
 export function knownServices(): string[] { return Object.keys(SERVICES); }
@@ -226,7 +235,7 @@ export function validateScript(s: unknown): Script {
       if (!/\/python(3(\.\d+)?)?$/.test(p)) throw new Error('interpreter 只能是 Python 解释器（路径以 python、python3 或 python3.x 结尾）');
       interpreter = String(x.interpreter).trim();
     }
-    return { kind: 'script', lang: 'python', code: x.code, network: !!x.network, ...(declared ? { services } : {}), ...(timeoutMs ? { timeoutMs } : {}), ...(secrets.length ? { secrets } : {}), ...(secretsOptional ? { secretsOptional } : {}), ...(interpreter ? { interpreter } : {}), ...(env ? { env } : {}), ...(larkUser ? { larkUser } : {}), ...(toAgent ? { toAgent } : {}), ...sourcesFrom(x) };
+    return { kind: 'script', lang: 'python', code: x.code, network: !!x.network, ...(declared ? { services } : {}), ...(timeoutMs ? { timeoutMs } : {}), ...(secrets.length ? { secrets } : {}), ...(secretsOptional ? { secretsOptional } : {}), ...(interpreter ? { interpreter } : {}), ...(env ? { env } : {}), ...(larkUser ? { larkUser } : {}), ...(toAgent ? { toAgent } : {}), ...declaresFrom(x) };
   }
   throw new Error('脚本类型只能是 script');
 }

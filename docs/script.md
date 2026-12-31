@@ -83,7 +83,7 @@ Content-Type: application/json
 {"sql": "…", "datasource": "tchouse-c"}
 ```
 
-- 没有通过数据服务查数的应用（读快照、文件、台账，或只调外部接口），要在 `script` 里写 `"sources": ["库名.表名", …]`，列出数据背后的全部来源表；没有用到就写 `"sources": "不涉及查询数仓表"`。新应用和新版本都由提交的智能体写，不写会被拒绝；已经生效的应用照常运行。代码里出现了 Amber 见过的表名、又没有声明时也会被拒绝：用到了就加进去，没用到就写进 `"sourcesNotUsed"`。管理员给数据服务配置了 `sources` 时才有这个要求。
+- 没有通过数据服务查数的应用（读快照、文件、台账，或只调外部接口），要在 `script` 里写 `"declares": {"data-mcp": ["库名.表名", …]}`，列出数据背后的全部来源表；没有用到就写 `"declares": {"data-mcp": "不涉及查询数仓表"}`。新应用和新版本都由提交的智能体写，不写会被拒绝；已经生效的应用照常运行。代码里出现了 Amber 见过的表名、又没有声明时也会被拒绝：用到了就加进去，没用到就写进 `"notUsed": {"data-mcp": […]}`。管理员给服务配置了 `declares` 时才有这个要求。
 - `requires` 写这个应用**所有可能查到的表**，不只是这次试运行会查的：按参数换表、按天按月用不同的表、填中文名再换成真实表名的，每一张都要写。查了没写的表，data-mcp 会拒绝并说明是哪张，补上后重新提交即可。它随代码一起审核；同事申请看报表时，也按它查缺哪些权限（见[可信身份](identity.md#36-应用声明需要什么requires)）。
 - `tokens` 里是调用票据：每次请求放一张在 `Authorization` 头里，Amber 转发时换成当场签发的凭证。
 - 端口取输入里的 `tcpPort`，不要写死：它是这次运行专用的转发端口，每次都不一样，服务自己的端口脚本连不上。请求不要走代理。在执行端上运行的应用写法完全一样。
@@ -170,7 +170,7 @@ print(r.stdout)
 | 参数类型 | `string`（可加 `maxLength`、`pattern`）或 `integer`（可加 `min`、`max`）；`"defaultFrom": "caller.city"` 表示不填时用执行人的办公城市 |
 | `"scope": "config"` | 配置项：值由创建人在网站上设置，执行人传不进来；不能用 `defaultFrom`，不要放机密 |
 | `script.kind` | 只能是 `script`；不要写 `sandbox` 字段（会被拒绝） |
-| `script.env`、`script.interpreter`、`script.secrets`、`script.network`、`script.services`、`script.larkUser`、`script.toAgent`、`script.sources`、`script.sourcesNotUsed` | 见上文 |
+| `script.env`、`script.interpreter`、`script.secrets`、`script.network`、`script.services`、`script.larkUser`、`script.toAgent`、`script.declares`、`script.notUsed` | 见上文 |
 | `options.confirm` | 执行前必须确认，会改数据、发消息、有风险时打开。打开后不能定时执行，其他应用都可以定时 |
 
 用同一个名字、在同一个群（或私聊）提交，就是已有应用的新版本。同名的上一版还停在认领卡上、没提交审核时，私聊草稿重新提交会替换它（只限同一个认领人）；群里的草稿和审核中的版本不会被替换，要先丢弃或等审核结束。提交用 `amber submit draft.json --label <bot 名>`，见[agent 接入](cli-and-skill.md)。草稿里可以写 `"folder": "财务/上账"`（或命令行加 `--folder`），新应用就放在网站上的这个目录里；已有应用的新版本留在原目录，在网站上改。
