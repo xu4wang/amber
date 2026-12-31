@@ -277,6 +277,8 @@ export class Store {
         detail TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS audit_actor ON audit(actor_union_id);
+      CREATE INDEX IF NOT EXISTS audit_page_open ON audit(at) WHERE action = 'page.open';
+      CREATE INDEX IF NOT EXISTS audit_page_access ON audit(at) WHERE action = 'page.access';
     `);
     let cols = (this.db.prepare(`PRAGMA table_info(commands)`).all() as { name: string }[]).map(c => c.name);
     if (cols.includes('steps_json')) this.migrateStepsToScript();
@@ -1372,6 +1374,16 @@ export class Store {
     return (this.db.prepare(`SELECT r.id, COALESCE(c.name, r.command_id) app, r.caller_union_id, r.status, r.error, r.started_at, r.finished_at FROM runs r LEFT JOIN commands c ON c.id = r.command_id
       WHERE r.page_id = ? ORDER BY r.started_at DESC LIMIT ?`).all(pageId, limit) as Record<string, unknown>[])
       .map(r => ({ id: String(r.id), app: String(r.app), callerUnionId: String(r.caller_union_id), status: String(r.status), error: (r.error as string) ?? null, startedAt: Number(r.started_at), finishedAt: r.finished_at == null ? null : Number(r.finished_at) }));
+  }
+  /** Every change of who may open a page, oldest first. */
+  accessRecords(): { at: number; actor: string | null; detail: string }[] {
+    return (this.db.prepare(`SELECT at, actor_union_id u, detail FROM audit WHERE action = 'page.access' ORDER BY at, rowid`).all() as Record<string, unknown>[])
+      .map(r => ({ at: Number(r.at), actor: r.u == null ? null : String(r.u), detail: String(r.detail) }));
+  }
+  /** When each person last opened each page: 'page person' -> time. */
+  lastOpens(): Map<string, number> {
+    return new Map((this.db.prepare(`SELECT json_extract(detail, '$.id') id, actor_union_id u, MAX(at) last FROM audit WHERE action = 'page.open' AND actor_union_id IS NOT NULL GROUP BY 1, 2`).all() as Record<string, unknown>[])
+      .map(r => [`${r.id} ${r.u}`, Number(r.last)]));
   }
   /** Who opened a page and when they last did, most recent first. */
   pageOpeners(pageId: string, limit: number): { unionId: string; opens: number; lastAt: number }[] {
