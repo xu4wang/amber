@@ -25,7 +25,9 @@
 // Anywhere: Amber.exportExcel('文件名', { columns: [{ name, label }], rows }) downloads an .xlsx file.
 // Standard report components (ECharts with the Amber theme; use these instead of other chart libraries):
 //   Amber.filters(el, [{ name, label, options | type, value }], onChange)   the filter bar
-//   Amber.kpis(el, [{ label, value, format, delta, trend, icon }])           KPI cards
+//   Amber.kpis(el, [{ label, value, format, delta, trend, icon, action }])   KPI cards; action: { label, app, args, render } adds a button that runs an app (Amber.panel)
+//   Amber.panel({ title, app, args, wait, render })   runs an app and shows its result at the right; without render(element, r) as Amber.render does
+//   Amber.format(value, 'int' | 'money' | 'pct' | 'short')   numbers as the components write them
 //   Amber.chart(el, { type, title, data, x, y, labels, format, link, option })  line/area/bar/stack/hbar/pie/combo/funnel/heatmap/gauge/scatter
 //   Amber.table(el, { title, columns: [{ name, label, format, bar }], rows, pageSize, link })  sorting, pages, 跳至
 // Titles and places: the page's creator double-clicks a card's title to change it, and drags a card onto another one to change
@@ -1262,6 +1264,15 @@
 .amber-filters label{display:flex;align-items:center;gap:8px;color:${MUTED}}
 .amber-filters select,.amber-filters input{border:1px solid ${LINE};border-radius:4px;padding:4px 8px;font:inherit;color:#1f2329;background:#fff}
 .amber-filters .go{margin-left:auto;border:0;border-radius:4px;padding:5px 16px;background:#3370ff;color:#fff;cursor:pointer;font:inherit}
+.amber-btn{border:1px solid ${LINE};border-radius:4px;background:#fff;color:#3370ff;font:inherit;font-size:12px;line-height:20px;padding:0 8px;cursor:pointer}
+.amber-kpis .amber-btn{margin-left:auto}
+.amber-btn:hover{background:#eaf0ff}
+.amber-panel{position:fixed;top:0;right:0;bottom:0;z-index:2147483000;width:min(560px,100vw);box-sizing:border-box;overflow:auto;background:#fff;color:#1f2329;border-left:1px solid ${LINE};box-shadow:-6px 0 24px rgba(0,0,0,.12);padding:16px 18px;font-size:13px;line-height:1.65}
+.amber-panel:focus{outline:none}
+.amber-panel>header{position:sticky;top:-16px;z-index:1;display:flex;align-items:center;gap:8px;margin:-16px -18px 0;padding:12px 14px 10px 18px;background:#fff;border-bottom:1px solid ${LINE};font-size:16px;font-weight:600}
+.amber-panel>header button{flex:none;display:flex;align-items:center;gap:4px;height:36px;margin-left:auto;padding:0 12px 0 8px;border:1px solid ${LINE};border-radius:6px;background:#fff;font:inherit;font-size:14px;font-weight:500;color:#1f2329;cursor:pointer}
+.amber-panel>header button svg{width:20px;height:20px}.amber-panel>header button:hover{background:#f5f6f8}
+.amber-panel-body{margin-top:12px}.amber-panel-note{margin:6px 0;color:${MUTED};font-size:12px}.amber-panel-bad{margin:6px 0;color:#b42318}
 .amber-table{overflow-x:auto}
 .amber-table table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
 .amber-table th,.amber-table td{padding:8px 10px;border-bottom:1px solid ${LINE};text-align:left;white-space:nowrap}
@@ -1508,7 +1519,11 @@
       }
       list.forEach((k, i) => {
         const d = k.delta == null ? '' : `<div class="d">较上期 <b class="${k.delta >= 0 ? 'up' : 'down'}">${k.delta >= 0 ? '▲' : '▼'} ${Math.abs(k.delta * 100).toFixed(1)}%</b></div>`;
-        cards[i].innerHTML = `<div class="k">${uiIcon(k.icon || 'count')}${esc(k.label)}</div><div class="v">${esc(numFmt(k.value, k.format))}</div>${d}${k.trend ? `<div class="s" data-k="${i}"></div>` : ''}`;
+        cards[i].innerHTML = `<div class="k">${uiIcon(k.icon || 'count')}${esc(k.label)}${k.action ? `<button type="button" class="amber-btn">${esc(k.action.label || '查看')}</button>` : ''}</div><div class="v">${esc(numFmt(k.value, k.format))}</div>${d}${k.trend ? `<div class="s" data-k="${i}"></div>` : ''}`;
+      });
+      cards.forEach((c, i) => {
+        const b = c.querySelector('.amber-btn'), k = list[i];
+        if (b) b.onclick = ev => { ev.stopPropagation(); Amber.panel(Object.assign({ title: `${k.action.label || '查看'}：${k.label}` }, k.action)); };
       });
       if (!list.some(k => k.trend)) return;
       const ec = await echartsReady();
@@ -1523,6 +1538,50 @@
     draw();
     return { update: ns => { list = asList(ns); return draw(); }, module: m, element: el };
   };
+
+  /**
+   * A button's result: Amber.panel({ title: '归因：上账金额', app: '指标归因', args: { metric: 'bill' }, wait: '正在分析……', render }) runs the
+   * app as the viewer and shows what it prints at the right. render(element, r) draws it the page's own way (r as from Amber.run;
+   * may be async; an error it throws is shown); without it, as Amber.render does. One panel at a time. Resolves to r, or null when
+   * it failed or was closed before.
+   */
+  let panelBox, panelNo = 0, panelKey;
+  const closePanel = () => {
+    panelNo++;   // what is still running is not shown any more
+    if (panelBox) { panelBox.remove(); panelBox = null; }
+    document.removeEventListener('keydown', panelKey);
+  };
+  Amber.panel = async (o, from = document.activeElement) => {
+    if (!o || !o.app) throw new Error('Amber.panel：要写 app（要运行的应用名）');
+    uiCss();
+    closePanel();
+    const no = panelNo, box = panelBox = document.createElement('aside'), title = String(o.title || o.app);
+    box.className = 'amber-panel'; box.tabIndex = -1;
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', title);
+    box.innerHTML = `<header><span>${esc(title)}</span><button type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>关闭</button></header><div class="amber-panel-body" aria-live="polite"><p class="amber-panel-note">${esc(o.wait || '正在运行，请稍候……')}</p></div>`;
+    document.body.appendChild(box);
+    const close = () => { closePanel(); if (from && from.focus) from.focus(); };
+    box.querySelector('header button').onclick = close;
+    panelKey = ev => { if (ev.key === 'Escape') close(); };
+    document.addEventListener('keydown', panelKey);
+    box.focus();
+    const body = box.querySelector('.amber-panel-body');
+    try {
+      const r = await Amber.run(o.app, o.args);
+      if (no !== panelNo) return null;   // closed, or another one was opened
+      body.innerHTML = '';
+      if (o.render) await o.render(body, r);
+      else if (asList(r.blocks).some(b => b.kind !== 'json')) await Amber.render(body, r);
+      else body.innerHTML = '<p class="amber-panel-note">运行完成，没有输出内容。</p>';
+      return no === panelNo ? r : null;
+    } catch (e) {
+      if (no !== panelNo) return null;
+      body.innerHTML = `<p class="amber-panel-bad">没有完成：${esc((e && e.message) || e)}</p><button type="button" class="amber-btn">重试</button>`;
+      body.querySelector('button').onclick = () => Amber.panel(o, from);
+      return null;
+    }
+  };
+  Amber.format = (v, f) => numFmt(v, f);
 
   /**
    * The filter bar (no module tools): Amber.filters(element, [{ name, label, type: 'select'|'text'|'date'|'month', options: ['近 7 天', …] | [{ value, label }], value }], onChange)
