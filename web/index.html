@@ -1040,11 +1040,11 @@ function renderTree() {
     }
     if (o.allPages) {
       // Every page app, wherever it is: who made it, where, and how much it is used.
-      admin += node('all-pages', `${tr`页面应用`}<span class="count">${o.allPages.length}</span>`, o.allPages.map(pg => {
+      admin += node('all-pages', `${tr`所有报表`}<span class="count">${o.allPages.length}</span>`, o.allPages.map(pg => {
         const key = 'apg:' + pg.id, u = pg.usage;
         ITEMS.set(key, { kind: 'page', pg, scope: pg.where });
         return `<div class="leaf" data-key="${esc(key)}" data-open="${esc(pg.url)}" data-search="${esc((pg.title + ' ' + pg.name + ' ' + pg.description + ' ' + pg.owner + ' ' + (pg.chatName || '')).toLowerCase())} 页面"><span class="name">${esc(pg.title)}</span><span class="sub">${tr`${esc(pg.owner)} · 调用`} ${u ? u.calls : 0}</span>${moreBtn(key)}</div>`;
-      }).join('') || `<div class="empty-leaf">${tr`还没有页面`}</div>`);
+      }).join('') || `<div class="empty-leaf">${tr`还没有报表`}</div>`);
     }
     // Always there: 报表中心's folders are kept here even when the admin is in no group.
     ITEMS.set('dirs', { kind: 'dirs' });

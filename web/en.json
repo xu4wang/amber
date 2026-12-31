@@ -50,9 +50,7 @@
  "网络白名单": "Network allow list",
  "卡片页脚": "Card footer",
  "智能引导": "Smart guide",
- "页面应用": "Pages",
  "{0} · 调用": "{0} · uses",
- "还没有页面": "No pages yet",
  "目录管理": "Folders",
  "审计日志": "Audit log",
  "所有人的触发器": "Everyone's triggers",
@@ -780,5 +778,6 @@
  "缩权后，下面的人将不能再打开对应的报表（共 {0} 条）：": "These people will no longer be able to open these reports ({0} in total):",
  "如：转岗、离职、不再负责": "Such as: changed roles, left, no longer in charge",
  "立即生效，本人会在 Amber 消息里收到通知。之后要恢复，需要重新申请。": "Takes effect at once, and they are told in their Amber messages. To give it back, access has to be requested again.",
- "只收回报表权限，数据表权限不会一起收回。": "Only access to the report is taken back, not access to the data tables."
+ "只收回报表权限，数据表权限不会一起收回。": "Only access to the report is taken back, not access to the data tables.",
+ "所有报表": "All reports"
 }
