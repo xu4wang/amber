@@ -8,7 +8,7 @@ import { findings, pageRequestsOf, ready, splitNames } from '../src/page-request
 import { setServices } from '../src/runner.ts';
 
 const CFG = { code: 'PAGES', pagesField: 'w-pages', peopleField: 'w-people', commentAs: 'ou_alice' };
-const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表' }, other: { audience: 'other', tcpPort: 2 } };
+const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表', sources: { none: '不涉及查询数仓表', how: '写来源表' } }, other: { audience: 'other', tcpPort: 2 } };
 
 async function setup(over: object = {}): Promise<Env> {
   return makeEnv({ services: SERVICES, pageRequests: { ...CFG, ...over } } as any);

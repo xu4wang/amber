@@ -580,7 +580,7 @@ export function findings(d: PageRequestData): string {
     if (p.undeclared.length) lines.push(`- 没有声明的应用：${[...new Set(p.undeclared.map(u => short(u.app)))].join('、')}`);
     if (p.unsaid) lines.push(`- 数据来源：未声明。${p.apps.length ? '有应用没有写明数据从哪来' : '页面不调用应用，看不出数据从哪来'}，请创建人让智能体补上声明后重新发布`);
     if (typeof p.sources?.sources === 'string') lines.push(`- 智能体声明：${short(p.sources.sources)}`);
-    else if (!names.length && !p.undeclared.length && !p.unsaid) lines.push('- 用到的表：无，应用声明了不涉及查询数仓表');
+    else if (!names.length && !p.undeclared.length && !p.unsaid) lines.push('- 用到的表：无，应用已声明');
     if (p.sources?.sourcesNotUsed) lines.push(`- 智能体写明没有用到：${p.sources.sourcesNotUsed.slice(0, 10).join('、')}${p.sources.sourcesNotUsed.length > 10 ? ` 等 ${p.sources.sourcesNotUsed.length} 张` : ''}`);
     if (p.mentioned?.length) lines.push(`- 请核对：页面或应用代码里出现了没有声明的表 ${p.mentioned.slice(0, 10).join('、')}${p.mentioned.length > 10 ? ` 等 ${p.mentioned.length} 张` : ''}`);
   };

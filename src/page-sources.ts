@@ -1,13 +1,13 @@
 // Where the data of an app or a page comes from, when no service can tell. An app calling a service that asks for
 // `requires` (config) is held to what it declares there. An app that calls none, or a page that calls no app, may still
 // show that service's data: read from a file made earlier, or written into the page. Each says so itself, written by the
-// agent that submits it, with every version ("sources", runner.ts). An app does in `script`, a page in its amber.json: a
+// agent that submits it, with every version ("sources", runner.ts), when a service asks for it (config `sources`, in its own words). An app does in `script`, a page in its amber.json: a
 // page has to when it calls no app, or an app from before this was asked.
 // Amber keeps and shows this; it cannot prove it. What it can do is notice names it knows that are not declared, and
 // have the agent declare them or say they are not used ("sourcesNotUsed").
 import type { CommandRow } from './db.ts';
 import { AmberError } from './engine.ts';
-import { askingNames, sourcesFrom } from './runner.ts';
+import { askingNames, sourcesFrom, sourcesHow } from './runner.ts';
 
 export type PageSources = ReturnType<typeof sourcesFrom>;
 /** From amber.json. */
@@ -23,7 +23,7 @@ export const silent = (c: Pick<CommandRow, 'script'>): boolean => !c.script.sour
 export const mustSay = (apps: Pick<CommandRow, 'script'>[]): boolean => askingNames().length > 0 && (!apps.length || apps.some(silent));
 
 export const namedText = (where: string, names: string[], file: 'script' | 'amber.json'): string =>
-  `不能提交：${where}里出现了这些表，但没有声明：${names.slice(0, 30).join('、')}${names.length > 30 ? ` 等 ${names.length} 张` : ''}。请查清后在 ${file} 里写明：用到了（包括数据是从它来的）就加进 "sources"；确实没用到就写进 "sourcesNotUsed": ["库名.表名", …]`;
+  `不能提交：${where}里出现了这些内容，但没有声明：${names.slice(0, 30).join('、')}${names.length > 30 ? ` 等 ${names.length} 项` : ''}。请查清后在 ${file} 里写明：用到了（包括数据是从它来的）就加进 "sources"；确实没用到就写进 "sourcesNotUsed": ["…"]，写法相同。${sourcesHow()}`;
 
 /** Names in the page or in the code of its apps that look like known items and are not declared. `known`: every item
  *  declared anywhere. Matched by the last part (a table's name without its database) when that is telling enough, and by

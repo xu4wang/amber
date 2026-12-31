@@ -5,10 +5,11 @@ import { activate, script, GROUP } from './env.ts';
 import { setup } from './page-env.ts';
 import { mustSay, mentioned } from '../src/page-sources.ts';
 import { ready } from '../src/page-requests.ts';
-import { setServices, sourcesFrom, validateScript, missingRequires, NO_TABLES } from '../src/runner.ts';
+import { setServices, sourcesFrom, sourcesWrong, validateScript, missingRequires } from '../src/runner.ts';
 import { FakeFeishu } from './fake-feishu.ts';
 
-const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表', requiresPattern: '\\w+\\.\\w+' } };
+const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表', requiresPattern: '\\w+\\.\\w+', sources: { none: '不涉及', how: '写成 ["区.名"]，没有就写「不涉及」' } } };
+const NONE = '不涉及';
 const QUIET = { stock: { audience: 'stock', tcpPort: 1 } };
 const CFG = { services: SERVICES, pageRequests: { code: 'PAGES', pagesField: 'w-pages', peopleField: 'w-people', commentAs: 'ou_alice' } } as any;
 const app = (name: string, extra: object = {}, code = 'print(1)') => ({ chatId: GROUP, chatType: 'group', name, params: [], script: script(code, extra as any) }) as any;
@@ -18,8 +19,10 @@ test('sources: tables, or the words for none', () => {
   setServices(SERVICES as any);
   assert.deepEqual(sourcesFrom({}), {});
   assert.deepEqual(sourcesFrom({ sources: ['a.b', 'a.b', 'a.c'], sourcesNotUsed: ['a.d'] }), { sources: ['a.b', 'a.c'], sourcesNotUsed: ['a.d'] });
-  assert.deepEqual(sourcesFrom({ sources: ` ${NO_TABLES}，\n读飞书表格 ` }), { sources: `${NO_TABLES}， 读飞书表格` });
-  for (const bad of [[], '无', '', `${NO_TABLES}${'x'.repeat(200)}`, {}, true, [1], ['a b'], ['`a`'], ['订单表']]) assert.throws(() => sourcesFrom({ sources: bad }), /sources/, JSON.stringify(bad));
+  assert.deepEqual(sourcesFrom({ sources: ` ${NONE}，\n读飞书表格 ` }), { sources: `${NONE}， 读飞书表格` });
+  for (const bad of [[], '', 'x'.repeat(201), {}, true, [1], ['a b'], ['`a`']]) assert.throws(() => sourcesFrom({ sources: bad }), /sources/, JSON.stringify(bad));
+  for (const bad of [{ sources: '没有' }, { sources: ['订单表'] }, { sources: NONE, sourcesNotUsed: ['订单表'] }]) assert.match(sourcesWrong(bad)!, /区\.名/, 'told in the words of the service');
+  assert.equal(sourcesWrong({ sources: ['a.b'], sourcesNotUsed: ['a.c'] }), undefined);
   assert.throws(() => sourcesFrom({ sourcesNotUsed: 'a.b' }), /sourcesNotUsed/);
   assert.equal(validateScript(script('print(1)')).sources, undefined, 'versions from before keep their hash');
 });
@@ -27,12 +30,12 @@ test('sources: tables, or the words for none', () => {
 test('sources: every app and page has to say, one way or the other', () => {
   setServices(SERVICES as any);
   const c = (s: object) => ({ script: s }) as any;
-  assert.match(missingRequires({})!, /不涉及查询数仓表/);
-  assert.equal(missingRequires({ sources: NO_TABLES }), undefined);
+  assert.match(missingRequires({})!, /没有就写「不涉及」/);
+  assert.equal(missingRequires({ sources: NONE }), undefined);
   assert.equal(missingRequires(LIVE), undefined);
   assert.deepEqual([[], [c(LIVE)], [c({ sources: [T] })], [c(LIVE), c({})]].map(mustSay), [true, false, false, true]);
-  setServices(QUIET as any);
-  assert.equal(missingRequires({}), undefined, 'only where a service asks');
+  setServices({ stock: { ...SERVICES.stock, sources: undefined } } as any);
+  assert.equal(missingRequires({}), undefined, 'only where a service asks for it, not wherever one asks for requires');
   assert.equal(mustSay([]), false);
 });
 
@@ -50,9 +53,9 @@ test('app: a submission without sources is refused, new or a new version; known 
     setServices(QUIET as any); await activate(env, app('老'), env.bob); setServices(SERVICES as any);
     for (const n of ['新', '老']) assert.equal((await env.submit(app(n))).error, 'requires_missing', n);
     const code = 'print("dws_trade_day")';
-    const no = await env.submit(app('老', { sources: NO_TABLES }, code));
+    const no = await env.submit(app('老', { sources: NONE }, code));
     assert.deepEqual([no.error, /dw_core_db\.dws_trade_day/.test(no.message)], ['sources_incomplete', true]);
-    await activate(env, app('老', { sources: NO_TABLES, sourcesNotUsed: [T] }, code), env.bob);
+    await activate(env, app('老', { sources: NONE, sourcesNotUsed: [T] }, code), env.bob);
     await activate(env, app('新', { sources: [T] }, code), env.bob);
     assert.ok(fake.sent.some(s => /数据来源 声明.*dw_core_db/s.test(FakeFeishu.text(s.card))) || [...fake.approvals.values()].some(a => /数据来源 声明：dw_core_db/.test(JSON.stringify(a))), 'reviewers see it');
   } finally { await env.close(); }
@@ -72,8 +75,8 @@ test('page: refused until the agent has said it, on every upload; its owner only
     assert.match(FakeFeishu.text(fake.sent.at(-1)!.card), /数据来源：dw_core/);
     await confirm();
     assert.match(await said('<p>2</p>', {}), /no_sources/);
-    assert.match(await said('<p>dws_trade_day</p>', { sources: NO_TABLES }), /sources_incomplete[^]*dw_core_db\.dws_trade_day/);
-    assert.match(await said('<p>dws_trade_day</p>', { sources: NO_TABLES, sourcesNotUsed: [T] }), /updated/);
+    assert.match(await said('<p>dws_trade_day</p>', { sources: NONE }), /sources_incomplete[^]*dw_core_db\.dws_trade_day/);
+    assert.match(await said('<p>dws_trade_day</p>', { sources: NONE, sourcesNotUsed: [T] }), /updated/);
   } finally { await env.close(); }
 });
 

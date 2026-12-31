@@ -8,7 +8,7 @@ import { FakeFeishu } from './fake-feishu.ts';
 import { pageRequestsOf, requestFormUrl } from '../src/page-requests.ts';
 
 const CFG = { code: 'PAGES', pagesField: 'w-pages', peopleField: 'w-people', commentAs: 'ou_alice', required: true, handleNode: 'n2' };
-const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表' } };
+const SERVICES = { stock: { audience: 'stock', tcpPort: 1, requires: '用到的表', sources: { none: '不涉及查询数仓表', how: '写来源表' } } };
 const setup = (over: object = {}): Promise<Env> => makeEnv({ services: SERVICES, pageRequests: { ...CFG, ...over } } as any);
 function page(env: Env, id: string, name: string, apps: string[] = [], over: object = {}): void {
   const { store } = env.amber;

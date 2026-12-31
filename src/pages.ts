@@ -39,7 +39,7 @@ import { emitEvent } from './events.ts';
 import type { Flow, ClaimPages } from './flow.ts';
 import { normFolder, pageFolderKey, CENTER, isNewDir } from './folder.ts';
 import { listed, mentioned, mustSay, namedText, readSources, silent, sourcesText, type PageSources } from './page-sources.ts';
-import { askingNames, SOURCES_HOW, type Script } from './runner.ts';
+import { askingNames, sourcesHow, sourcesWrong, type Script } from './runner.ts';
 import { OWN_SOURCES } from './late-declarations.ts';
 import { checkBase, devLabel, type CurrentVersion } from './base.ts';
 
@@ -909,8 +909,10 @@ export class PageService {
     // Apps that cannot be found stop the page when it is confirmed; nothing is known of them here.
     if (!sources.sources && (apps.length ? apps.some(silent) : !missing.length)) {
       const old = apps.filter(silent).map(c => `「${c.name}」`).join('、');
-      throw new AmberError('no_sources', `不能发布：没有声明数据来源。${old ? `应用${old}没有写明数据从哪来` : '页面不调用任何应用，看不出数据从哪来'}。请在 amber.json 里写明：${SOURCES_HOW}`);
+      throw new AmberError('no_sources', `不能发布：没有声明数据来源。${old ? `应用${old}没有写明数据从哪来` : '页面不调用任何应用，看不出数据从哪来'}。请在 amber.json 里写明：${sourcesHow()}`);
     }
+    const wrong = sourcesWrong(sources);
+    if (wrong) throw new AmberError('bad_page', `amber.json 的 ${wrong}`);
     const named = this.inFiles(files, apps, sources);
     if (named.length) throw new AmberError('sources_incomplete', namedText('页面文件', named, 'amber.json'));
     return sources;

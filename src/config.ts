@@ -24,8 +24,10 @@ export interface AmberConfig {
   /** executor: scripts running on an executor may call it through Amber's relay (D52). Off unless set.
    *  links: also from link-mode executors (D58), whose machines are outside the network. Off unless set.
    *  requires: new submissions must declare what they need from the service; the text tells them what to write. Off unless set.
-   *  requiresPattern: the form of one item (regular expression, whole item), for `amber cli declare`. */
-  services: Record<string, { audience: string; tcpPort?: number; unixSocket?: string; executor?: boolean; links?: boolean; requires?: string; requiresPattern?: string }>;
+   *  requiresPattern: the form of one item (regular expression, whole item), for `amber cli declare`.
+   *  sources: apps and pages that do not call the service must say whether its data is behind them. `none`: how a sentence
+   *  that it is not begins; `how`: what to write, told to whoever submits. Off unless set. */
+  services: Record<string, { audience: string; tcpPort?: number; unixSocket?: string; executor?: boolean; links?: boolean; requires?: string; requiresPattern?: string; sources?: { none: string; how: string } }>;
   configDir: string;
   /** IP → machine name. Only these addresses may submit drafts (D31). */
   machines: Record<string, string>;
@@ -101,6 +103,7 @@ export function loadConfig(): AmberConfig {
 function servicesOf(v: unknown): AmberConfig['services'] {
   if (!v || typeof v !== 'object') return {};
   for (const [n, d] of Object.entries(v as AmberConfig['services'])) if (d?.requires !== undefined && (typeof d.requires !== 'string' || !d.requires.trim())) throw new Error(`config.json: services.${n}.requires must be a text saying what to declare`);
+  for (const [n, d] of Object.entries(v as AmberConfig['services'])) if (d?.sources !== undefined && !(d.requires && [d.sources?.none, d.sources?.how].every(x => typeof x === 'string' && x.trim()))) throw new Error(`config.json: services.${n}.sources must be { none, how }, both texts, and needs requires`);
   for (const [n, d] of Object.entries(v as AmberConfig['services'])) if (d?.requiresPattern !== undefined) {
     try { if (typeof d.requiresPattern !== 'string' || !d.requiresPattern) throw 0; new RegExp(d.requiresPattern, 'u'); } catch { throw new Error(`config.json: services.${n}.requiresPattern must be a regular expression`); }
   }
