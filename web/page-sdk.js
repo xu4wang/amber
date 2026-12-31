@@ -25,8 +25,9 @@
 // Anywhere: Amber.exportExcel('文件名', { columns: [{ name, label }], rows }) downloads an .xlsx file.
 // Standard report components (ECharts with the Amber theme; use these instead of other chart libraries):
 //   Amber.filters(el, [{ name, label, options | type, value }], onChange)   the filter bar
-//   Amber.kpis(el, [{ label, value, format, delta, trend, icon, explain }])  KPI cards; explain: { app, args } adds a 「归因」 button
-//   Amber.explain({ title, app, args })        runs an app that says where a change came from, and shows it at the right (also for own cards)
+//   Amber.kpis(el, [{ label, value, format, delta, trend, icon, action }])   KPI cards; action: { label, app, args, render } adds a button that runs an app (Amber.panel)
+//   Amber.panel({ title, app, args, wait, render })   runs an app and shows its result at the right; without render(element, r) as Amber.render does
+//   Amber.format(value, 'int' | 'money' | 'pct' | 'short')   numbers as the components write them
 //   Amber.chart(el, { type, title, data, x, y, labels, format, link, option })  line/area/bar/stack/hbar/pie/combo/funnel/heatmap/gauge/scatter
 //   Amber.table(el, { title, columns: [{ name, label, format, bar }], rows, pageSize, link })  sorting, pages, 跳至
 // Titles and places: the page's creator double-clicks a card's title to change it, and drags a card onto another one to change
@@ -1263,19 +1264,15 @@
 .amber-filters label{display:flex;align-items:center;gap:8px;color:${MUTED}}
 .amber-filters select,.amber-filters input{border:1px solid ${LINE};border-radius:4px;padding:4px 8px;font:inherit;color:#1f2329;background:#fff}
 .amber-filters .go{margin-left:auto;border:0;border-radius:4px;padding:5px 16px;background:#3370ff;color:#fff;cursor:pointer;font:inherit}
-.amber-explain-btn{margin-left:auto;border:1px solid ${LINE};border-radius:4px;background:#fff;color:#3370ff;font:inherit;font-size:12px;line-height:20px;padding:0 8px;cursor:pointer}
-.amber-explain-btn:hover{background:#eaf0ff}
-.amber-explain{position:fixed;top:0;right:0;bottom:0;z-index:2147483000;width:min(560px,100vw);box-sizing:border-box;overflow:auto;background:#fff;color:#1f2329;border-left:1px solid ${LINE};box-shadow:-6px 0 24px rgba(0,0,0,.12);padding:16px 18px;font-size:13px;line-height:1.65}
-.amber-explain header{position:sticky;top:-16px;z-index:1;display:flex;align-items:center;gap:8px;margin:-16px -18px 0;padding:12px 14px 10px 18px;background:#fff;border-bottom:1px solid ${LINE};font-size:16px;font-weight:600}
-.amber-explain header button{flex:none;display:flex;align-items:center;gap:4px;height:36px;margin-left:auto;padding:0 12px 0 8px;border:1px solid ${LINE};border-radius:6px;background:#fff;font:inherit;font-size:14px;font-weight:500;color:#1f2329;cursor:pointer}
-.amber-explain header button svg{width:20px;height:20px}.amber-explain header button:hover{background:#f5f6f8}.amber-explain .b{margin-top:12px}
-.amber-explain:focus{outline:none}
-.amber-explain h4{margin:16px 0 6px;font-size:13px}.amber-explain p{margin:6px 0}.amber-explain .m{color:${MUTED};font-size:12px}
-.amber-explain .c{white-space:pre-line;background:#f5f6f8;border-radius:6px;padding:10px 12px;margin-top:12px}
-.amber-explain .h{margin-top:10px}.amber-explain .bad{color:#b42318}.amber-explain ul{margin:4px 0;padding-left:18px}
-.amber-explain table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-.amber-explain th,.amber-explain td{padding:6px 4px;border-bottom:1px solid ${LINE};text-align:right}.amber-explain th:first-child,.amber-explain td:first-child{text-align:left}
-.amber-explain th{color:${MUTED};font-weight:500}.amber-explain .up{color:#00b42a}.amber-explain .down{color:#f53f3f}
+.amber-btn{border:1px solid ${LINE};border-radius:4px;background:#fff;color:#3370ff;font:inherit;font-size:12px;line-height:20px;padding:0 8px;cursor:pointer}
+.amber-kpis .amber-btn{margin-left:auto}
+.amber-btn:hover{background:#eaf0ff}
+.amber-panel{position:fixed;top:0;right:0;bottom:0;z-index:2147483000;width:min(560px,100vw);box-sizing:border-box;overflow:auto;background:#fff;color:#1f2329;border-left:1px solid ${LINE};box-shadow:-6px 0 24px rgba(0,0,0,.12);padding:16px 18px;font-size:13px;line-height:1.65}
+.amber-panel:focus{outline:none}
+.amber-panel>header{position:sticky;top:-16px;z-index:1;display:flex;align-items:center;gap:8px;margin:-16px -18px 0;padding:12px 14px 10px 18px;background:#fff;border-bottom:1px solid ${LINE};font-size:16px;font-weight:600}
+.amber-panel>header button{flex:none;display:flex;align-items:center;gap:4px;height:36px;margin-left:auto;padding:0 12px 0 8px;border:1px solid ${LINE};border-radius:6px;background:#fff;font:inherit;font-size:14px;font-weight:500;color:#1f2329;cursor:pointer}
+.amber-panel>header button svg{width:20px;height:20px}.amber-panel>header button:hover{background:#f5f6f8}
+.amber-panel-body{margin-top:12px}.amber-panel-note{margin:6px 0;color:${MUTED};font-size:12px}.amber-panel-bad{margin:6px 0;color:#b42318}
 .amber-table{overflow-x:auto}
 .amber-table table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
 .amber-table th,.amber-table td{padding:8px 10px;border-bottom:1px solid ${LINE};text-align:left;white-space:nowrap}
@@ -1522,11 +1519,11 @@
       }
       list.forEach((k, i) => {
         const d = k.delta == null ? '' : `<div class="d">较上期 <b class="${k.delta >= 0 ? 'up' : 'down'}">${k.delta >= 0 ? '▲' : '▼'} ${Math.abs(k.delta * 100).toFixed(1)}%</b></div>`;
-        cards[i].innerHTML = `<div class="k">${uiIcon(k.icon || 'count')}${esc(k.label)}${k.explain ? '<button type="button" class="amber-explain-btn">归因</button>' : ''}</div><div class="v">${esc(numFmt(k.value, k.format))}</div>${d}${k.trend ? `<div class="s" data-k="${i}"></div>` : ''}`;
+        cards[i].innerHTML = `<div class="k">${uiIcon(k.icon || 'count')}${esc(k.label)}${k.action ? `<button type="button" class="amber-btn">${esc(k.action.label || '查看')}</button>` : ''}</div><div class="v">${esc(numFmt(k.value, k.format))}</div>${d}${k.trend ? `<div class="s" data-k="${i}"></div>` : ''}`;
       });
       cards.forEach((c, i) => {
-        const b = c.querySelector('.amber-explain-btn');
-        if (b) b.onclick = ev => { ev.stopPropagation(); Amber.explain(Object.assign({ title: list[i].label, format: list[i].format }, list[i].explain)); };
+        const b = c.querySelector('.amber-btn'), k = list[i];
+        if (b) b.onclick = ev => { ev.stopPropagation(); Amber.panel(Object.assign({ title: `${k.action.label || '查看'}：${k.label}` }, k.action)); };
       });
       if (!list.some(k => k.trend)) return;
       const ec = await echartsReady();
@@ -1543,55 +1540,48 @@
   };
 
   /**
-   * 归因: Amber.explain({ title: '上账金额', app: '指标归因', args: { metric: 'bill' }, format }) runs the app as the viewer and shows, at the
-   * right, where the change came from. The app prints a ```json block:
-   *   { cur, prev, curLabel, prevLabel, format, conclusion, normal, breakdowns: [{ name: '业务类型', rows: [{ name, cur, prev }] }], check: ['…'],
-   *     highlights: ['周末…'], trend: [{ label: '12-17 周四', cur, prev }] }   (both optional: points worked out by the app, and a line for each period)
-   * Every number comes from the app; `conclusion` is text (shown as it is, never as HTML), `check` what a person should look into.
+   * A button's result: Amber.panel({ title: '归因：上账金额', app: '指标归因', args: { metric: 'bill' }, wait: '正在分析……', render }) runs the
+   * app as the viewer and shows what it prints at the right. render(element, r) draws it the page's own way (r as from Amber.run;
+   * may be async; an error it throws is shown); without it, as Amber.render does. One panel at a time. Resolves to r, or null when
+   * it failed or was closed before.
    */
-  let explainBox, explainNo = 0, explainKey;
-  const closeExplain = () => {
-    explainNo++;   // what is still running is not shown any more
-    if (explainBox) { explainBox.remove(); explainBox = null; }
-    document.removeEventListener('keydown', explainKey);
+  let panelBox, panelNo = 0, panelKey;
+  const closePanel = () => {
+    panelNo++;   // what is still running is not shown any more
+    if (panelBox) { panelBox.remove(); panelBox = null; }
+    document.removeEventListener('keydown', panelKey);
   };
-  Amber.explain = async o => {
-    if (!o || !o.app) throw new Error('Amber.explain：要写 app（归因用的应用名）');
+  Amber.panel = async (o, from = document.activeElement) => {
+    if (!o || !o.app) throw new Error('Amber.panel：要写 app（要运行的应用名）');
     uiCss();
-    closeExplain();
-    const no = explainNo, from = document.activeElement, box = explainBox = document.createElement('aside');
-    box.className = 'amber-explain'; box.tabIndex = -1;
-    box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', `归因：${o.title || ''}`);
-    box.innerHTML = `<header><span>归因：${esc(o.title || '')}</span><button type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>关闭</button></header><div class="b" aria-live="polite"><p class="m">正在用你的权限取数和分析，可能要几十秒……</p></div>`;
+    closePanel();
+    const no = panelNo, box = panelBox = document.createElement('aside'), title = String(o.title || o.app);
+    box.className = 'amber-panel'; box.tabIndex = -1;
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', title);
+    box.innerHTML = `<header><span>${esc(title)}</span><button type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>关闭</button></header><div class="amber-panel-body" aria-live="polite"><p class="amber-panel-note">${esc(o.wait || '正在运行，请稍候……')}</p></div>`;
     document.body.appendChild(box);
-    const close = () => { closeExplain(); if (from && from.focus) from.focus(); };
+    const close = () => { closePanel(); if (from && from.focus) from.focus(); };
     box.querySelector('header button').onclick = close;
-    explainKey = ev => { if (ev.key === 'Escape') close(); };
-    document.addEventListener('keydown', explainKey);
+    panelKey = ev => { if (ev.key === 'Escape') close(); };
+    document.addEventListener('keydown', panelKey);
     box.focus();
-    const body = box.querySelector('.b'), n = v => typeof v === 'number' && isFinite(v) ? v : null;
-    const failed = why => { body.innerHTML = `<p class="bad">没有分析出来：${esc(why)}</p><button type="button" class="amber-explain-btn">重试</button>`; body.querySelector('button').onclick = () => Amber.explain(o); };
-    let r;
-    try { r = await Amber.run(o.app, o.args); } catch (e) { if (no === explainNo) failed(e.message); return null; }
-    if (no !== explainNo) return null;   // closed, or another one was opened
-    const d = r.json;
-    if (!d || typeof d !== 'object' || n(d.cur) === null || n(d.prev) === null) { failed('归因应用没有返回本期和对比期的数值'); return null; }
-    const f = d.format || o.format, num = v => esc(numFmt(v, f)), cls = v => v > 0 ? 'up' : v < 0 ? 'down' : '';
-    const signed = v => `<span class="${cls(v)}">${v > 0 ? '+' : ''}${num(v)}</span>`, rate = (a, b) => b ? `${a - b > 0 ? '+' : ''}${((a - b) / Math.abs(b) * 100).toFixed(1)}%` : '—';
-    const part = b => {
-      const rows = asList(b.rows).map(x => ({ name: x.name, cur: n(x.cur) || 0, prev: n(x.prev) || 0 })).sort((x, y) => Math.abs(y.cur - y.prev) - Math.abs(x.cur - x.prev)), top = rows.slice(0, 8), rest = rows.slice(8);
-      if (rest.length) top.push(rest.reduce((a, x) => ({ name: a.name, cur: a.cur + x.cur, prev: a.prev + x.prev }), { name: `其余 ${rest.length} 项`, cur: 0, prev: 0 }));
-      return `<h4>按${esc(b.name)}</h4><table><thead><tr><th>${esc(b.name)}</th><th>${esc(d.prevLabel || '对比期')}</th><th>${esc(d.curLabel || '本期')}</th><th>变化</th></tr></thead><tbody>${top.map(x => `<tr><td>${esc(x.name)}</td><td>${num(x.prev)}</td><td>${num(x.cur)}</td><td>${signed(x.cur - x.prev)}</td></tr>`).join('')}</tbody></table>`;
-    };
-    body.innerHTML = `<p>${esc(d.prevLabel || '对比期')} ${num(d.prev)} → ${esc(d.curLabel || '本期')} <b>${num(d.cur)}</b>，${signed(d.cur - d.prev)}（${rate(d.cur, d.prev)}）</p>
-      <div class="c">${d.normal ? '<b>在正常波动范围内。</b> ' : ''}${esc(d.conclusion || '')}</div>
-      ${asList(d.highlights).length ? `<ul class="h">${asList(d.highlights).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-      ${asList(d.trend).length ? '<h4>每日走势</h4><div class="t"></div>' : ''}${asList(d.breakdowns).map(part).join('')}
-      ${asList(d.check).length ? `<h4>需要人工核实</h4><ul>${asList(d.check).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-      <p class="m">数字由程序计算，结论文字由大模型写，只说明变化出在哪里，不代表原因。</p>`;
-    if (asList(d.trend).length) Amber.chart(body.querySelector('.t'), { type: 'line', data: d.trend, x: 'label', y: ['cur', 'prev'], labels: { cur: d.curLabel || '本期', prev: d.prevLabel || '对比期' }, format: f, height: 200 });
-    return d;
+    const body = box.querySelector('.amber-panel-body');
+    try {
+      const r = await Amber.run(o.app, o.args);
+      if (no !== panelNo) return null;   // closed, or another one was opened
+      body.innerHTML = '';
+      if (o.render) await o.render(body, r);
+      else if (asList(r.blocks).some(b => b.kind !== 'json')) await Amber.render(body, r);
+      else body.innerHTML = '<p class="amber-panel-note">运行完成，没有输出内容。</p>';
+      return no === panelNo ? r : null;
+    } catch (e) {
+      if (no !== panelNo) return null;
+      body.innerHTML = `<p class="amber-panel-bad">没有完成：${esc((e && e.message) || e)}</p><button type="button" class="amber-btn">重试</button>`;
+      body.querySelector('button').onclick = () => Amber.panel(o, from);
+      return null;
+    }
   };
+  Amber.format = (v, f) => numFmt(v, f);
 
   /**
    * The filter bar (no module tools): Amber.filters(element, [{ name, label, type: 'select'|'text'|'date'|'month', options: ['近 7 天', …] | [{ value, label }], value }], onChange)
